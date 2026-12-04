@@ -79,7 +79,7 @@ func (s initialPlanStub) InitialPlan(_ context.Context, _ domain.Preset) (string
 
 type provisionerStub struct{ tenant *domain.Tenant }
 
-func (s *provisionerStub) Provision(_ context.Context, tenant *domain.Tenant, _ *domain.Membership, _, _ string) error {
+func (s *provisionerStub) Provision(_ context.Context, tenant *domain.Tenant, _ *domain.Membership, _, _, _ string) error {
 	s.tenant = tenant
 	return nil
 }
@@ -100,7 +100,7 @@ func TestProvisionUsesAuthoritativeInitialPlan(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			writer := &provisionerStub{}
 			service := NewTenantService(slugRepo{}, nil, nil, nil, fixedClock{}, writer, tc.selector)
-			out, err := service.Provision(context.Background(), ProvisionInput{Slug: "example", Name: "Example", Preset: domain.PresetSchool, ActorID: uuid.New()})
+			out, err := service.Provision(context.Background(), ProvisionInput{Slug: "example", Name: "Example", InitialBranchName: "Campus", Preset: domain.PresetSchool, ActorID: uuid.New()})
 			if tc.wantPlan != "" {
 				if err != nil || out == nil || writer.tenant == nil || writer.tenant.PlanName != tc.wantPlan {
 					t.Fatalf("Provision = %#v, %v; saved = %#v", out, err, writer.tenant)

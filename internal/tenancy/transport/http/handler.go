@@ -89,9 +89,10 @@ func (h *Handler) CheckSlugContract(w http.ResponseWriter, r *http.Request) {
 }
 
 type provisionReq struct {
-	Slug   string               `json:"slug"`
-	Name   string               `json:"name"`
-	Preset tenancyDomain.Preset `json:"preset"`
+	Slug       string               `json:"slug"`
+	Name       string               `json:"name"`
+	Preset     tenancyDomain.Preset `json:"preset"`
+	BranchName string               `json:"branchName"`
 }
 
 type provisionResp struct {
@@ -113,12 +114,13 @@ func (h *Handler) Provision(w http.ResponseWriter, r *http.Request) {
 	actorRef := scope.ActorUserID.String()
 	corr := r.Header.Get("X-Correlation-ID")
 	out, err := h.tenantSvc.Provision(r.Context(), tenancyApp.ProvisionInput{
-		Slug:          req.Slug,
-		Name:          req.Name,
-		Preset:        req.Preset,
-		ActorID:       actorID,
-		ActorRef:      actorRef,
-		CorrelationID: corr,
+		Slug:              req.Slug,
+		Name:              req.Name,
+		InitialBranchName: req.BranchName,
+		Preset:            req.Preset,
+		ActorID:           actorID,
+		ActorRef:          actorRef,
+		CorrelationID:     corr,
 	})
 	if err != nil {
 		httpapi.WriteError(w, r, err)

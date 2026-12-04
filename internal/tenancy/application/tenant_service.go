@@ -47,12 +47,13 @@ func (s *TenantService) CheckSlug(ctx context.Context, raw string) (available bo
 }
 
 type ProvisionInput struct {
-	Slug          string
-	Name          string
-	Preset        tenancyDomain.Preset
-	ActorID       uuid.UUID // provisioning user
-	ActorRef      string
-	CorrelationID string
+	Slug              string
+	Name              string
+	InitialBranchName string
+	Preset            tenancyDomain.Preset
+	ActorID           uuid.UUID // provisioning user
+	ActorRef          string
+	CorrelationID     string
 }
 
 type ProvisionOutput struct {
@@ -66,6 +67,9 @@ func (s *TenantService) Provision(ctx context.Context, in ProvisionInput) (*Prov
 	}
 	if len(in.Name) < 2 || len(in.Name) > 200 {
 		return nil, apperror.New(apperror.CodeValidation, "tenant name must be 2-200 chars")
+	}
+	if strings.TrimSpace(in.InitialBranchName) == "" {
+		return nil, apperror.New(apperror.CodeValidation, "initial branch name required")
 	}
 	// availability
 	av, _, err := s.CheckSlug(ctx, slug)
@@ -111,7 +115,7 @@ func (s *TenantService) Provision(ctx context.Context, in ProvisionInput) (*Prov
 	if err := tenancyDomain.ValidateMembership(mem); err != nil {
 		return nil, err
 	}
-	if err := s.provisioner.Provision(ctx, tenant, mem, in.ActorRef, in.CorrelationID); err != nil {
+	if err := s.provisioner.Provision(ctx, tenant, mem, strings.TrimSpace(in.InitialBranchName), in.ActorRef, in.CorrelationID); err != nil {
 		return nil, err
 	}
 	return &ProvisionOutput{Tenant: tenant}, nil

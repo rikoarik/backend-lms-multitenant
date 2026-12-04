@@ -8,7 +8,7 @@ import (
 )
 
 type Provisioner interface {
-	Provision(ctx context.Context, tenant *tenancyDomain.Tenant, owner *tenancyDomain.Membership, actorRef, correlationID string) error
+	Provision(ctx context.Context, tenant *tenancyDomain.Tenant, owner *tenancyDomain.Membership, branchName, actorRef, correlationID string) error
 }
 
 // InitialPlanSelector resolves the initial plan from an authoritative policy.

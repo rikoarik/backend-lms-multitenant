@@ -66,7 +66,7 @@ func main() {
 		tenancyInvitationRepo,
 		ob,
 		clk,
-		tenancyInfra.NewProvisioner(pool.Inner()),
+		tenancyInfra.NewProvisioner(pool.Inner(), nil), // Organization bootstrap policy is not configured.
 		nil, // Initial plan policy is not yet configured.
 	)
 	tenancyHandler := tenancyHttp.NewHandler(tenancySvc)
