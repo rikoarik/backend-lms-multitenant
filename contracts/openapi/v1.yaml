@@ -61,6 +61,21 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /auth/sign-out:
+    post:
+      summary: Revoke the current session (provisional)
+      operationId: authSignOut
+      x-provisional: true
+      tags: [auth]
+      responses:
+        '204':
+          description: Current session revoked
+        default:
+          description: error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /auth/mfa/verify:
     post:
       summary: Verify MFA (provisional)
@@ -277,6 +292,33 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
 
   /tenants/{slug}/branches:
+    get:
+      summary: List branches available to the current member (provisional)
+      operationId: listBranches
+      x-provisional: true
+      tags: [tenants]
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Authorized branch page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BranchPage' }
+        default:
+          description: error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
     post:
       summary: Create branch under tenant slug (provisional)
       operationId: createBranch
@@ -287,17 +329,21 @@ paths:
           in: path
           required: true
           schema: { type: string }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/CreateBranchRequest' }
       responses:
-        '200':
-          description: branch mutation
+        '201':
+          description: Created branch
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/TenantMutationResponse' }
+              schema: { $ref: '#/components/schemas/Branch' }
         default:
           description: error
           content:
@@ -382,7 +428,7 @@ components:
       properties:
         tenantId: { type: string, format: uuid }
         tenantName: { type: string }
-        slug: { type: string, pattern: '^[a-z0-9-]{3,32}$' }
+        slug: { type: string, pattern: '^[a-z0-9-]{3,40}$' }
         role: { type: string }
         preset: { type: string }
 
@@ -395,7 +441,18 @@ components:
           items: { $ref: '#/components/schemas/WorkspaceEntry' }
         invitations:
           type: array
-          items: { $ref: '#/components/schemas/InvitationResponse' }
+          items: { $ref: '#/components/schemas/PendingInvitation' }
+
+    PendingInvitation:
+      type: object
+      required: [id, tenantId, tenantName, tenantSlug, role, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        tenantName: { type: string }
+        tenantSlug: { type: string }
+        role: { type: string }
+        expiresAt: { type: string, format: date-time }
 
     # ---- Tenancy bootstrap ----
     CheckSlugRequest:
@@ -482,9 +539,29 @@ components:
         tenantSlug: { type: string }
         message: { type: string }
 
+    BranchPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Branch' }
+        nextCursor: { type: string }
+
+    Branch:
+      type: object
+      required: [id, code, name, status, timeZone, address]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        status: { type: string }
+        timeZone: { type: string }
+        address: { type: string }
+
     CreateBranchRequest:
       type: object
-      required: [name, code]
+      required: [name, code, timeZone]
       properties:
         name: { type: string, minLength: 2, maxLength: 80 }
         code: { type: string, pattern: '^[A-Z0-9-]{2,16}$', description: readable branch code }

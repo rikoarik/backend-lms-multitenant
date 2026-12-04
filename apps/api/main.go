@@ -66,6 +66,8 @@ func main() {
 		tenancyInvitationRepo,
 		ob,
 		clk,
+		tenancyInfra.NewProvisioner(pool.Inner()),
+		nil, // Initial plan policy is not yet configured.
 	)
 	tenancyHandler := tenancyHttp.NewHandler(tenancySvc)
 

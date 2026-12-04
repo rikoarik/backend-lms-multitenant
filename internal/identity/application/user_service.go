@@ -51,7 +51,12 @@ func (s *UserService) Register(ctx context.Context, in RegisterInput) (*Register
 
 	// uniqueness check via repo
 	existing, err := s.userRepo.FindByEmail(ctx, email)
-	if err == nil && existing != nil {
+	if err != nil {
+		appErr, ok := apperror.As(err)
+		if !ok || appErr.Code != apperror.CodeNotFound {
+			return nil, err
+		}
+	} else if existing != nil {
 		return nil, apperror.New(apperror.CodeConflict, "email already in use")
 	}
 
@@ -90,11 +95,17 @@ func (s *UserService) Authenticate(ctx context.Context, in AuthenticateInput) (*
 		return nil, err
 	}
 	u, err := s.userRepo.FindByEmail(ctx, email)
-	if err != nil || u == nil {
+	if err != nil {
+		appErr, ok := apperror.As(err)
+		if !ok || appErr.Code != apperror.CodeNotFound {
+			return nil, err
+		}
+	}
+	if u == nil {
 		return nil, apperror.New(apperror.CodeValidation, "invalid credentials")
 	}
 	if u.DeletedAt != nil {
-		return nil, apperror.New(apperror.CodeValidation, "account deleted")
+		return nil, apperror.New(apperror.CodeValidation, "invalid credentials")
 	}
 	if err := identityDomain.ComparePassword(u.PasswordHash, in.Password); err != nil {
 		return nil, err

@@ -20,7 +20,7 @@ func HashPassword(raw string) (string, error) {
 // ComparePassword returns nil if raw matches hash.
 func ComparePassword(hash, raw string) error {
 	if hash == "" {
-		return apperror.New(apperror.CodeValidation, "password hash is empty")
+		return apperror.New(apperror.CodeValidation, "invalid credentials")
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(raw)); err != nil {
 		return apperror.New(apperror.CodeValidation, "invalid credentials")

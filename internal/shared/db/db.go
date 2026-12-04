@@ -67,7 +67,7 @@ func (p *Pool) WithTenant(ctx context.Context, tenantID uuid.UUID, fn func(tx pg
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
-	if _, err := tx.Exec(ctx, "SET LOCAL app.tenant_id = $1", tenantID.String()); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID.String()); err != nil {
 		return fmt.Errorf("set tenant context: %w", err)
 	}
 	if err := fn(tx); err != nil {

@@ -3,15 +3,16 @@ package http
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
+	"github.com/dexotic/dexotic-lms/internal/shared/httpapi"
+	"github.com/dexotic/dexotic-lms/internal/shared/tenantctx"
 	tenancyApp "github.com/dexotic/dexotic-lms/internal/tenancy/application"
 	tenancyDomain "github.com/dexotic/dexotic-lms/internal/tenancy/domain"
-	"github.com/dexotic/dexotic-lms/internal/shared/httpapi"
 )
 
 // Handler wires tenancy use cases to HTTP.
@@ -26,6 +27,7 @@ func NewHandler(ts *tenancyApp.TenantService) *Handler {
 // Route mounts routes under /api/v1/tenants or /api/v1/account context.
 func (h *Handler) Route(r chi.Router) {
 	r.Get("/tenants/slug/check", h.CheckSlug)
+	r.Post("/tenants/check-slug", h.CheckSlugContract)
 	r.Post("/tenants/provision", h.Provision) // global account provisions tenant
 	r.Post("/tenants/{tenantID}/invites", h.Invite)
 	r.Post("/invitations/accept", h.AcceptInvitation)
@@ -39,7 +41,7 @@ type slugCheckResp struct {
 func (h *Handler) CheckSlug(w http.ResponseWriter, r *http.Request) {
 	raw := r.URL.Query().Get("slug")
 	if raw == "" {
-		httpapi.WriteError(w, r, fmt.Errorf("slug query param required"))
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "slug query param required"))
 		return
 	}
 	avail, norm, err := h.tenantSvc.CheckSlug(r.Context(), raw)
@@ -48,6 +50,42 @@ func (h *Handler) CheckSlug(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.WriteJSON(w, r, http.StatusOK, slugCheckResp{Slug: norm, Available: avail})
+}
+
+// CheckSlugContract implements the provisional checkSlug operation.
+func (h *Handler) CheckSlugContract(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Slug string `json:"slug"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&request); err != nil {
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "invalid request"))
+		return
+	}
+	normalized := tenancyDomain.NormalizeSlug(request.Slug)
+	status := "invalid"
+	message := "Slug is invalid"
+	if tenancyDomain.IsReservedSlug(normalized) {
+		status, message = "reserved", "Slug is reserved"
+	} else if len(normalized) <= 32 {
+		available, slug, err := h.tenantSvc.CheckSlug(r.Context(), normalized)
+		normalized = slug
+		if err != nil {
+			if appErr, ok := apperror.As(err); !ok || appErr.Code != apperror.CodeValidation {
+				httpapi.WriteError(w, r, err)
+				return
+			}
+		} else if available {
+			status, message = "available", "Slug is available"
+		} else {
+			status, message = "taken", "Slug is already in use"
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(struct {
+		Status  string `json:"status"`
+		Slug    string `json:"slug"`
+		Message string `json:"message"`
+	}{Status: status, Slug: normalized, Message: message})
 }
 
 type provisionReq struct {
@@ -61,14 +99,18 @@ type provisionResp struct {
 }
 
 func (h *Handler) Provision(w http.ResponseWriter, r *http.Request) {
-	var req provisionReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpapi.WriteError(w, r, err)
+	scope, ok := tenantctx.FromContext(r.Context())
+	if !ok || scope.ActorUserID == uuid.Nil {
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeDenied, "authenticated user required"))
 		return
 	}
-	// Actor resolved from auth middleware later; for skeleton use zero UUID from header X-Actor-ID
-	actorID := parseActorID(r)
-	actorRef := r.Header.Get("X-Actor-Ref")
+	var req provisionReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "invalid request"))
+		return
+	}
+	actorID := scope.ActorUserID
+	actorRef := scope.ActorUserID.String()
 	corr := r.Header.Get("X-Correlation-ID")
 	out, err := h.tenantSvc.Provision(r.Context(), tenancyApp.ProvisionInput{
 		Slug:          req.Slug,
@@ -97,43 +139,7 @@ type inviteResp struct {
 }
 
 func (h *Handler) Invite(w http.ResponseWriter, r *http.Request) {
-	tenantIDStr := chi.URLParam(r, "tenantID")
-	tenantID, err := uuid.Parse(tenantIDStr)
-	if err != nil {
-		httpapi.WriteError(w, r, err)
-		return
-	}
-	var req inviteReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpapi.WriteError(w, r, err)
-		return
-	}
-	actorID := parseActorID(r)
-	actorRef := r.Header.Get("X-Actor-Ref")
-	corr := r.Header.Get("X-Correlation-ID")
-	var createdBy *uuid.UUID
-	if actorID != uuid.Nil {
-		createdBy = &actorID
-	}
-	out, err := h.tenantSvc.InviteMember(r.Context(), tenancyApp.InviteInput{
-		TenantID:      tenantID,
-		Email:         req.Email,
-		Role:          req.Role,
-		CreatedBy:     createdBy,
-		ActorRef:      actorRef,
-		CorrelationID: corr,
-	})
-	if err != nil {
-		httpapi.WriteError(w, r, err)
-		return
-	}
-	httpapi.WriteJSON(w, r, http.StatusCreated, inviteResp{
-		InvitationID: out.Invitation.ID.String(),
-		Email:        out.Invitation.Email,
-		Preview:      out.TokenPreview,
-	})
-	// out.RawToken is for email dispatch, never returned to client
-	_ = out.RawToken
+	httpapi.WriteError(w, r, apperror.New(apperror.CodeUnavailable, "invitation authorization unavailable"))
 }
 
 type acceptReq struct {
@@ -141,35 +147,5 @@ type acceptReq struct {
 }
 
 func (h *Handler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
-	var req acceptReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpapi.WriteError(w, r, err)
-		return
-	}
-	actorID := parseActorID(r)
-	actorRef := r.Header.Get("X-Actor-Ref")
-	corr := r.Header.Get("X-Correlation-ID")
-	mem, err := h.tenantSvc.AcceptInvitation(r.Context(), tenancyApp.AcceptInput{
-		RawToken:      req.Token,
-		UserID:        actorID,
-		ActorRef:      actorRef,
-		CorrelationID: corr,
-	})
-	if err != nil {
-		httpapi.WriteError(w, r, err)
-		return
-	}
-	httpapi.WriteJSON(w, r, http.StatusOK, mem)
-}
-
-func parseActorID(r *http.Request) uuid.UUID {
-	s := r.Header.Get("X-Actor-ID")
-	if s == "" {
-		return uuid.Nil
-	}
-	id, err := uuid.Parse(s)
-	if err != nil {
-		return uuid.Nil
-	}
-	return id
+	httpapi.WriteError(w, r, apperror.New(apperror.CodeUnavailable, "invitation acceptance unavailable"))
 }

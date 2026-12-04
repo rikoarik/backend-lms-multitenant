@@ -3,24 +3,39 @@ package postgres
 
 import (
 	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	tenancyDomain "github.com/dexotic/dexotic-lms/internal/tenancy/domain"
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
+	tenancyDomain "github.com/dexotic/dexotic-lms/internal/tenancy/domain"
 )
 
 type TenantRepo struct{ pool *pgxpool.Pool }
 
 func NewTenantRepo(pool *pgxpool.Pool) *TenantRepo { return &TenantRepo{pool: pool} }
 
+// SlugExists calls the narrowly scoped global projection for provisioning.
+func (r *TenantRepo) SlugExists(ctx context.Context, slug string) (bool, error) {
+	var exists bool
+	if err := r.pool.QueryRow(ctx, "SELECT public.tenant_slug_exists($1)", slug).Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
 func (r *TenantRepo) FindByID(ctx context.Context, id uuid.UUID) (*tenancyDomain.Tenant, error) {
 	var t tenancyDomain.Tenant
 	err := r.pool.QueryRow(ctx, `SELECT id,slug,name,preset,lifecycle,plan_name,created_at,updated_at FROM tenants WHERE id=$1`, id).
 		Scan(&t.ID, &t.Slug, &t.Name, &t.Preset, &t.Lifecycle, &t.PlanName, &t.CreatedAt, &t.UpdatedAt)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apperror.New(apperror.CodeNotFound, "tenant not found")
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &t, nil
 }
@@ -29,8 +44,11 @@ func (r *TenantRepo) FindBySlug(ctx context.Context, slug string) (*tenancyDomai
 	var t tenancyDomain.Tenant
 	err := r.pool.QueryRow(ctx, `SELECT id,slug,name,preset,lifecycle,plan_name,created_at,updated_at FROM tenants WHERE slug=$1`, slug).
 		Scan(&t.ID, &t.Slug, &t.Name, &t.Preset, &t.Lifecycle, &t.PlanName, &t.CreatedAt, &t.UpdatedAt)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apperror.New(apperror.CodeNotFound, "tenant not found")
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &t, nil
 }
@@ -60,8 +78,11 @@ func (r *MembershipRepo) FindByID(ctx context.Context, id uuid.UUID) (*tenancyDo
 	var m tenancyDomain.Membership
 	err := r.pool.QueryRow(ctx, `SELECT id,tenant_id,user_id,status,created_at FROM memberships WHERE id=$1`, id).
 		Scan(&m.ID, &m.TenantID, &m.UserID, &m.Status, &m.CreatedAt)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apperror.New(apperror.CodeNotFound, "membership not found")
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &m, nil
 }
@@ -70,8 +91,11 @@ func (r *MembershipRepo) FindByTenantAndUser(ctx context.Context, tenantID, user
 	var m tenancyDomain.Membership
 	err := r.pool.QueryRow(ctx, `SELECT id,tenant_id,user_id,status,created_at FROM memberships WHERE tenant_id=$1 AND user_id=$2`, tenantID, userID).
 		Scan(&m.ID, &m.TenantID, &m.UserID, &m.Status, &m.CreatedAt)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apperror.New(apperror.CodeNotFound, "membership not found")
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &m, nil
 }
@@ -98,7 +122,7 @@ func (r *MembershipRepo) ListByUser(ctx context.Context, userID uuid.UUID) ([]te
 		}
 		out = append(out, m)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 type InvitationRepo struct{ pool *pgxpool.Pool }
@@ -109,8 +133,11 @@ func (r *InvitationRepo) FindByTokenHash(ctx context.Context, hash string) (*ten
 	var inv tenancyDomain.Invitation
 	err := r.pool.QueryRow(ctx, `SELECT id,tenant_id,email,role,token_hash,expires_at,accepted_at,created_by,created_at FROM invitations WHERE token_hash=$1`, hash).
 		Scan(&inv.ID, &inv.TenantID, &inv.Email, &inv.Role, &inv.TokenHash, &inv.ExpiresAt, &inv.AcceptedAt, &inv.CreatedBy, &inv.CreatedAt)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apperror.New(apperror.CodeNotFound, "invitation not found")
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &inv, nil
 }
@@ -119,8 +146,11 @@ func (r *InvitationRepo) FindByID(ctx context.Context, id uuid.UUID) (*tenancyDo
 	var inv tenancyDomain.Invitation
 	err := r.pool.QueryRow(ctx, `SELECT id,tenant_id,email,role,token_hash,expires_at,accepted_at,created_by,created_at FROM invitations WHERE id=$1`, id).
 		Scan(&inv.ID, &inv.TenantID, &inv.Email, &inv.Role, &inv.TokenHash, &inv.ExpiresAt, &inv.AcceptedAt, &inv.CreatedBy, &inv.CreatedAt)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apperror.New(apperror.CodeNotFound, "invitation not found")
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &inv, nil
 }

@@ -3,35 +3,47 @@ package domain
 import (
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
+	"github.com/google/uuid"
 )
 
-// Lifecycle models BR-T01 tenant lifecycle.
+// Lifecycle models the tenant states in BR-T02.
 type Lifecycle string
 
 const (
-	LifecycleTrial     Lifecycle = "trial"
-	LifecycleActive    Lifecycle = "active"
-	LifecycleSuspended Lifecycle = "suspended"
-	LifecycleClosed    Lifecycle = "closed"
+	LifecycleProvisioning    Lifecycle = "provisioning"
+	LifecycleTrial           Lifecycle = "trial"
+	LifecycleActive          Lifecycle = "active"
+	LifecyclePastDue         Lifecycle = "past_due"
+	LifecycleRestricted      Lifecycle = "restricted"
+	LifecycleSuspended       Lifecycle = "suspended"
+	LifecycleArchived        Lifecycle = "archived"
+	LifecycleDeletionPending Lifecycle = "deletion_pending"
+	LifecycleDeleted         Lifecycle = "deleted"
+	LifecycleClosed          Lifecycle = "closed"
 )
 
 // Preset enumerates valid LMS presets for tenant provisioning.
 type Preset string
 
 const (
-	PresetSchool    Preset = "school"
-	PresetHigherEd  Preset = "highered"
-	PresetCorporate Preset = "corporate"
-	PresetCommunity Preset = "community"
+	PresetSchool         Preset = "school"
+	PresetHigherEd       Preset = "higher_ed"
+	PresetLegacyHigherEd Preset = "highered"
+	PresetTrainingCenter Preset = "training_center"
+	PresetCreator        Preset = "creator"
+	PresetCorporate      Preset = "corporate"
+	PresetCommunity      Preset = "community"
 )
 
 var validPresets = map[Preset]bool{
-	PresetSchool: true, PresetHigherEd: true, PresetCorporate: true, PresetCommunity: true,
+	PresetSchool: true, PresetHigherEd: true, PresetLegacyHigherEd: true,
+	PresetTrainingCenter: true, PresetCreator: true, PresetCorporate: true, PresetCommunity: true,
 }
 var validLifecycles = map[Lifecycle]bool{
-	LifecycleTrial: true, LifecycleActive: true, LifecycleSuspended: true, LifecycleClosed: true,
+	LifecycleProvisioning: true, LifecycleTrial: true, LifecycleActive: true,
+	LifecyclePastDue: true, LifecycleRestricted: true, LifecycleSuspended: true,
+	LifecycleArchived: true, LifecycleDeletionPending: true, LifecycleDeleted: true, LifecycleClosed: true,
 }
 
 // Tenant is the top-level isolation boundary.
@@ -63,9 +75,10 @@ func ValidateTenant(t *Tenant) error {
 	return nil
 }
 
-// CanActivate enforces BR-T03 lifecycle transition rules.
+// CanActivate reports whether the normal lifecycle permits activation.
+// Reactivation from suspension requires a separate authorized policy.
 func (t *Tenant) CanActivate() bool {
-	return t.Lifecycle == LifecycleTrial || t.Lifecycle == LifecycleSuspended
+	return t.Lifecycle == LifecycleTrial
 }
 
 // IsMutable returns whether the tenant can have members/resources mutated.

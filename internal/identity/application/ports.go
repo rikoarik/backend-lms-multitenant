@@ -2,9 +2,10 @@ package application
 
 import (
 	"context"
+	"time"
 
-	"github.com/google/uuid"
 	identityDomain "github.com/dexotic/dexotic-lms/internal/identity/domain"
+	"github.com/google/uuid"
 )
 
 // UserRepo port used by application (no concrete import).
@@ -16,9 +17,10 @@ type UserRepo interface {
 }
 
 type SessionRepo interface {
-	Create(ctx context.Context, s *identityDomain.Session) error
+	CreateAuthorized(ctx context.Context, s *identityDomain.Session, proofHash string) error
 	FindByID(ctx context.Context, id uuid.UUID) (*identityDomain.Session, error)
-	Revoke(ctx context.Context, id uuid.UUID) error
+	ResolveActiveUser(ctx context.Context, hash string, at time.Time) (uuid.UUID, error)
+	RevokeOwned(ctx context.Context, userID uuid.UUID, hash string, at time.Time) error
 }
 
 // UserService application service — thin orchestration, domain invariants in domain package.

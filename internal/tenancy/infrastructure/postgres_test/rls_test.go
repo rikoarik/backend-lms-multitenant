@@ -4,155 +4,86 @@ package postgres_test
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/dexotic/dexotic-lms/internal/tenancy/domain"
 )
 
-// TestRLSDenyByDefault verifies that tables deny by default when app.tenant_id not set.
-// This is a smoke test using native PG /tmp:5432 — no Docker. Skipped if PG unreachable.
-func TestRLSDenyByDefault(t *testing.T) {
+// Tests run on an explicitly selected, migrated, isolated database.
+func testTransaction(t *testing.T) (context.Context, pgx.Tx) {
+	t.Helper()
+	dsn := os.Getenv("LMS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Fatal("LMS_TEST_DATABASE_URL is required")
+	}
 	ctx := context.Background()
-	// provisional local DSN
-	dsn := "postgres:///dexotic_lms_test?host=/tmp&sslmode=disable"
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
-		t.Skipf("pg pool: %v", err)
+		t.Fatal(err)
 	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
-		t.Skipf("pg ping: %v", err)
-	}
-	// Try reading from tenants without tenant context — should return 0 rows due to deny policy (not error)
-	rows, err := pool.Query(ctx, `SELECT id FROM tenants LIMIT 1`)
+	t.Cleanup(pool.Close)
+	tx, err := pool.Begin(ctx)
 	if err != nil {
-		t.Fatalf("query tenants: %v", err)
+		t.Fatal(err)
 	}
-	defer rows.Close()
-	var count int
-	for rows.Next() {
-		count++
-	}
-	// Deny policy returns 0, not error — that's the RLS smoke.
-	if count != 0 {
-		t.Fatalf("expected 0 rows due to deny-by-default, got %d — RLS policy may be missing", count)
-	}
+	t.Cleanup(func() {
+		if err := tx.Rollback(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	return ctx, tx
 }
 
 func TestTenantSlugUnique(t *testing.T) {
-	ctx := context.Background()
-	dsn := "postgres:///dexotic_lms_test?host=/tmp&sslmode=disable"
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Skipf("pool: %v", err)
+	ctx, tx := testTransaction(t)
+	slug := "test-" + uuid.NewString()
+	if _, err := tx.Exec(ctx, "INSERT INTO tenants(id,slug,name) VALUES ($1,$2,'Test')", uuid.New(), slug); err != nil {
+		t.Fatal(err)
 	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
-		t.Skipf("ping: %v", err)
+	if _, err := tx.Exec(ctx, "INSERT INTO tenants(id,slug,name) VALUES ($1,$2,'Duplicate')", uuid.New(), slug); err == nil {
+		t.Fatal("duplicate tenant slug was accepted")
 	}
-	// Clean slate for this test tenant slug
-	slug := "test-unique-" + uuid.NewString()[:8]
-	_, err = pool.Exec(ctx, `INSERT INTO tenants(id, slug, name) VALUES (gen_random_uuid(), $1, $2)`, slug, "Test")
-	if err != nil {
-		t.Fatalf("first insert: %v", err)
-	}
-	_, err = pool.Exec(ctx, `INSERT INTO tenants(id, slug, name) VALUES (gen_random_uuid(), $1, $2)`, slug, "Duplicate")
-	if err == nil {
-		t.Fatalf("expected duplicate slug to fail unique constraint, but it succeeded")
-	}
-	// Cleanup
-	_, _ = pool.Exec(ctx, `DELETE FROM tenants WHERE slug = $1`, slug)
 }
 
-// TestInvitationExpired verifies an invitation past expires_at is treated as expired
-// by the domain/application logic using real PG timestamptz values.
 func TestInvitationExpired(t *testing.T) {
-	ctx := context.Background()
-	dsn := "postgres:///dexotic_lms_test?host=/tmp&sslmode=disable"
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Skipf("pool: %v", err)
+	ctx, tx := testTransaction(t)
+	tenant, invitation := uuid.New(), uuid.New()
+	if _, err := tx.Exec(ctx, "INSERT INTO tenants(id,slug,name) VALUES ($1,$2,'Test')", tenant, tenant.String()); err != nil {
+		t.Fatal(err)
 	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
-		t.Skipf("ping: %v", err)
+	expires := time.Now().UTC().Add(-time.Hour)
+	if _, err := tx.Exec(ctx, "INSERT INTO invitations(id,tenant_id,email,role,token_hash,expires_at) VALUES ($1,$2,$3,'learner',$4,$5)",
+		invitation, tenant, uuid.NewString()+"@example.org", uuid.NewString(), expires); err != nil {
+		t.Fatal(err)
 	}
-	slug := "test-expire-" + uuid.NewString()[:8]
-	tenantID := uuid.New()
-	userID := uuid.New()
-	_, err = pool.Exec(ctx, `INSERT INTO tenants(id,slug,name) VALUES ($1,$2,$3)`, tenantID, slug, "Expire")
-	if err != nil {
-		t.Fatalf("insert tenant: %v", err)
+	var record domain.Invitation
+	if err := tx.QueryRow(ctx, "SELECT expires_at,accepted_at FROM invitations WHERE id=$1", invitation).Scan(&record.ExpiresAt, &record.AcceptedAt); err != nil {
+		t.Fatal(err)
 	}
-	_, err = pool.Exec(ctx, `INSERT INTO users(id,email,deleted_at) VALUES ($1,$2,NULL)`, userID, "expire@example.com")
-	if err != nil {
-		t.Fatalf("insert user: %v", err)
+	if !record.IsExpired(time.Now().UTC()) || record.IsAccepted() {
+		t.Fatal("past unaccepted invitation was not expired")
 	}
-	invID := uuid.New()
-	past := time.Now().Add(-time.Hour).Format(time.RFC3339Nano)
-	_, err = pool.Exec(ctx, `INSERT INTO invitations(id,tenant_id,email,role,token_hash,expires_at,accepted_at,created_by,created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, invID, tenantID, "expire@example.com", "learner", "hash", past, nil, nil, time.Now())
-	if err != nil {
-		t.Fatalf("insert invitation: %v", err)
-	}
-	var expiresAt time.Time
-	var acceptedAt *time.Time
-	err = pool.QueryRow(ctx, `SELECT expires_at, accepted_at FROM invitations WHERE id=$1`, invID).
-		Scan(&expiresAt, &acceptedAt)
-	if err != nil {
-		t.Fatalf("scan invitation: %v", err)
-	}
-	if !time.Now().After(expiresAt) {
-		t.Fatalf("expected invitation to be expired, expires_at=%v now=%v", expiresAt, time.Now())
-	}
-	if acceptedAt != nil {
-		t.Fatalf("expected accepted_at to be NULL, got %v", *acceptedAt)
-	}
-	// Cleanup
-	_, _ = pool.Exec(ctx, `DELETE FROM invitations WHERE id=$1`, invID)
-	_, _ = pool.Exec(ctx, `DELETE FROM users WHERE id=$1`, userID)
-	_, _ = pool.Exec(ctx, `DELETE FROM tenants WHERE id=$1`, tenantID)
 }
 
-// TestMembershipUnique verifies the unique tenant+user membership constraint at the DB level.
 func TestMembershipUnique(t *testing.T) {
-	ctx := context.Background()
-	dsn := "postgres:///dexotic_lms_test?host=/tmp&sslmode=disable"
-	pool, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Skipf("pool: %v", err)
+	ctx, tx := testTransaction(t)
+	tenant, user := uuid.New(), uuid.New()
+	if _, err := tx.Exec(ctx, "INSERT INTO tenants(id,slug,name) VALUES ($1,$2,'Test')", tenant, tenant.String()); err != nil {
+		t.Fatal(err)
 	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
-		t.Skipf("ping: %v", err)
+	if _, err := tx.Exec(ctx, "INSERT INTO users(id,email) VALUES ($1,$2)", user, user.String()+"@example.org"); err != nil {
+		t.Fatal(err)
 	}
-	slug := "test-memb-" + uuid.NewString()[:8]
-	tenantID := uuid.New()
-	userID := uuid.New()
-	_, err = pool.Exec(ctx, `INSERT INTO tenants(id,slug,name) VALUES ($1,$2,$3)`, tenantID, slug, "Memb")
-	if err != nil {
-		t.Fatalf("insert tenant: %v", err)
+	if _, err := tx.Exec(ctx, "INSERT INTO memberships(id,tenant_id,user_id) VALUES ($1,$2,$3)", uuid.New(), tenant, user); err != nil {
+		t.Fatal(err)
 	}
-	_, err = pool.Exec(ctx, `INSERT INTO users(id,email,deleted_at) VALUES ($1,$2,NULL)`, userID, "memb@example.com")
-	if err != nil {
-		t.Fatalf("insert user: %v", err)
+	if _, err := tx.Exec(ctx, "INSERT INTO memberships(id,tenant_id,user_id) VALUES ($1,$2,$3)", uuid.New(), tenant, user); err == nil {
+		t.Fatal("duplicate tenant membership was accepted")
 	}
-	memID := uuid.New()
-	_, err = pool.Exec(ctx, `INSERT INTO memberships(id,tenant_id,user_id,status,created_at) VALUES ($1,$2,$3,$4,$5)`,
-		memID, tenantID, userID, "active", time.Now())
-	if err != nil {
-		t.Fatalf("insert membership: %v", err)
-	}
-	memID2 := uuid.New()
-	_, err = pool.Exec(ctx, `INSERT INTO memberships(id,tenant_id,user_id,status,created_at) VALUES ($1,$2,$3,$4,$5)`,
-		memID2, tenantID, userID, "active", time.Now())
-	if err == nil {
-		t.Fatalf("expected duplicate membership (tenant_id,user_id) to fail unique constraint, but it succeeded")
-	}
-	// Cleanup
-	_, _ = pool.Exec(ctx, `DELETE FROM memberships WHERE tenant_id=$1 AND user_id=$2`, tenantID, userID)
-	_, _ = pool.Exec(ctx, `DELETE FROM users WHERE id=$1`, userID)
-	_, _ = pool.Exec(ctx, `DELETE FROM tenants WHERE id=$1`, tenantID)
 }

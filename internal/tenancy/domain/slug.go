@@ -35,7 +35,7 @@ func ValidateSlug(slug string) error {
 	if len(slug) < 3 || len(slug) > 40 {
 		return apperror.New(apperror.CodeValidation, "slug must be 3-40 characters")
 	}
-	if reservedSlugs[slug] {
+	if IsReservedSlug(slug) {
 		return apperror.New(apperror.CodeValidation, "slug is reserved")
 	}
 	if !slugRe.MatchString(slug) {
@@ -47,4 +47,9 @@ func ValidateSlug(slug string) error {
 // NormalizeSlug returns canonical lowercased slug.
 func NormalizeSlug(slug string) string {
 	return strings.ToLower(strings.TrimSpace(slug))
+}
+
+// IsReservedSlug reports whether a normalized slug is reserved for platform routes.
+func IsReservedSlug(slug string) bool {
+	return reservedSlugs[NormalizeSlug(slug)]
 }

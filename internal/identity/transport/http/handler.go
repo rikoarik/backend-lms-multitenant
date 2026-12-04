@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	identityApp "github.com/dexotic/dexotic-lms/internal/identity/application"
+	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
 	"github.com/dexotic/dexotic-lms/internal/shared/httpapi"
 )
 
@@ -33,7 +34,7 @@ type registerReq struct {
 func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	var req registerReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpapi.WriteError(w, r, err)
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "invalid request"))
 		return
 	}
 	out, err := h.userSvc.Register(r.Context(), identityApp.RegisterInput{
@@ -57,7 +58,7 @@ type loginReq struct {
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	var req loginReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpapi.WriteError(w, r, err)
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "invalid request"))
 		return
 	}
 	out, err := h.userSvc.Authenticate(r.Context(), identityApp.AuthenticateInput{

@@ -3,22 +3,25 @@
 // prompts, or payment credentials.
 package apperror
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // Code is a stable machine-readable error code.
 type Code string
 
 const (
-	CodeValidation   Code = "validation"
-	CodeDenied       Code = "denied"
-	CodeNotFound     Code = "not_found"
-	CodeConflict     Code = "conflict"
-	CodeQuota        Code = "quota"
-	CodeSuspended    Code = "suspended"
-	CodeTimeout      Code = "timeout"
-	CodeOffline      Code = "offline"
-	CodeUnavailable  Code = "unavailable"
-	CodeInternal     Code = "internal"
+	CodeValidation  Code = "validation"
+	CodeDenied      Code = "denied"
+	CodeNotFound    Code = "not_found"
+	CodeConflict    Code = "conflict"
+	CodeQuota       Code = "quota"
+	CodeSuspended   Code = "suspended"
+	CodeTimeout     Code = "timeout"
+	CodeOffline     Code = "offline"
+	CodeUnavailable Code = "unavailable"
+	CodeInternal    Code = "internal"
 )
 
 // Error is a typed application error.
@@ -74,8 +77,7 @@ func (e *Error) HTTPStatus() int {
 
 // As finds the first *Error in err's chain.
 func As(err error) (*Error, bool) {
-	if e, ok := err.(*Error); ok {
-		return e, true
-	}
-	return nil, false
+	var e *Error
+	ok := errors.As(err, &e)
+	return e, ok
 }

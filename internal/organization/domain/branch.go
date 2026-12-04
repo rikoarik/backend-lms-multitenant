@@ -3,12 +3,13 @@ package domain
 import (
 	"regexp"
 	"time"
+	"unicode/utf8"
 
-	"github.com/google/uuid"
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
+	"github.com/google/uuid"
 )
 
-var branchCodeRe = regexp.MustCompile(`^[A-Z0-9]{2,6}$`)
+var branchCodeRe = regexp.MustCompile(`^[A-Z0-9-]{2,16}$`)
 
 // Branch is tenant-scoped.
 type Branch struct {
@@ -24,7 +25,7 @@ type Branch struct {
 
 func ValidateBranchCode(code string) error {
 	if !branchCodeRe.MatchString(code) {
-		return apperror.New(apperror.CodeValidation, "branch code must be 2-6 uppercase alphanumeric characters")
+		return apperror.New(apperror.CodeValidation, "branch code must be 2-16 uppercase letters, digits or hyphens")
 	}
 	return nil
 }
@@ -36,8 +37,8 @@ func ValidateBranch(b *Branch) error {
 	if err := ValidateBranchCode(b.Code); err != nil {
 		return err
 	}
-	if len(b.Name) < 2 || len(b.Name) > 200 {
-		return apperror.New(apperror.CodeValidation, "branch name must be 2-200 characters")
+	if length := utf8.RuneCountInString(b.Name); length < 2 || length > 80 {
+		return apperror.New(apperror.CodeValidation, "branch name must be 2-80 characters")
 	}
 	if b.Timezone == "" {
 		return apperror.New(apperror.CodeValidation, "timezone required")

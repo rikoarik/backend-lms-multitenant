@@ -5,14 +5,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
-	tenancyDomain "github.com/dexotic/dexotic-lms/internal/tenancy/domain"
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
+	tenancyDomain "github.com/dexotic/dexotic-lms/internal/tenancy/domain"
 )
 
 type Clock interface {
@@ -22,14 +21,16 @@ type Clock interface {
 // TenantService orchestrates provision, slug check, invite/accept.
 type TenantService struct {
 	tenantRepo     TenantRepo
+	provisioner    Provisioner
+	initialPlan    InitialPlanSelector
 	membershipRepo MembershipRepo
 	invitationRepo InvitationRepo
 	outbox         OutboxPublisher
 	clock          Clock
 }
 
-func NewTenantService(tr TenantRepo, mr MembershipRepo, ir InvitationRepo, ob OutboxPublisher, clock Clock) *TenantService {
-	return &TenantService{tenantRepo: tr, membershipRepo: mr, invitationRepo: ir, outbox: ob, clock: clock}
+func NewTenantService(tr TenantRepo, mr MembershipRepo, ir InvitationRepo, ob OutboxPublisher, clock Clock, provisioner Provisioner, initialPlan InitialPlanSelector) *TenantService {
+	return &TenantService{tenantRepo: tr, provisioner: provisioner, initialPlan: initialPlan, membershipRepo: mr, invitationRepo: ir, outbox: ob, clock: clock}
 }
 
 // CheckSlug checks availability without reservation (BR-T01, no header trust).
@@ -38,26 +39,19 @@ func (s *TenantService) CheckSlug(ctx context.Context, raw string) (available bo
 	if verr := tenancyDomain.ValidateSlug(normalized); verr != nil {
 		return false, normalized, verr
 	}
-	_, ferr := s.tenantRepo.FindBySlug(ctx, normalized)
-	if ferr != nil {
-		// not found => available (repo returns not-found error)
-		// we sniff by apperror CodeNotFound, otherwise propagate internal
-		if ae, ok := apperror.As(ferr); ok && ae.Code == apperror.CodeNotFound {
-			return true, normalized, nil
-		}
-		// If repo returns nil,nil convention also available
-		return true, normalized, nil
+	exists, err := s.tenantRepo.SlugExists(ctx, normalized)
+	if err != nil {
+		return false, normalized, err
 	}
-	// found
-	return false, normalized, nil
+	return !exists, normalized, nil
 }
 
 type ProvisionInput struct {
-	Slug       string
-	Name       string
-	Preset     tenancyDomain.Preset
-	ActorID    uuid.UUID // provisioning user
-	ActorRef   string
+	Slug          string
+	Name          string
+	Preset        tenancyDomain.Preset
+	ActorID       uuid.UUID // provisioning user
+	ActorRef      string
 	CorrelationID string
 }
 
@@ -81,6 +75,16 @@ func (s *TenantService) Provision(ctx context.Context, in ProvisionInput) (*Prov
 	if !av {
 		return nil, apperror.New(apperror.CodeConflict, "slug already taken")
 	}
+	if s.initialPlan == nil || s.provisioner == nil {
+		return nil, apperror.New(apperror.CodeUnavailable, "tenant provisioning is unavailable")
+	}
+	plan, err := s.initialPlan.InitialPlan(ctx, in.Preset)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(plan) == "" {
+		return nil, apperror.New(apperror.CodeUnavailable, "initial tenant plan is unavailable")
+	}
 
 	now := s.clock.Now()
 	tenant := &tenancyDomain.Tenant{
@@ -89,14 +93,11 @@ func (s *TenantService) Provision(ctx context.Context, in ProvisionInput) (*Prov
 		Name:      strings.TrimSpace(in.Name),
 		Preset:    in.Preset,
 		Lifecycle: tenancyDomain.LifecycleTrial, // BR-T01 trial starts
-		PlanName:  "starter",
+		PlanName:  plan,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
 	if err := tenancyDomain.ValidateTenant(tenant); err != nil {
-		return nil, err
-	}
-	if err := s.tenantRepo.Create(ctx, tenant); err != nil {
 		return nil, err
 	}
 	// owner membership — BR-T03
@@ -110,12 +111,8 @@ func (s *TenantService) Provision(ctx context.Context, in ProvisionInput) (*Prov
 	if err := tenancyDomain.ValidateMembership(mem); err != nil {
 		return nil, err
 	}
-	if err := s.membershipRepo.Create(ctx, mem); err != nil {
+	if err := s.provisioner.Provision(ctx, tenant, mem, in.ActorRef, in.CorrelationID); err != nil {
 		return nil, err
-	}
-	// outbox event
-	if s.outbox != nil {
-		_ = s.outbox.PublishTenantProvisioned(ctx, tenant.ID, tenant.Slug, in.ActorRef, in.CorrelationID)
 	}
 	return &ProvisionOutput{Tenant: tenant}, nil
 }
@@ -210,7 +207,13 @@ func (s *TenantService) AcceptInvitation(ctx context.Context, in AcceptInput) (*
 		return nil, apperror.New(apperror.CodeValidation, "token required")
 	}
 	inv, err := s.invitationRepo.FindByTokenHash(ctx, hash)
-	if err != nil || inv == nil {
+	if err != nil {
+		appErr, ok := apperror.As(err)
+		if !ok || appErr.Code != apperror.CodeNotFound {
+			return nil, err
+		}
+	}
+	if inv == nil {
 		return nil, apperror.New(apperror.CodeNotFound, "invitation not found")
 	}
 	now := s.clock.Now()
@@ -221,7 +224,13 @@ func (s *TenantService) AcceptInvitation(ctx context.Context, in AcceptInput) (*
 		return nil, apperror.New(apperror.CodeValidation, "invitation expired")
 	}
 	// create membership if not exists
-	existing, _ := s.membershipRepo.FindByTenantAndUser(ctx, inv.TenantID, in.UserID)
+	existing, err := s.membershipRepo.FindByTenantAndUser(ctx, inv.TenantID, in.UserID)
+	if err != nil {
+		appErr, ok := apperror.As(err)
+		if !ok || appErr.Code != apperror.CodeNotFound {
+			return nil, err
+		}
+	}
 	if existing != nil {
 		return nil, apperror.New(apperror.CodeConflict, "already a member")
 	}
@@ -242,6 +251,5 @@ func (s *TenantService) AcceptInvitation(ctx context.Context, in AcceptInput) (*
 	if s.outbox != nil {
 		_ = s.outbox.PublishMemberJoined(ctx, inv.TenantID, in.UserID, in.ActorRef, in.CorrelationID)
 	}
-	_ = fmt.Sprintf // keep fmt import if unused elsewhere; removed linter noise control in handler
 	return mem, nil
 }

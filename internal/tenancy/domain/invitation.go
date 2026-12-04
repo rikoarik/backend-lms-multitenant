@@ -3,8 +3,8 @@ package domain
 import (
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
+	"github.com/google/uuid"
 )
 
 // Invitation — single-use, bound to email+tenant, expiry. BR-T03/T04.
@@ -40,7 +40,7 @@ func ValidateInvitation(inv *Invitation) error {
 }
 
 func (inv *Invitation) IsExpired(now time.Time) bool {
-	return now.After(inv.ExpiresAt)
+	return !now.Before(inv.ExpiresAt)
 }
 
 func (inv *Invitation) IsAccepted() bool {

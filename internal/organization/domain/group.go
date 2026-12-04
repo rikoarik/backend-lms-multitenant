@@ -3,8 +3,8 @@ package domain
 import (
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
+	"github.com/google/uuid"
 )
 
 type Group struct {
@@ -37,6 +37,7 @@ type GroupRepository interface {
 }
 
 type GroupMembership struct {
+	TenantID  uuid.UUID
 	GroupID   uuid.UUID
 	UserID    uuid.UUID
 	CreatedAt time.Time

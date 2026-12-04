@@ -3,12 +3,22 @@ package application
 import (
 	"context"
 
-	"github.com/google/uuid"
 	tenancyDomain "github.com/dexotic/dexotic-lms/internal/tenancy/domain"
+	"github.com/google/uuid"
 )
+
+type Provisioner interface {
+	Provision(ctx context.Context, tenant *tenancyDomain.Tenant, owner *tenancyDomain.Membership, actorRef, correlationID string) error
+}
+
+// InitialPlanSelector resolves the initial plan from an authoritative policy.
+type InitialPlanSelector interface {
+	InitialPlan(ctx context.Context, preset tenancyDomain.Preset) (string, error)
+}
 
 // TenantRepo port.
 type TenantRepo interface {
+	SlugExists(ctx context.Context, slug string) (bool, error)
 	FindByID(ctx context.Context, id uuid.UUID) (*tenancyDomain.Tenant, error)
 	FindBySlug(ctx context.Context, slug string) (*tenancyDomain.Tenant, error)
 	Create(ctx context.Context, t *tenancyDomain.Tenant) error

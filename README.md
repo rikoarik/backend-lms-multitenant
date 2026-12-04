@@ -10,12 +10,51 @@ Gunakan Go 1.27 dan PostgreSQL. Buat database pengembangan kosong dan sesuaikan 
 
 ```sh
 cp .env.example .env
-psql -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000001_foundation.sql
-psql -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000002_identity_tenancy_org.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000001_foundation.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000002_identity_tenancy_org.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000003_role_grant_tenant_constraints.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000004_organization_tenant_constraints.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000005_group_membership_scope.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000006_organization_tenant_rls.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000007_role_permissions.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000008_session_hash_unique.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000009_authentication_proofs.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000010_slug_availability.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000011_session_identity_projection.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000012_session_operations.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000013_record_authentication_proof.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000014_membership_resolution.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000015_workspace_projection.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000016_pending_invitation_projection.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000017_branch_pagination_index.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000018_tenant_event_version.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000019_branch_outbox_insert.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000020_branch_creation_authorization_lock.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000021_branch_create_idempotency.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000022_organization_audit.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000023_unique_global_role_grant.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000024_branch_requests_membership_scope.sql
 go run ./apps/api
 ```
 
 Cek API di [localhost:8080/api/v1/healthz](http://localhost:8080/api/v1/healthz). Worker lokal memakai konfigurasi database yang sama dan dijalankan dengan `go run ./apps/worker`.
+
+Sebelum menerapkan migrasi 000023 pada database yang berisi data, periksa grant global duplikat dengan query berikut. Migrasi akan gagal jika duplikat masih ada; tinjau dan rekonsiliasi data tersebut secara terkontrol sebelum mencoba kembali.
+
+```sql
+SELECT tenant_id, membership_id, role_id, count(*)
+FROM role_grants WHERE branch_id IS NULL
+GROUP BY tenant_id, membership_id, role_id HAVING count(*) > 1;
+```
+
+Sebelum migrasi 000024 pada database yang sudah berisi data, periksa catatan retry tanpa membership yang sesuai. Migrasi akan menolaknya sampai data direkonsiliasi.
+
+```sql
+SELECT r.tenant_id, r.actor_id, count(*)
+FROM branch_creation_requests r
+LEFT JOIN memberships m ON m.tenant_id = r.tenant_id AND m.user_id = r.actor_id
+WHERE m.id IS NULL GROUP BY r.tenant_id, r.actor_id;
+```
 
 ## Verifikasi
 
@@ -26,8 +65,8 @@ go test ./...
 node tools/guard-backend.mjs
 ```
 
-Untuk tes integrasi, siapkan database pengujian terpisah bernama `dexotic_lms_test` dengan migrasi yang sama. Suite ini memakai socket PostgreSQL di `/tmp` dan menulis data uji.
+Untuk tes integrasi, siapkan database PostgreSQL pengujian terpisah dengan seluruh migrasi. Tetapkan `LMS_TEST_DATABASE_URL` ke database tersebut. Sebagian tes membuat peran database sementara dan membutuhkan hak membuat peran.
 
 ```sh
-go test -tags=integration -count=1 -v ./internal/tenancy/infrastructure/postgres_test
+go test -race -tags=integration -count=1 -v ./...
 ```
