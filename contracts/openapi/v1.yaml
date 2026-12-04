@@ -1,0 +1,492 @@
+openapi: 3.1.0
+info:
+  title: Dexotic LMS API v1 (provisional, WP00-WP01)
+  version: 0.0.1-wp01-provisional
+  description: >
+    Provisional OpenAPI skeleton — maps FE ports from lib/api/ports.ts.
+    No business endpoints are approved. This file is the canonical contract
+    source for future typed clients (AGENTS.md section 2/3). Implementations must
+    not invent undocumented endpoints or scatter literals.
+    All WP01 paths carry x-provisional:true — no G1 approval claimed.
+servers:
+  - url: http://localhost:8080/api/v1
+paths:
+  /healthz:
+    get:
+      summary: Health
+      operationId: healthz
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      status: { type: string }
+                      version: { type: string }
+
+  /openapi.yaml:
+    get:
+      summary: OpenAPI document
+      operationId: getOpenAPI
+      responses:
+        '200':
+          description: spec
+
+  # --- WP01 provisional — Auth -------------------------------------------------
+  /auth/sign-in:
+    post:
+      summary: Sign in (provisional)
+      operationId: authSignIn
+      x-provisional: true
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignInRequest' }
+      responses:
+        '200':
+          description: signed in or MFA required
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignInResponse' }
+        default:
+          description: error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /auth/mfa/verify:
+    post:
+      summary: Verify MFA (provisional)
+      operationId: authMfaVerify
+      x-provisional: true
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaVerifyRequest' }
+      responses:
+        '200':
+          description: mfa result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MfaVerifyResponse' }
+        default:
+          description: error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /auth/password-reset/request:
+    post:
+      summary: Request password reset (provisional)
+      operationId: authPasswordResetRequest
+      x-provisional: true
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordResetRequest' }
+      responses:
+        '200':
+          description: generic sent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasswordResetResponse' }
+        default:
+          description: error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /auth/password-reset/complete:
+    post:
+      summary: Complete password reset (provisional)
+      operationId: authPasswordResetComplete
+      x-provisional: true
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordResetCompleteRequest' }
+      responses:
+        '200':
+          description: result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasswordResetResponse' }
+        default:
+          description: error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # --- WP01 provisional — Account / workspaces --------------------------------
+  /account/workspaces:
+    get:
+      summary: List workspaces for current user (provisional)
+      operationId: listWorkspaces
+      x-provisional: true
+      tags: [account]
+      responses:
+        '200':
+          description: workspaces
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkspacesResponse' }
+        default:
+          description: error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # --- WP01 provisional — Tenancy bootstrap -----------------------------------
+  /tenants/check-slug:
+    post:
+      summary: Check tenant slug availability (provisional)
+      operationId: checkSlug
+      x-provisional: true
+      tags: [tenants]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CheckSlugRequest' }
+      responses:
+        '200':
+          description: slug check
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CheckSlugResponse' }
+        default:
+          description: error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /tenants/provision:
+    post:
+      summary: Provision tenant (provisional)
+      operationId: provisionTenant
+      x-provisional: true
+      tags: [tenants]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProvisionRequest' }
+      responses:
+        '200':
+          description: provision queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProvisionResponse' }
+        default:
+          description: error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # --- WP01 provisional — Org / members / branches ----------------------------
+  /tenants/{slug}/members:
+    get:
+      summary: List members for tenant slug (provisional)
+      operationId: listMembers
+      x-provisional: true
+      tags: [tenants]
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[a-z0-9-]{3,32}$' }
+      responses:
+        '200':
+          description: members
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MembersResponse' }
+        default:
+          description: error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /tenants/{slug}/members/invite:
+    post:
+      summary: Invite member (provisional)
+      operationId: inviteMember
+      x-provisional: true
+      tags: [tenants]
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InviteMemberRequest' }
+      responses:
+        '200':
+          description: invite result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantMutationResponse' }
+        default:
+          description: error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /tenants/{slug}/members/accept:
+    post:
+      summary: Accept invitation (provisional)
+      operationId: acceptInvitation
+      x-provisional: true
+      tags: [tenants]
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AcceptInvitationRequest' }
+      responses:
+        '200':
+          description: accept result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitationResponse' }
+        default:
+          description: error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /tenants/{slug}/branches:
+    post:
+      summary: Create branch under tenant slug (provisional)
+      operationId: createBranch
+      x-provisional: true
+      tags: [tenants]
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateBranchRequest' }
+      responses:
+        '200':
+          description: branch mutation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantMutationResponse' }
+        default:
+          description: error
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+components:
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            correlationId: { type: string }
+            retryable: { type: boolean }
+
+    # ---- Auth ----
+    SignInRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8, maxLength: 128 }
+        tenantSlug: { type: string, description: optional hint, pattern: '^[a-z0-9-]{3,32}$' }
+
+    SignInResponse:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, mfa_required, invalid, locked] }
+        redirectTo: { type: string, description: path after success }
+        challengeId: { type: string, format: uuid }
+        hint: { type: string }
+        message: { type: string }
+
+    MfaVerifyRequest:
+      type: object
+      required: [challengeId, code]
+      properties:
+        challengeId: { type: string, format: uuid }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+
+    MfaVerifyResponse:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, invalid, expired] }
+        redirectTo: { type: string }
+        message: { type: string }
+        attemptsLeft: { type: integer, minimum: 0 }
+
+    PasswordResetRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+
+    PasswordResetCompleteRequest:
+      type: object
+      required: [token, password, confirm]
+      properties:
+        token: { type: string, minLength: 16 }
+        password: { type: string, minLength: 8, maxLength: 128 }
+        confirm: { type: string, minLength: 8, maxLength: 128 }
+
+    PasswordResetResponse:
+      type: object
+      required: [status, message]
+      properties:
+        status: { type: string, enum: [sent, sent_generic, invalid_token, weak_password, done] }
+        message: { type: string }
+
+    # ---- Account / workspaces ----
+    WorkspaceEntry:
+      type: object
+      required: [tenantId, tenantName, slug]
+      properties:
+        tenantId: { type: string, format: uuid }
+        tenantName: { type: string }
+        slug: { type: string, pattern: '^[a-z0-9-]{3,32}$' }
+        role: { type: string }
+        preset: { type: string }
+
+    WorkspacesResponse:
+      type: object
+      required: [memberships]
+      properties:
+        memberships:
+          type: array
+          items: { $ref: '#/components/schemas/WorkspaceEntry' }
+        invitations:
+          type: array
+          items: { $ref: '#/components/schemas/InvitationResponse' }
+
+    # ---- Tenancy bootstrap ----
+    CheckSlugRequest:
+      type: object
+      required: [slug]
+      properties:
+        slug: { type: string, pattern: '^[a-z0-9-]{3,32}$' }
+
+    CheckSlugResponse:
+      type: object
+      required: [status, slug, message]
+      properties:
+        status: { type: string, enum: [available, taken, reserved, invalid] }
+        slug: { type: string }
+        message: { type: string }
+        suggestions: { type: array, items: { type: string } }
+
+    ProvisionRequest:
+      type: object
+      required: [organizationName, slug, preset, ownerEmail, branchName]
+      properties:
+        organizationName: { type: string, minLength: 2, maxLength: 120 }
+        slug: { type: string, pattern: '^[a-z0-9-]{3,32}$' }
+        preset: { type: string, enum: [school, higher_ed, corporate, training_center, creator, community] }
+        ownerEmail: { type: string, format: email }
+        branchName: { type: string, minLength: 2, maxLength: 80 }
+
+    ProvisionResponse:
+      type: object
+      required: [status, message]
+      properties:
+        status: { type: string, enum: [queued, validation_error, denied] }
+        caseId: { type: string }
+        message: { type: string }
+        fields: { type: array, items: { type: string } }
+
+    # ---- Org / members / branches ----
+    MemberEntry:
+      type: object
+      required: [id, email, role]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { type: string }
+        branch: { type: string, description: branch code or id }
+        status: { type: string, enum: [active, invited, suspended, expired] }
+
+    MembersResponse:
+      type: object
+      required: [members]
+      properties:
+        members:
+          type: array
+          items: { $ref: '#/components/schemas/MemberEntry' }
+
+    InviteMemberRequest:
+      type: object
+      required: [email, role]
+      properties:
+        email: { type: string, format: email }
+        role: { type: string, description: RoleKey from view-model }
+        branch: { type: string }
+        branches: { type: array, items: { type: string } }
+
+    TenantMutationResponse:
+      type: object
+      required: [status, message]
+      properties:
+        status: { type: string, enum: [updated, queued, validation_error, denied, error] }
+        message: { type: string }
+
+    AcceptInvitationRequest:
+      type: object
+      required: [invitationId]
+      properties:
+        invitationId: { type: string, format: uuid }
+
+    InvitationResponse:
+      type: object
+      required: [status, message]
+      properties:
+        status: { type: string, enum: [accepted, declined, expired] }
+        tenantSlug: { type: string }
+        message: { type: string }
+
+    CreateBranchRequest:
+      type: object
+      required: [name, code]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 80 }
+        code: { type: string, pattern: '^[A-Z0-9-]{2,16}$', description: readable branch code }
+        timeZone: { type: string, example: Asia/Jakarta }
+        address: { type: string }
