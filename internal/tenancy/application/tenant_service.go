@@ -115,7 +115,7 @@ func (s *TenantService) Provision(ctx context.Context, in ProvisionInput) (*Prov
 	if err := tenancyDomain.ValidateMembership(mem); err != nil {
 		return nil, err
 	}
-	if err := s.provisioner.Provision(ctx, tenant, mem, strings.TrimSpace(in.InitialBranchName), in.ActorRef, in.CorrelationID); err != nil {
+	if err := PersistProvisioning(ctx, s.provisioner, tenant, mem, strings.TrimSpace(in.InitialBranchName), in.ActorRef, in.CorrelationID); err != nil {
 		return nil, err
 	}
 	return &ProvisionOutput{Tenant: tenant}, nil

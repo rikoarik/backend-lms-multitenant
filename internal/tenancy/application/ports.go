@@ -8,7 +8,16 @@ import (
 )
 
 type Provisioner interface {
-	Provision(ctx context.Context, tenant *tenancyDomain.Tenant, owner *tenancyDomain.Membership, branchName, actorRef, correlationID string) error
+	WithinTransaction(ctx context.Context, fn func(ProvisioningTransaction) error) error
+}
+
+type ProvisioningTransaction interface {
+	VerifyOwner(ctx context.Context, userID uuid.UUID) error
+	CreateTenant(ctx context.Context, tenant *tenancyDomain.Tenant) error
+	SetTenantScope(ctx context.Context, tenantID uuid.UUID) error
+	CreateMembership(ctx context.Context, owner *tenancyDomain.Membership) error
+	InitializeOrganization(ctx context.Context, tenant *tenancyDomain.Tenant, owner *tenancyDomain.Membership, branchName string) error
+	AppendProvisioned(ctx context.Context, tenant *tenancyDomain.Tenant, actorRef, correlationID string) error
 }
 
 // InitialPlanSelector resolves the initial plan from an authoritative policy.

@@ -79,8 +79,20 @@ func (s initialPlanStub) InitialPlan(_ context.Context, _ domain.Preset) (string
 
 type provisionerStub struct{ tenant *domain.Tenant }
 
-func (s *provisionerStub) Provision(_ context.Context, tenant *domain.Tenant, _ *domain.Membership, _, _, _ string) error {
+func (s *provisionerStub) WithinTransaction(_ context.Context, fn func(ProvisioningTransaction) error) error {
+	return fn(s)
+}
+func (s *provisionerStub) VerifyOwner(context.Context, uuid.UUID) error { return nil }
+func (s *provisionerStub) CreateTenant(_ context.Context, tenant *domain.Tenant) error {
 	s.tenant = tenant
+	return nil
+}
+func (s *provisionerStub) SetTenantScope(context.Context, uuid.UUID) error            { return nil }
+func (s *provisionerStub) CreateMembership(context.Context, *domain.Membership) error { return nil }
+func (s *provisionerStub) InitializeOrganization(context.Context, *domain.Tenant, *domain.Membership, string) error {
+	return nil
+}
+func (s *provisionerStub) AppendProvisioned(context.Context, *domain.Tenant, string, string) error {
 	return nil
 }
 

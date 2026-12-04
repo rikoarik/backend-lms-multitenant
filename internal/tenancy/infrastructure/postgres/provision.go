@@ -12,10 +12,10 @@ import (
 	orgapp "github.com/dexotic/dexotic-lms/internal/organization/application"
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
 	"github.com/dexotic/dexotic-lms/internal/shared/outbox"
+	"github.com/dexotic/dexotic-lms/internal/tenancy/application"
 	"github.com/dexotic/dexotic-lms/internal/tenancy/domain"
 )
 
-// Provisioner persists the tenant, owner membership and event atomically.
 type Provisioner struct {
 	pool         *pgxpool.Pool
 	organization InitialOrganizationBootstrapper
@@ -29,10 +29,7 @@ func NewProvisioner(pool *pgxpool.Pool, organization InitialOrganizationBootstra
 	return &Provisioner{pool: pool, organization: organization}
 }
 
-func (p *Provisioner) Provision(ctx context.Context, tenant *domain.Tenant, owner *domain.Membership, branchName, actorRef, correlationID string) error {
-	if tenant == nil || owner == nil || tenant.ID == uuid.Nil || owner.TenantID != tenant.ID {
-		return apperror.New(apperror.CodeValidation, "tenant and owner membership must match")
-	}
+func (p *Provisioner) WithinTransaction(ctx context.Context, fn func(application.ProvisioningTransaction) error) error {
 	if p.pool == nil || p.organization == nil {
 		return apperror.New(apperror.CodeUnavailable, "organization bootstrap unavailable")
 	}
@@ -41,37 +38,52 @@ func (p *Provisioner) Provision(ctx context.Context, tenant *domain.Tenant, owne
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := fn(&provisioningTransaction{tx: tx, organization: p.organization}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+type provisioningTransaction struct {
+	tx           pgx.Tx
+	organization InitialOrganizationBootstrapper
+}
+
+func (p *provisioningTransaction) VerifyOwner(ctx context.Context, userID uuid.UUID) error {
 	var verified bool
-	if err := tx.QueryRow(ctx, "SELECT public.lock_verified_provisioning_actor($1)", owner.UserID).Scan(&verified); err != nil {
+	if err := p.tx.QueryRow(ctx, "SELECT public.lock_verified_provisioning_actor($1)", userID).Scan(&verified); err != nil {
 		return err
 	}
 	if !verified {
 		return apperror.New(apperror.CodeDenied, "verified identity required")
 	}
+	return nil
+}
 
-	_, err = tx.Exec(ctx, `INSERT INTO tenants(id,slug,name,preset,lifecycle,plan_name,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		tenant.ID, tenant.Slug, tenant.Name, tenant.Preset, tenant.Lifecycle, tenant.PlanName, tenant.CreatedAt, tenant.UpdatedAt)
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "idx_tenants_slug" {
-			return apperror.New(apperror.CodeConflict, "slug already taken")
-		}
-		return err
+func (p *provisioningTransaction) CreateTenant(ctx context.Context, tenant *domain.Tenant) error {
+	_, err := p.tx.Exec(ctx, `INSERT INTO tenants(id,slug,name,preset,lifecycle,plan_name,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, tenant.ID, tenant.Slug, tenant.Name, tenant.Preset, tenant.Lifecycle, tenant.PlanName, tenant.CreatedAt, tenant.UpdatedAt)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "idx_tenants_slug" {
+		return apperror.New(apperror.CodeConflict, "slug already taken")
 	}
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenant.ID.String()); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO memberships(id,tenant_id,user_id,status,created_at) VALUES ($1,$2,$3,$4,$5)`,
-		owner.ID, owner.TenantID, owner.UserID, owner.Status, owner.CreatedAt)
-	if err != nil {
-		return err
-	}
-	if err := p.organization.Initialize(ctx, tx, orgapp.BootstrapInput{TenantID: tenant.ID, OwnerMembershipID: owner.ID, OwnerUserID: owner.UserID, Preset: string(tenant.Preset), BranchName: branchName, CreatedAt: tenant.CreatedAt}); err != nil {
-		return err
-	}
+	return err
+}
+
+func (p *provisioningTransaction) SetTenantScope(ctx context.Context, tenantID uuid.UUID) error {
+	_, err := p.tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID.String())
+	return err
+}
+
+func (p *provisioningTransaction) CreateMembership(ctx context.Context, owner *domain.Membership) error {
+	_, err := p.tx.Exec(ctx, `INSERT INTO memberships(id,tenant_id,user_id,status,created_at) VALUES ($1,$2,$3,$4,$5)`, owner.ID, owner.TenantID, owner.UserID, owner.Status, owner.CreatedAt)
+	return err
+}
+
+func (p *provisioningTransaction) InitializeOrganization(ctx context.Context, tenant *domain.Tenant, owner *domain.Membership, branchName string) error {
+	return p.organization.Initialize(ctx, p.tx, orgapp.BootstrapInput{TenantID: tenant.ID, OwnerMembershipID: owner.ID, OwnerUserID: owner.UserID, Preset: string(tenant.Preset), BranchName: branchName, CreatedAt: tenant.CreatedAt})
+}
+
+func (p *provisioningTransaction) AppendProvisioned(ctx context.Context, tenant *domain.Tenant, actorRef, correlationID string) error {
 	event := outbox.New("tenant.provisioned", 1, &tenant.ID, tenant.ID.String(), 1, actorRef, correlationID, map[string]any{"slug": tenant.Slug})
-	if err := outbox.Append(ctx, tx, event); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return outbox.Append(ctx, p.tx, event)
 }
