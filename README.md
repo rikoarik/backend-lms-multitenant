@@ -6,6 +6,8 @@ Implementasi identity, tenancy, dan organisasi masih dalam tahap awal. Kontrak A
 
 Endpoint lama `/api/v1/auth/login` belum menerbitkan sesi dan sekarang mengembalikan status tidak tersedia. Login produksi memerlukan adapter identitas, MFA, serta transport sesi yang disetujui; verifikasi kata sandi saja tidak dianggap login berhasil.
 
+Pemeriksa kata sandi provisional menggunakan snapshot hash dan versi kredensial serta mewajibkan kebijakan MFA yang disuntikkan. Pemeriksa ini belum dipasang pada endpoint: kebijakan MFA sebenarnya, pembatasan login, dan pemeriksaan tingkat autentikasi pada aksi berisiko masih diperlukan.
+
 Konfirmasi email, token sekali pakai, pembatas percobaan dan worker pengiriman dapat dihubungkan secara eksplisit, tetapi tetap nonaktif secara default. Masa berlaku, batas percobaan, kunci rahasia dan identitas jaringan harus dikonfigurasi. Fungsi penerbit token hanya boleh diberikan kepada layanan tepercaya; migrasi tidak memberikan grant produksi. Ketahanan respons terhadap pembocoran keberadaan akun, transport token, serta peninjauan hak akses masih diperlukan sebelum penggunaan produksi.
 
 Adapter SMTP provisional tersedia untuk TLS langsung atau STARTTLS wajib. Worker dapat dikonfigurasi secara eksplisit melalui variabel `LMS_EMAIL_*` pada `.env.example`; konfigurasi dan role database yang tidak lengkap atau tidak terpisah menyebabkan startup gagal. Kunci antrean adalah JSON berisi ID kunci ke nilai base64 dari 32 byte rahasia; simpan di secret store, bukan repository. Pertahankan kunci lama sampai pekerjaan terkait selesai. Penerimaan pesan oleh server SMTP belum membuktikan email telah sampai ke penerima. Tidak ada penyedia yang telah disetujui atau dikonfigurasi.
@@ -62,6 +64,7 @@ psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000038_email_delivery_queue.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000039_registration.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000040_authentication_version.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000041_password_authentication_snapshot.sql
 go run ./apps/api
 ```
 
@@ -80,6 +83,8 @@ Migrasi 000029 memperkenalkan fungsi provisioning yang memeriksa sesi aktif. Mig
 Migrasi 000034 mengganti fungsi daftar workspace dan undangan yang hanya menerima ID pengguna dengan fungsi yang juga memeriksa sesi aktif. Grant lama hilang; grant untuk fungsi baru dan pembaruan aplikasi harus dikoordinasikan agar daftar tidak gagal selama rollout. Migrasi gagal jika ada dependensi tak terduga pada fungsi lama; kepemilikan fungsi dan grant produksi masih perlu ditinjau.
 
 Migrasi 000040 membatalkan bukti autentikasi lama yang belum dipakai dan mengganti fungsi pencatat bukti dengan versi yang terikat pada versi kredensial. Grant fungsi lama tidak berpindah; kode, grant baru, dan migrasi harus dikoordinasikan. Migrasi gagal bila ada dependensi tak terduga pada fungsi lama. Sesi yang sudah ada tidak otomatis dicabut oleh perubahan ini; kebijakan pencabutan dan recovery masih menunggu peninjauan.
+
+Migrasi 000041 menambahkan pembacaan snapshot kata sandi yang hanya boleh diberikan kepada verifier autentikasi tepercaya. Migrasi tidak memberi grant; role API, worker email dan role sesi tidak boleh memiliki akses tersebut. Pembaruan role dan kode harus dikoordinasikan karena pemeriksaan startup email memerlukan fungsi ini.
 
 Sebelum menerapkan migrasi 000023 pada database yang berisi data, periksa grant global duplikat dengan query berikut. Migrasi akan gagal jika duplikat masih ada; tinjau dan rekonsiliasi data tersebut secara terkontrol sebelum mencoba kembali.
 
