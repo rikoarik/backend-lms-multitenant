@@ -4,6 +4,8 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/url"
 	"os"
@@ -18,13 +20,16 @@ import (
 	"github.com/dexotic/dexotic-lms/internal/identity/domain"
 )
 
-type verifiedAdapter struct{ userID uuid.UUID }
+type verifiedAdapter struct {
+	userID  uuid.UUID
+	version int64
+}
 
-func (v verifiedAdapter) VerifyAuthentication(_ context.Context, evidence []byte) (uuid.UUID, error) {
+func (v verifiedAdapter) VerifyAuthentication(_ context.Context, evidence []byte) (application.VerifiedAuthentication, error) {
 	if string(evidence) != "verified-test-evidence" {
-		return uuid.Nil, errors.New("invalid evidence")
+		return application.VerifiedAuthentication{}, errors.New("invalid evidence")
 	}
-	return v.userID, nil
+	return application.VerifiedAuthentication{UserID: v.userID, Version: v.version}, nil
 }
 
 func TestProofIssuerAndSessionUseSeparateRoles(t *testing.T) {
@@ -67,7 +72,7 @@ func TestProofIssuerAndSessionUseSeparateRoles(t *testing.T) {
 	t.Cleanup(admin.Close)
 	idp, idpRole := createRole("lms_idp_")
 	api, apiRole := createRole("lms_api_")
-	if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public.record_authentication_proof(uuid,text,timestamptz) TO "+idpRole); err != nil {
+	if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public.record_authentication_proof(uuid,bigint,text,timestamptz),public.read_authentication_version(uuid) TO "+idpRole); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public.issue_proven_session(uuid,uuid,text,text,text,text,timestamptz,timestamptz), public.resolve_active_session(text) TO "+apiRole); err != nil {
@@ -83,7 +88,7 @@ func TestProofIssuerAndSessionUseSeparateRoles(t *testing.T) {
 		}
 	})
 	proofs := NewAuthenticationProofStore(idp)
-	proofService, err := application.NewAuthenticationProofService(verifiedAdapter{userID}, proofs, testClock{}, time.Minute)
+	proofService, err := application.NewAuthenticationProofService(verifiedAdapter{userID: userID}, proofs, testClock{}, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +99,7 @@ func TestProofIssuerAndSessionUseSeparateRoles(t *testing.T) {
 	if err != nil || id != userID || proof == "" {
 		t.Fatalf("proof failed: %s %v", id, err)
 	}
-	if err := NewAuthenticationProofStore(api).RecordProof(ctx, userID, uuid.NewString(), time.Now().Add(time.Minute)); err == nil {
+	if err := NewAuthenticationProofStore(api).RecordProof(ctx, userID, 0, uuid.NewString(), time.Now().Add(time.Minute)); err == nil {
 		t.Fatal("API role could create proof")
 	}
 	sessions, err := application.NewSessionService(NewSessionRepo(api), testClock{}, time.Hour)
@@ -133,6 +138,91 @@ func TestProofIssuerAndSessionUseSeparateRoles(t *testing.T) {
 	}
 	if _, err := completion.Complete(ctx, []byte("invalid")); err == nil {
 		t.Fatal("invalid evidence completed sign-in")
+	}
+	_, staleProof, err := proofService.Complete(ctx, []byte("verified-test-evidence"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A verifier with an old credential snapshot must wait for an in-flight
+	// credential change and fail after that change commits.
+	waitCtx, waitCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer waitCancel()
+	waitCfg := idp.Config().Copy()
+	waitName := "lms-auth-version-" + uuid.NewString()
+	waitCfg.ConnConfig.RuntimeParams["application_name"] = waitName
+	waitPool, err := pgxpool.NewWithConfig(waitCtx, waitCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer waitPool.Close()
+	change, err := admin.Begin(waitCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer change.Rollback(context.Background())
+	if _, err := change.Exec(waitCtx, "UPDATE users SET password_hash='changed' WHERE id=$1", userID); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte(uuid.NewString()))
+	staleHash := hex.EncodeToString(digest[:])
+	waitingResult := make(chan error, 1)
+	go func() {
+		waitingResult <- NewAuthenticationProofStore(waitPool).RecordProof(waitCtx, userID, 0, staleHash, time.Now().Add(time.Minute))
+	}()
+	for {
+		var waiting bool
+		if err := admin.QueryRow(waitCtx, "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock')", waitName).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-waitingResult:
+			t.Fatalf("proof issuer did not wait: %v", err)
+		case <-waitCtx.Done():
+			t.Fatal("proof issuer did not wait")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := change.Commit(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-waitingResult; err == nil {
+		t.Fatal("stale credential snapshot issued a proof")
+	}
+	var count int
+	if err := admin.QueryRow(ctx, "SELECT count(*) FROM authentication_proofs WHERE proof_hash=$1", staleHash).Scan(&count); err != nil || count != 0 {
+		t.Fatal("stale proof persisted")
+	}
+	version, err := proofs.AuthenticationVersion(ctx, userID)
+	if err != nil || version != 1 {
+		t.Fatalf("authentication version %d %v", version, err)
+	}
+	if _, err := NewAuthenticationProofStore(api).AuthenticationVersion(ctx, userID); err == nil {
+		t.Fatal("API role read authentication version")
+	}
+	if _, err := sessions.IssueFromProof(ctx, userID, staleProof); err == nil {
+		t.Fatal("old proof accepted after credential change")
+	}
+	if _, _, err := proofService.Complete(ctx, []byte("verified-test-evidence")); err == nil {
+		t.Fatal("stale verifier version accepted")
+	}
+	if got, err := sessions.Verify(ctx, token); err != nil || got != userID {
+		t.Fatal("existing session unexpectedly revoked")
+	}
+	fresh, err := application.NewAuthenticationProofService(verifiedAdapter{userID: userID, version: version}, proofs, testClock{}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fresh.Complete(ctx, []byte("verified-test-evidence")); err != nil {
+		t.Fatal("current verifier version rejected")
+	}
+	if _, err := admin.Exec(ctx, "UPDATE users SET display_name='Updated' WHERE id=$1", userID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := proofs.AuthenticationVersion(ctx, userID); err != nil || got != version {
+		t.Fatal("profile change altered authentication version")
 	}
 	if _, err := admin.Exec(ctx, "UPDATE users SET email_verified=false WHERE id=$1", userID); err != nil {
 		t.Fatal(err)

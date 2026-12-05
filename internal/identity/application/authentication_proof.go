@@ -14,11 +14,18 @@ import (
 // AuthenticationVerifier is implemented by a trusted identity adapter that
 // validates the completed authentication and any required MFA.
 type AuthenticationVerifier interface {
-	VerifyAuthentication(ctx context.Context, evidence []byte) (uuid.UUID, error)
+	VerifyAuthentication(ctx context.Context, evidence []byte) (VerifiedAuthentication, error)
+}
+
+// Version must come from the credential snapshot obtained before verifying
+// evidence; reading it afterwards would permit a credential-change race.
+type VerifiedAuthentication struct {
+	UserID  uuid.UUID
+	Version int64
 }
 
 type AuthenticationProofStore interface {
-	RecordProof(ctx context.Context, userID uuid.UUID, proofHash string, expiresAt time.Time) error
+	RecordProof(ctx context.Context, userID uuid.UUID, version int64, proofHash string, expiresAt time.Time) error
 }
 
 type AuthenticationProofService struct {
@@ -41,11 +48,11 @@ func (s *AuthenticationProofService) Complete(ctx context.Context, evidence []by
 	if len(evidence) == 0 {
 		return uuid.Nil, "", apperror.New(apperror.CodeDenied, "authentication evidence required")
 	}
-	userID, err := s.verifier.VerifyAuthentication(ctx, evidence)
+	verified, err := s.verifier.VerifyAuthentication(ctx, evidence)
 	if err != nil {
 		return uuid.Nil, "", err
 	}
-	if userID == uuid.Nil {
+	if verified.UserID == uuid.Nil || verified.Version < 0 {
 		return uuid.Nil, "", apperror.New(apperror.CodeDenied, "verified identity required")
 	}
 	random := make([]byte, 32)
@@ -53,8 +60,8 @@ func (s *AuthenticationProofService) Complete(ctx context.Context, evidence []by
 		return uuid.Nil, "", err
 	}
 	proof := base64.RawURLEncoding.EncodeToString(random)
-	if err := s.store.RecordProof(ctx, userID, sessionHash(proof), s.clock.Now().UTC().Add(s.lifetime)); err != nil {
+	if err := s.store.RecordProof(ctx, verified.UserID, verified.Version, sessionHash(proof), s.clock.Now().UTC().Add(s.lifetime)); err != nil {
 		return uuid.Nil, "", err
 	}
-	return userID, proof, nil
+	return verified.UserID, proof, nil
 }

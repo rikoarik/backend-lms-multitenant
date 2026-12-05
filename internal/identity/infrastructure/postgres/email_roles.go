@@ -57,11 +57,11 @@ func ValidateEmailWorkerRoles(ctx context.Context, queue, issuer *pgxpool.Pool) 
 	if q.name == i.name || q.privileged || i.privileged || q.direct || i.direct || q.issue || q.consume || q.enqueue || !q.claim || !q.ack || !q.fail || !i.issue || i.consume || i.enqueue || i.claim || i.ack || i.fail {
 		return errors.New("email worker roles are not isolated")
 	}
-	qAssume, err := canAssumeForbidden(ctx, queue, []string{"public.issue_email_challenge(text,text,timestamptz)", "public.consume_email_challenge(text)", "public.enqueue_email_delivery(uuid,text,bytea,timestamptz)", "public.confirm_verified_email(uuid,text,text)", "public.charge_identity_attempts(text[],integer[],bigint[])", "public.register_unverified_user(uuid,text,text,text)"})
+	qAssume, err := canAssumeForbidden(ctx, queue, []string{"public.issue_email_challenge(text,text,timestamptz)", "public.consume_email_challenge(text)", "public.enqueue_email_delivery(uuid,text,bytea,timestamptz)", "public.confirm_verified_email(uuid,text,text)", "public.charge_identity_attempts(text[],integer[],bigint[])", "public.register_unverified_user(uuid,text,text,text)", "public.record_authentication_proof(uuid,bigint,text,timestamptz)", "public.issue_proven_session(uuid,uuid,text,text,text,text,timestamptz,timestamptz)"})
 	if err != nil {
 		return err
 	}
-	iAssume, err := canAssumeForbidden(ctx, issuer, []string{"public.consume_email_challenge(text)", "public.enqueue_email_delivery(uuid,text,bytea,timestamptz)", "public.claim_email_delivery(bigint,integer)", "public.ack_email_delivery(uuid,uuid)", "public.fail_email_delivery(uuid,uuid,bigint,integer)", "public.confirm_verified_email(uuid,text,text)", "public.charge_identity_attempts(text[],integer[],bigint[])", "public.register_unverified_user(uuid,text,text,text)"})
+	iAssume, err := canAssumeForbidden(ctx, issuer, []string{"public.consume_email_challenge(text)", "public.enqueue_email_delivery(uuid,text,bytea,timestamptz)", "public.claim_email_delivery(bigint,integer)", "public.ack_email_delivery(uuid,uuid)", "public.fail_email_delivery(uuid,uuid,bigint,integer)", "public.confirm_verified_email(uuid,text,text)", "public.charge_identity_attempts(text[],integer[],bigint[])", "public.register_unverified_user(uuid,text,text,text)", "public.record_authentication_proof(uuid,bigint,text,timestamptz)", "public.issue_proven_session(uuid,uuid,text,text,text,text,timestamptz,timestamptz)"})
 	if err != nil {
 		return err
 	}
@@ -82,7 +82,7 @@ func ValidateEmailAPIRoles(ctx context.Context, writer, consumer, limiter *pgxpo
 		{consumer, "public.consume_email_challenge(text)"},
 		{limiter, "public.charge_identity_attempts(text[],integer[],bigint[])"},
 	}
-	all := []string{"public.enqueue_email_delivery(uuid,text,bytea,timestamptz)", "public.consume_email_challenge(text)", "public.charge_identity_attempts(text[],integer[],bigint[])", "public.issue_email_challenge(text,text,timestamptz)", "public.confirm_verified_email(uuid,text,text)", "public.claim_email_delivery(bigint,integer)", "public.ack_email_delivery(uuid,uuid)", "public.fail_email_delivery(uuid,uuid,bigint,integer)", "public.register_unverified_user(uuid,text,text,text)"}
+	all := []string{"public.enqueue_email_delivery(uuid,text,bytea,timestamptz)", "public.consume_email_challenge(text)", "public.charge_identity_attempts(text[],integer[],bigint[])", "public.issue_email_challenge(text,text,timestamptz)", "public.confirm_verified_email(uuid,text,text)", "public.claim_email_delivery(bigint,integer)", "public.ack_email_delivery(uuid,uuid)", "public.fail_email_delivery(uuid,uuid,bigint,integer)", "public.register_unverified_user(uuid,text,text,text)", "public.record_authentication_proof(uuid,bigint,text,timestamptz)", "public.issue_proven_session(uuid,uuid,text,text,text,text,timestamptz,timestamptz)"}
 	names := map[string]bool{}
 	for _, d := range definitions {
 		role, err := emailWorkerRole(ctx, d.pool)

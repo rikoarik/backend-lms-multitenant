@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +21,7 @@ import (
 	identitydb "github.com/dexotic/dexotic-lms/internal/identity/infrastructure/postgres"
 	"github.com/dexotic/dexotic-lms/internal/shared/clock"
 	"github.com/dexotic/dexotic-lms/internal/shared/config"
+	testpostgres "github.com/dexotic/dexotic-lms/internal/testutil/postgres"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -40,10 +40,7 @@ func (d *apiDeliveryFixture) SendVerification(_ context.Context, _ string, token
 }
 
 func TestConfiguredEmailAPIRoutesAndRoleIsolation(t *testing.T) {
-	dsn := os.Getenv("LMS_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("LMS_TEST_DATABASE_URL required")
-	}
+	dsn := testpostgres.IsolatedDatabase(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	admin, err := pgxpool.New(ctx, dsn)

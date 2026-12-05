@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/base64"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +14,7 @@ import (
 	identitydb "github.com/dexotic/dexotic-lms/internal/identity/infrastructure/postgres"
 	"github.com/dexotic/dexotic-lms/internal/shared/clock"
 	"github.com/dexotic/dexotic-lms/internal/shared/config"
+	testpostgres "github.com/dexotic/dexotic-lms/internal/testutil/postgres"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -30,10 +30,7 @@ type unusedDelivery struct{}
 func (unusedDelivery) SendVerification(context.Context, string, string, time.Time) error { return nil }
 
 func TestWorkerStartsWithSeparatedRolesAndProcessesQueue(t *testing.T) {
-	dsn := os.Getenv("LMS_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("LMS_TEST_DATABASE_URL required")
-	}
+	dsn := testpostgres.IsolatedDatabase(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	admin, err := pgxpool.New(ctx, dsn)

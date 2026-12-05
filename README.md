@@ -61,6 +61,7 @@ psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000037_identity_attempt_limits.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000038_email_delivery_queue.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000039_registration.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000040_authentication_version.sql
 go run ./apps/api
 ```
 
@@ -77,6 +78,8 @@ Migrasi 000028 menambahkan kebijakan outbox yang memanggil fungsi dengan hak `EX
 Migrasi 000029 memperkenalkan fungsi provisioning yang memeriksa sesi aktif. Migrasi 000030 menghapus fungsi lama `begin_tenant_provisioning` beserta grant eksplisitnya tanpa `CASCADE`; dependensi yang tidak terduga akan menggagalkan migrasi dan harus ditinjau. Migrasi dan grant fungsi baru perlu dikoordinasikan dalam rollout yang sama agar tidak ada jendela penggunaan fungsi lama.
 
 Migrasi 000034 mengganti fungsi daftar workspace dan undangan yang hanya menerima ID pengguna dengan fungsi yang juga memeriksa sesi aktif. Grant lama hilang; grant untuk fungsi baru dan pembaruan aplikasi harus dikoordinasikan agar daftar tidak gagal selama rollout. Migrasi gagal jika ada dependensi tak terduga pada fungsi lama; kepemilikan fungsi dan grant produksi masih perlu ditinjau.
+
+Migrasi 000040 membatalkan bukti autentikasi lama yang belum dipakai dan mengganti fungsi pencatat bukti dengan versi yang terikat pada versi kredensial. Grant fungsi lama tidak berpindah; kode, grant baru, dan migrasi harus dikoordinasikan. Migrasi gagal bila ada dependensi tak terduga pada fungsi lama. Sesi yang sudah ada tidak otomatis dicabut oleh perubahan ini; kebijakan pencabutan dan recovery masih menunggu peninjauan.
 
 Sebelum menerapkan migrasi 000023 pada database yang berisi data, periksa grant global duplikat dengan query berikut. Migrasi akan gagal jika duplikat masih ada; tinjau dan rekonsiliasi data tersebut secara terkontrol sebelum mencoba kembali.
 
