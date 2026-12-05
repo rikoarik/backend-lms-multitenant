@@ -46,6 +46,7 @@ type verificationFailureLog struct{}
 func (verificationFailureLog) VerificationRequestFailed(context.Context) {
 	log.Print("email verification request could not be queued")
 }
+func (verificationFailureLog) RegistrationFailed(context.Context) { log.Print("registration failed") }
 
 func buildEmailAPI(ctx context.Context, baseDB string, c config.EmailAPI) (*identityhttp.EmailVerificationHandler, func(), error) {
 	if c.NetworkMode != "direct" || c.IPv4Prefix < 0 || c.IPv4Prefix > 32 || c.IPv6Prefix < 0 || c.IPv6Prefix > 128 {

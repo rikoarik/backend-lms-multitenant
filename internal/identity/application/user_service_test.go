@@ -19,6 +19,7 @@ type userLookupStub struct {
 func (s userLookupStub) FindByEmail(context.Context, string) (*domain.User, error) {
 	return s.user, s.err
 }
+func (s userLookupStub) Create(context.Context, *domain.User) error { return s.err }
 
 func TestIdentityLookupErrors(t *testing.T) {
 	failure := errors.New("database unavailable")
@@ -44,7 +45,7 @@ func TestIdentityLookupErrors(t *testing.T) {
 			}
 		})
 	}
-	service := NewUserService(userLookupStub{err: failure}, nil, nil)
+	service := NewUserService(userLookupStub{err: failure}, nil, guardedClock{})
 	_, err := service.Register(context.Background(), RegisterInput{
 		Email: "person@example.org", DisplayName: "Person", Password: "example1",
 	})

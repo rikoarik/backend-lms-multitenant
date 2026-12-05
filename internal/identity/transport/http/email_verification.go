@@ -32,7 +32,10 @@ type VerificationNetwork interface {
 }
 
 // VerificationFailureObserver records a fixed, non-sensitive failure count.
-type VerificationFailureObserver interface{ VerificationRequestFailed(context.Context) }
+type VerificationFailureObserver interface {
+	VerificationRequestFailed(context.Context)
+	RegistrationFailed(context.Context)
+}
 
 type EmailVerificationHandler struct {
 	service  EmailVerification

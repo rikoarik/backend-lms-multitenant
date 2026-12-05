@@ -104,6 +104,9 @@ func main() {
 		})
 		identityHandler.Route(v)
 		mountEmailVerification(v, emailHandler)
+		if emailHandler != nil {
+			v.Post("/auth/register", identityHandler.RegisterWithVerification(emailHandler))
+		}
 		tenancyHandler.Route(v)
 	})
 

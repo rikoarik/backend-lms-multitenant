@@ -2,6 +2,8 @@
 
 Status: provisional contract and implementation, pending contract and security review. The paths are listed with `x-provisional` in the OpenAPI source and mounted only when explicitly enabled with complete configuration. Do not generate production clients or treat this as a gate approval until reviewed.
 
+Proposed `POST /api/v1/auth/register` accepts `{ "email": "...", "displayName": "...", "password": "..." }`; valid requests return empty `202` for both new and existing accounts and queue a verification request where possible. Invalid input returns `400`, network throttling returns `429`, and a registration database failure returns `503`. Registration does not create a session, existing account credentials are never changed, and accepted does not guarantee delivery. The current bcrypt implementation accepts at most 72 UTF-8 bytes. The registration service role requires a separately reviewed function grant.
+
 Proposed `POST /api/v1/auth/email-verification/request` accepts only JSON `{ "email": "..." }`. A syntactically valid request returns empty `202` whether or not an account exists, is verified, hits an address-specific limit, or delivery fails. Invalid syntax returns `400`. The shared network ingress limit returns `429` with `Retry-After`; unavailable ingress limiting or trusted network resolution returns `503`.
 
 Proposed `POST /api/v1/auth/email-verification/confirm` accepts only JSON `{ "token": "..." }`. Successful confirmation returns empty `204`; invalid, expired or consumed token returns generic `403`; network limiting returns `429` with `Retry-After`; infrastructure failure returns generic `503`.

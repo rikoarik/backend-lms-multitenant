@@ -48,6 +48,7 @@ func (n networkStub) ResolveNetwork(*http.Request) (string, error) { return n.id
 type observerStub struct{ count int }
 
 func (o *observerStub) VerificationRequestFailed(context.Context) { o.count++ }
+func (o *observerStub) RegistrationFailed(context.Context)        { o.count++ }
 
 func TestVerificationHandlerRejectsInvalidRequestsAndThrottles(t *testing.T) {
 	service := &verificationStub{}

@@ -12,6 +12,8 @@ Adapter SMTP provisional tersedia untuk TLS langsung atau STARTTLS wajib. Worker
 
 Endpoint verifikasi email provisional tersedia hanya jika `LMS_EMAIL_API_ENABLED=true` dan seluruh konfigurasi serta tiga role database terpisah tersedia. Lihat nama variabel pada `.env.example`; kunci pembatas harus berbeda dari kunci enkripsi antrean. Mode jaringan `direct` memakai alamat koneksi langsung dan mengabaikan header forwarding. Di belakang reverse proxy, seluruh pengguna dapat terkena batas jaringan yang sama sampai desain edge tepercaya disetujui. [Kontrak dan batasannya](docs/backend/evidence/WP01/email-verification-contract-proposal.md) masih memerlukan peninjauan, termasuk pengujian kebocoran melalui waktu respons; client belum digenerasi.
 
+Pendaftaran provisional juga hanya aktif saat konfigurasi verifikasi diaktifkan. Role API untuk pendaftaran memerlukan grant eksplisit pada `register_unverified_user(uuid,text,text,text)` dari migrasi 000039; migrasi tidak memberikan grant produksi. Pendaftaran mengantrekan kode verifikasi dan mengembalikan respons generik, tetapi login masih belum aktif. Batas bcrypt saat ini adalah 72 byte UTF-8.
+
 ## Menjalankan API lokal
 
 Gunakan Go 1.27 dan PostgreSQL. Buat database pengembangan kosong dan tetapkan `LMS_DATABASE_URL` di `.env`; aplikasi gagal mulai jika konfigurasi tersebut kosong. Jalankan migrasi berurutan dengan akun migrasi pada database lokal.
@@ -58,6 +60,7 @@ psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000036_email_challenges.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000037_identity_attempt_limits.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000038_email_delivery_queue.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000039_registration.sql
 go run ./apps/api
 ```
 

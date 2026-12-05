@@ -2,7 +2,7 @@
 package http
 
 import (
-	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -21,7 +21,6 @@ func NewHandler(us *identityApp.UserService) *Handler {
 }
 
 func (h *Handler) Route(r chi.Router) {
-	r.Post("/auth/register", h.Register)
 	r.Post("/auth/login", h.Login)
 }
 
@@ -31,23 +30,43 @@ type registerReq struct {
 	Password    string `json:"password"`
 }
 
-func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
-	var req registerReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "invalid request"))
-		return
+// RegisterWithVerification uses a generic response for new and existing
+// accounts and queues verification through the guarded, asynchronous path.
+func (h *Handler) RegisterWithVerification(verification *EmailVerificationHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if verification == nil || h.userSvc == nil {
+			httpapi.WriteError(w, r, apperror.New(apperror.CodeUnavailable, "registration unavailable"))
+			return
+		}
+		network, ok := verification.prepare(w, r)
+		if !ok {
+			return
+		}
+		var req registerReq
+		if !decodeVerificationJSON(w, r, &req) {
+			return
+		}
+		_, err := h.userSvc.Register(r.Context(), identityApp.RegisterInput{Email: req.Email, DisplayName: req.DisplayName, Password: req.Password})
+		if err != nil {
+			appErr, ok := apperror.As(err)
+			if ok && appErr.Code == apperror.CodeValidation {
+				httpapi.WriteError(w, r, appErr)
+				return
+			}
+			if !ok || appErr.Code != apperror.CodeConflict {
+				verification.observer.RegistrationFailed(r.Context())
+				httpapi.WriteError(w, r, apperror.New(apperror.CodeUnavailable, "registration unavailable"))
+				return
+			}
+		}
+		if err := verification.service.Request(r.Context(), req.Email, network); err != nil {
+			var limit *identityApp.AttemptLimitError
+			if !errors.As(err, &limit) {
+				verification.observer.VerificationRequestFailed(r.Context())
+			}
+		}
+		w.WriteHeader(http.StatusAccepted)
 	}
-	out, err := h.userSvc.Register(r.Context(), identityApp.RegisterInput{
-		Email:       req.Email,
-		DisplayName: req.DisplayName,
-		Password:    req.Password,
-	})
-	if err != nil {
-		httpapi.WriteError(w, r, err)
-		return
-	}
-	// Never return password hash.
-	httpapi.WriteJSON(w, r, http.StatusCreated, map[string]any{"id": out.User.ID, "email": out.User.Email})
 }
 
 type loginReq struct {
@@ -57,8 +76,7 @@ type loginReq struct {
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	var req loginReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "invalid request"))
+	if !decodeVerificationJSON(w, r, &req) {
 		return
 	}
 	// A password check alone does not establish a session or the required MFA.

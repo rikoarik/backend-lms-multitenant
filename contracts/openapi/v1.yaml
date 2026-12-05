@@ -38,6 +38,48 @@ paths:
           description: spec
 
   # --- WP01 provisional — Auth -------------------------------------------------
+  /auth/register:
+    post:
+      summary: Register and request email verification
+      operationId: registerAccount
+      x-provisional: true
+      security: []
+      tags: [auth]
+      description: >
+        Valid requests return the same accepted response for new and existing
+        addresses. Delivery is asynchronous and is not guaranteed by acceptance.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, displayName, password]
+              properties:
+                email: { type: string, maxLength: 320 }
+                displayName: { type: string, minLength: 1, maxLength: 120 }
+                password: { type: string, minLength: 8, maxLength: 72, description: 'Maximum 72 UTF-8 bytes.' }
+      responses:
+        '202': { description: Registration request accepted }
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: Network limit reached
+          headers:
+            Retry-After: { description: Retry delay in seconds, schema: { type: integer, minimum: 1 } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Registration unavailable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /auth/email-verification/request:
     post:
       summary: Request an email verification code

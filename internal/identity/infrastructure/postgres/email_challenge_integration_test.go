@@ -49,6 +49,7 @@ func (verificationNetworkFixture) ResolveNetwork(*http.Request) (string, error) 
 type verificationObserverFixture struct{ failures int }
 
 func (o *verificationObserverFixture) VerificationRequestFailed(context.Context) { o.failures++ }
+func (o *verificationObserverFixture) RegistrationFailed(context.Context)        { o.failures++ }
 
 func TestEmailChallengeLifecycle(t *testing.T) {
 	dsn := os.Getenv("LMS_TEST_DATABASE_URL")

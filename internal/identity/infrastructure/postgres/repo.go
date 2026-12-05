@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	identityDomain "github.com/dexotic/dexotic-lms/internal/identity/domain"
@@ -51,16 +50,11 @@ func (r *UserRepo) FindByEmail(ctx context.Context, email string) (*identityDoma
 }
 
 func (r *UserRepo) Create(ctx context.Context, u *identityDomain.User) error {
-	_, err := r.pool.Exec(ctx, `INSERT INTO users(id,email,display_name,password_hash,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6)`,
-		u.ID, u.Email, u.DisplayName, u.PasswordHash, u.CreatedAt, u.UpdatedAt)
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return apperror.New(apperror.CodeConflict, "email already in use")
-		}
-		return err
+	err := r.pool.QueryRow(ctx, `SELECT created_at,updated_at FROM public.register_unverified_user($1,$2,$3,$4)`, u.ID, u.Email, u.DisplayName, u.PasswordHash).Scan(&u.CreatedAt, &u.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return apperror.New(apperror.CodeConflict, "email already in use")
 	}
-	return nil
+	return err
 }
 
 func (r *UserRepo) Update(ctx context.Context, u *identityDomain.User) error {

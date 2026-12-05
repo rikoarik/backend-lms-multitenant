@@ -49,17 +49,9 @@ func (s *UserService) Register(ctx context.Context, in RegisterInput) (*Register
 		return nil, err
 	}
 
-	// uniqueness check via repo
-	existing, err := s.userRepo.FindByEmail(ctx, email)
-	if err != nil {
-		appErr, ok := apperror.As(err)
-		if !ok || appErr.Code != apperror.CodeNotFound {
-			return nil, err
-		}
-	} else if existing != nil {
-		return nil, apperror.New(apperror.CodeConflict, "email already in use")
+	if s.userRepo == nil || s.clock == nil {
+		return nil, apperror.New(apperror.CodeUnavailable, "registration unavailable")
 	}
-
 	hash, err := identityDomain.HashPassword(in.Password)
 	if err != nil {
 		return nil, err
