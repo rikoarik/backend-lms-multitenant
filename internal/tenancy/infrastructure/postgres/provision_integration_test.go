@@ -6,13 +6,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	orgapp "github.com/dexotic/dexotic-lms/internal/organization/application"
@@ -28,10 +29,6 @@ type bootstrapTestPolicy struct{ permissions []string }
 func (p bootstrapTestPolicy) ForPreset(context.Context, string) (orgapp.BootstrapConfiguration, error) {
 	return orgapp.BootstrapConfiguration{BranchCode: "MAIN", Timezone: "Asia/Jakarta", OwnerRoleKey: "owner", OwnerRoleName: "Owner", OwnerPermissionKeys: p.permissions}, nil
 }
-
-type bootstrapNoop struct{}
-
-func (bootstrapNoop) Initialize(context.Context, pgx.Tx, orgapp.BootstrapInput) error { return nil }
 
 type fixturePlan string
 
@@ -302,15 +299,8 @@ func TestProvisionRollsBackWhenOutboxFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, query := range []string{
-		"CREATE TEMP TABLE tenant_provisioning_requests (actor_id uuid, key_hash text, request_hash text, tenant_id uuid, tenant_slug text, PRIMARY KEY(actor_id,key_hash))",
-		"CREATE TEMP TABLE tenants (id uuid, slug text, name text, preset text, lifecycle text, plan_name text, created_at timestamptz, updated_at timestamptz)",
-		"CREATE TEMP TABLE memberships (id uuid, tenant_id uuid, user_id uuid, status text, created_at timestamptz)",
-		"CREATE TEMP TABLE outbox (event_id uuid, event_type text CHECK (event_type <> 'tenant.provisioned'), schema_version integer, tenant_id uuid, aggregate_id text, aggregate_version bigint, occurred_at timestamptz, actor_ref text, correlation_id text, payload text)",
-	} {
-		if _, err := pool.Exec(ctx, query); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := pool.Exec(ctx, "CREATE TEMP TABLE outbox (event_id uuid, event_type text CHECK (event_type <> 'tenant.provisioned'), schema_version integer, tenant_id uuid, aggregate_id text, aggregate_version bigint, occurred_at timestamptz, actor_ref text, correlation_id text, payload text)"); err != nil {
+		t.Fatal(err)
 	}
 	id := uuid.New()
 	now := time.Now().UTC()
@@ -320,13 +310,22 @@ func TestProvisionRollsBackWhenOutboxFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Exec(ctx, "DELETE FROM public.users WHERE id=$1", owner.UserID)
-	if err := persistFixture(ctx, NewProvisioner(pool, bootstrapNoop{}), tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", ""); err == nil {
-		t.Fatal("expected event insert to fail")
+	err = persistFixture(ctx, NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(bootstrapTestPolicy{permissions: []string{"org:read", "org:write"}})), tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", "")
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+		t.Fatalf("expected outbox check violation, got %v", err)
 	}
-	for _, table := range []string{"tenants", "memberships", "outbox", "tenant_provisioning_requests"} {
+	for _, query := range []string{
+		"SELECT count(*) FROM public.tenants WHERE id=$1",
+		"SELECT count(*) FROM public.memberships WHERE tenant_id=$1",
+		"SELECT count(*) FROM public.branches WHERE tenant_id=$1",
+		"SELECT count(*) FROM public.roles WHERE tenant_id=$1",
+		"SELECT count(*) FROM public.provisioning_scopes WHERE tenant_id=$1",
+		"SELECT count(*) FROM public.tenant_provisioning_requests WHERE tenant_id=$1",
+	} {
 		var count int
-		if err := pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != 0 {
-			t.Fatalf("%s has %d rows after rollback, error=%v", table, count, err)
+		if err := pool.QueryRow(ctx, query, id).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("%s has %d rows after rollback, error=%v", query, count, err)
 		}
 	}
 }

@@ -41,8 +41,10 @@ func (p *provisionTrace) ClaimRequest(context.Context, uuid.UUID, string, string
 func (p *provisionTrace) CompleteRequest(context.Context, uuid.UUID, string, *domain.Tenant) error {
 	return p.step("complete")
 }
-func (p *provisionTrace) CreateTenant(context.Context, *domain.Tenant) error { return p.step("tenant") }
-func (p *provisionTrace) SetTenantScope(context.Context, uuid.UUID) error    { return p.step("scope") }
+func (p *provisionTrace) CreateTenant(context.Context, *domain.Tenant, uuid.UUID, string) error {
+	return p.step("tenant")
+}
+func (p *provisionTrace) SetTenantScope(context.Context, uuid.UUID) error { return p.step("scope") }
 func (p *provisionTrace) CreateMembership(context.Context, *domain.Membership) error {
 	return p.step("membership")
 }

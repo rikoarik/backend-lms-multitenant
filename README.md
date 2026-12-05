@@ -37,12 +37,15 @@ psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000025_provisioning_actor_lock.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000026_provision_owner_identity.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000027_provisioning_idempotency.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000028_scoped_provisioning.sql
 go run ./apps/api
 ```
 
 Cek API di [localhost:8080/api/v1/healthz](http://localhost:8080/api/v1/healthz). Worker lokal memakai konfigurasi database yang sama dan dijalankan dengan `go run ./apps/worker`.
 
 `LMS_PROVISIONING_POLICY_JSON` adalah konfigurasi server opsional berupa objek JSON berdasarkan preset. Setiap preset berisi `planName`, `branchCode`, `timezone`, `ownerRoleKey`, `ownerRoleName`, dan `ownerPermissionKeys`. Nilai kosong menonaktifkan provisioning; konfigurasi tidak valid menggagalkan startup. Kebijakan dibaca sekali saat startup, dan daftar izin harus cocok dengan katalog permission database. Konfigurasi ini belum mengaktifkan endpoint produksi atau menggantikan peninjauan plan dan hak akses.
+
+Migrasi 000028 menambahkan kebijakan outbox yang memanggil fungsi dengan hak `EXECUTE` terbatas. Migrasi dan pemberian hak kepada setiap role yang menulis outbox harus dikoordinasikan dalam deployment; tanpa hak tersebut penulisan event, termasuk event cabang, dapat gagal. Nama role, pemilik fungsi, dan grant produksi masih memerlukan peninjauan.
 
 Sebelum menerapkan migrasi 000023 pada database yang berisi data, periksa grant global duplikat dengan query berikut. Migrasi akan gagal jika duplikat masih ada; tinjau dan rekonsiliasi data tersebut secara terkontrol sebelum mencoba kembali.
 

@@ -64,6 +64,9 @@ func TestBranchRouteSessionTenantAndGrant(t *testing.T) {
 	if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public.resolve_active_session(text),public.resolve_active_membership(uuid,text),public.lock_branch_creation_authorization(uuid) TO "+role); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public.is_current_provisioning_scope(uuid,uuid) TO "+role); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := admin.Exec(ctx, "GRANT SELECT ON branches,memberships,role_grants,role_permissions,permissions TO "+role); err != nil {
 		t.Fatal(err)
 	}

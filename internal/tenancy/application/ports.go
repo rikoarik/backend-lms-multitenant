@@ -15,7 +15,7 @@ type ProvisioningTransaction interface {
 	VerifyOwner(ctx context.Context, userID uuid.UUID, email string) error
 	ClaimRequest(ctx context.Context, actorID uuid.UUID, keyHash, requestHash string) (*ProvisionReceipt, error)
 	CompleteRequest(ctx context.Context, actorID uuid.UUID, keyHash string, tenant *tenancyDomain.Tenant) error
-	CreateTenant(ctx context.Context, tenant *tenancyDomain.Tenant) error
+	CreateTenant(ctx context.Context, tenant *tenancyDomain.Tenant, actorID uuid.UUID, keyHash string) error
 	SetTenantScope(ctx context.Context, tenantID uuid.UUID) error
 	CreateMembership(ctx context.Context, owner *tenancyDomain.Membership) error
 	InitializeOrganization(ctx context.Context, tenant *tenancyDomain.Tenant, owner *tenancyDomain.Membership, branchName string) error

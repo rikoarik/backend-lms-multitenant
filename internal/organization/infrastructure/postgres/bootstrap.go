@@ -38,32 +38,10 @@ func (b *OrganizationBootstrapper) Initialize(ctx context.Context, tx pgx.Tx, in
 	if err := domain.ValidateBranch(&branch); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO branches(id,tenant_id,code,name,status,timezone,address,created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, branch.ID, branch.TenantID, branch.Code, branch.Name, branch.Status, branch.Timezone, branch.Address, branch.CreatedAt); err != nil {
-		return err
-	}
 	roleID := uuid.New()
-	if _, err := tx.Exec(ctx, `INSERT INTO roles(id,tenant_id,key,name,system,created_at) VALUES ($1,$2,$3,$4,true,$5)`, roleID, input.TenantID, config.OwnerRoleKey, config.OwnerRoleName, input.CreatedAt.UTC()); err != nil {
-		return err
-	}
-	for _, key := range config.OwnerPermissionKeys {
-		result, err := tx.Exec(ctx, `INSERT INTO role_permissions(tenant_id,role_id,permission_id) SELECT $1,$2,id FROM permissions WHERE key=$3`, input.TenantID, roleID, key)
-		if err != nil {
-			return err
-		}
-		if result.RowsAffected() != 1 {
-			return apperror.New(apperror.CodeUnavailable, "owner permission policy unavailable")
-		}
-	}
-	result, err := tx.Exec(ctx, `INSERT INTO role_grants(id,tenant_id,membership_id,role_id,branch_id,granted_by,created_at)
-		SELECT $1,$2,$3,$4,NULL,$5,$6 WHERE EXISTS (
-			SELECT 1 FROM memberships WHERE tenant_id=$2 AND id=$3 AND user_id=$5 AND status='active'
-		)`, uuid.New(), input.TenantID, input.OwnerMembershipID, roleID, input.OwnerUserID, input.CreatedAt.UTC())
-	if err != nil {
-		return err
-	}
-	if result.RowsAffected() != 1 {
-		return apperror.New(apperror.CodeDenied, "owner membership unavailable")
-	}
-	return nil
+	_, err = tx.Exec(ctx, `SELECT public.initialize_provisioning_organization($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		input.TenantID, input.OwnerUserID, input.OwnerMembershipID, branch.ID, branch.Code,
+		branch.Name, branch.Timezone, roleID, config.OwnerRoleKey, config.OwnerRoleName,
+		uuid.New(), config.OwnerPermissionKeys, input.CreatedAt.UTC())
+	return err
 }

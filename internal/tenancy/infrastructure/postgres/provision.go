@@ -105,11 +105,12 @@ func (p *provisioningTransaction) CompleteRequest(ctx context.Context, actorID u
 	if result.RowsAffected() != 1 {
 		return apperror.New(apperror.CodeConflict, "provisioning request changed")
 	}
-	return nil
+	_, err = p.tx.Exec(ctx, "SELECT public.end_tenant_provisioning($1,$2)", tenant.ID, actorID)
+	return err
 }
 
-func (p *provisioningTransaction) CreateTenant(ctx context.Context, tenant *domain.Tenant) error {
-	_, err := p.tx.Exec(ctx, `INSERT INTO tenants(id,slug,name,preset,lifecycle,plan_name,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, tenant.ID, tenant.Slug, tenant.Name, tenant.Preset, tenant.Lifecycle, tenant.PlanName, tenant.CreatedAt, tenant.UpdatedAt)
+func (p *provisioningTransaction) CreateTenant(ctx context.Context, tenant *domain.Tenant, actorID uuid.UUID, keyHash string) error {
+	_, err := p.tx.Exec(ctx, `SELECT public.begin_tenant_provisioning($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, tenant.ID, actorID, keyHash, tenant.Slug, tenant.Name, tenant.Preset, tenant.Lifecycle, tenant.PlanName, tenant.CreatedAt, tenant.UpdatedAt)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "idx_tenants_slug" {
 		return apperror.New(apperror.CodeConflict, "slug already taken")
@@ -123,7 +124,7 @@ func (p *provisioningTransaction) SetTenantScope(ctx context.Context, tenantID u
 }
 
 func (p *provisioningTransaction) CreateMembership(ctx context.Context, owner *domain.Membership) error {
-	_, err := p.tx.Exec(ctx, `INSERT INTO memberships(id,tenant_id,user_id,status,created_at) VALUES ($1,$2,$3,$4,$5)`, owner.ID, owner.TenantID, owner.UserID, owner.Status, owner.CreatedAt)
+	_, err := p.tx.Exec(ctx, `SELECT public.create_provisioning_owner($1,$2,$3,$4)`, owner.TenantID, owner.UserID, owner.ID, owner.CreatedAt)
 	return err
 }
 

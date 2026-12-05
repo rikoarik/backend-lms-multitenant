@@ -54,6 +54,9 @@ func TestCreateBranchAuthorizationAndAtomicOutbox(t *testing.T) {
 	if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public.lock_branch_creation_authorization(uuid) TO "+role); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public.is_current_provisioning_scope(uuid,uuid) TO "+role); err != nil {
+		t.Fatal(err)
+	}
 	tenant, other, actor, membership, tenantRole, grant, existing := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	if _, err := admin.Exec(ctx, "INSERT INTO tenants(id,slug,name) VALUES ($1,$2,'Test'),($3,$4,'Other')", tenant, tenant.String(), other, other.String()); err != nil {
 		t.Fatal(err)
