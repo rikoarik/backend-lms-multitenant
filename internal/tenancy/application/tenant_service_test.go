@@ -36,32 +36,13 @@ func TestCheckSlugDistinguishesMissingTenantFromDatabaseFailure(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			service := NewTenantService(tc.repo, nil, nil, nil, nil, nil, nil)
+			service := NewTenantService(tc.repo, nil, nil, nil)
 			available, normalized, err := service.CheckSlug(context.Background(), "Example")
 			if available != tc.available || normalized != "example" || !errors.Is(err, tc.wantErr) {
 				t.Fatalf("CheckSlug = %v, %q, %v", available, normalized, err)
 			}
 		})
 	}
-}
-
-type invitationLookupStub struct {
-	InvitationRepo
-	invitation *domain.Invitation
-	err        error
-}
-
-func (s invitationLookupStub) FindByTokenHash(context.Context, string) (*domain.Invitation, error) {
-	return s.invitation, s.err
-}
-
-type membershipLookupStub struct {
-	MembershipRepo
-	err error
-}
-
-func (s membershipLookupStub) FindByTenantAndUser(context.Context, uuid.UUID, uuid.UUID) (*domain.Membership, error) {
-	return nil, s.err
 }
 
 type fixedClock struct{}
@@ -117,7 +98,7 @@ func TestProvisionUsesAuthoritativeInitialPlan(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writer := &provisionerStub{}
-			service := NewTenantService(slugRepo{}, nil, nil, nil, fixedClock{}, writer, tc.selector)
+			service := NewTenantService(slugRepo{}, fixedClock{}, writer, tc.selector)
 			out, err := service.Provision(context.Background(), ProvisionInput{Slug: "example", Name: "Example", InitialBranchName: "Campus", OwnerEmail: "owner@example.org", IdempotencyKey: "test-key", Preset: domain.PresetSchool, ActorID: uuid.New()})
 			if tc.wantPlan != "" {
 				if err != nil || out == nil || writer.tenant == nil || writer.tenant.PlanName != tc.wantPlan {
@@ -138,23 +119,16 @@ func TestProvisionUsesAuthoritativeInitialPlan(t *testing.T) {
 	}
 }
 
-func TestAcceptInvitationPropagatesLookupFailure(t *testing.T) {
-	failure := errors.New("database unavailable")
-	input := AcceptInput{RawToken: "token", UserID: uuid.New()}
-	inv := &domain.Invitation{TenantID: uuid.New(), ExpiresAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
-	for _, tc := range []struct {
-		name        string
-		invitations invitationLookupStub
-		members     membershipLookupStub
-	}{
-		{name: "invitation lookup", invitations: invitationLookupStub{err: failure}},
-		{name: "membership lookup", invitations: invitationLookupStub{invitation: inv}, members: membershipLookupStub{err: failure}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := NewTenantService(nil, tc.members, tc.invitations, nil, fixedClock{}, nil, nil)
-			if _, err := s.AcceptInvitation(context.Background(), input); !errors.Is(err, failure) {
-				t.Fatalf("error = %v, want database error", err)
-			}
-		})
+func TestInvitationOperationsFailClosed(t *testing.T) {
+	service := NewTenantService(nil, nil, nil, nil)
+	if _, err := service.InviteMember(context.Background(), InviteInput{TenantID: uuid.New(), Email: "recipient@example.test", Role: "owner"}); err == nil {
+		t.Fatal("invitation creation succeeded without authorization")
+	} else if appErr, ok := apperror.As(err); !ok || appErr.Code != apperror.CodeUnavailable {
+		t.Fatalf("invite error: %v", err)
+	}
+	if _, err := service.AcceptInvitation(context.Background(), AcceptInput{RawToken: "test", UserID: uuid.New()}); err == nil {
+		t.Fatal("invitation accepted without verified recipient or transaction")
+	} else if appErr, ok := apperror.As(err); !ok || appErr.Code != apperror.CodeUnavailable {
+		t.Fatalf("accept error: %v", err)
 	}
 }

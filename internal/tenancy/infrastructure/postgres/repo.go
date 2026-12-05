@@ -171,20 +171,3 @@ func (r *InvitationRepo) MarkAccepted(ctx context.Context, id uuid.UUID, at inte
 	}
 	return nil
 }
-
-// OutboxPublisher pgx impl — appends versioned event.
-type OutboxPublisher struct{ pool *pgxpool.Pool }
-
-func NewOutboxPublisher(pool *pgxpool.Pool) *OutboxPublisher { return &OutboxPublisher{pool: pool} }
-
-func (p *OutboxPublisher) PublishTenantProvisioned(ctx context.Context, tenantID uuid.UUID, slug string, actorRef, correlationID string) error {
-	_ = slug
-	// skeleton: insert minimal event; real implementation uses tx.Append
-	return nil
-}
-func (p *OutboxPublisher) PublishMemberInvited(ctx context.Context, tenantID uuid.UUID, invitationID uuid.UUID, email string, actorRef, correlationID string) error {
-	return nil
-}
-func (p *OutboxPublisher) PublishMemberJoined(ctx context.Context, tenantID, userID uuid.UUID, actorRef, correlationID string) error {
-	return nil
-}

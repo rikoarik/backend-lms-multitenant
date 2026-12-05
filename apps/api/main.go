@@ -17,7 +17,6 @@ import (
 	"github.com/dexotic/dexotic-lms/internal/shared/config"
 	"github.com/dexotic/dexotic-lms/internal/shared/db"
 	"github.com/dexotic/dexotic-lms/internal/shared/httpapi"
-	"github.com/dexotic/dexotic-lms/internal/shared/outbox"
 
 	identityApp "github.com/dexotic/dexotic-lms/internal/identity/application"
 	identityInfra "github.com/dexotic/dexotic-lms/internal/identity/infrastructure/postgres"
@@ -56,7 +55,6 @@ func main() {
 	defer pool.Close()
 
 	clk := clock.SystemClock{}
-	ob := outbox.NoopPublisher{}
 
 	identityUserRepo := identityInfra.NewUserRepo(pool.Inner())
 	identitySessionRepo := identityInfra.NewSessionRepo(pool.Inner())
@@ -64,8 +62,6 @@ func main() {
 	identityHandler := identityHttp.NewHandler(userSvc)
 
 	tenancyTenantRepo := tenancyInfra.NewTenantRepo(pool.Inner())
-	tenancyMembershipRepo := tenancyInfra.NewMembershipRepo(pool.Inner())
-	tenancyInvitationRepo := tenancyInfra.NewInvitationRepo(pool.Inner())
 	var selector tenancyApp.InitialPlanSelector
 	var bootstrap tenancyInfra.InitialOrganizationBootstrapper
 	if policy != nil {
@@ -74,9 +70,6 @@ func main() {
 	}
 	tenancySvc := tenancyApp.NewTenantService(
 		tenancyTenantRepo,
-		tenancyMembershipRepo,
-		tenancyInvitationRepo,
-		ob,
 		clk,
 		tenancyInfra.NewProvisioner(pool.Inner(), bootstrap),
 		selector,

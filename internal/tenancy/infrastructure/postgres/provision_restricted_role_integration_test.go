@@ -175,7 +175,7 @@ func TestProvisionWithRestrictedDatabaseRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := tenancyapp.NewTenantService(NewTenantRepo(pool), nil, nil, nil, bootstrapTestClock{}, NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(policy)), policy)
+	service := tenancyapp.NewTenantService(NewTenantRepo(pool), bootstrapTestClock{}, NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(policy)), policy)
 	input := tenancyapp.ProvisionInput{Slug: slug, Name: "Test Tenant", InitialBranchName: "Campus", OwnerEmail: user.String() + "@example.org", IdempotencyKey: "restricted-test", Preset: domain.PresetSchool, ActorID: user}
 	if _, err := service.Provision(context.Background(), input); err == nil {
 		t.Fatal("missing verified session accepted")

@@ -2,7 +2,6 @@ package application
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -22,17 +21,14 @@ type Clock interface {
 
 // TenantService orchestrates provision, slug check, invite/accept.
 type TenantService struct {
-	tenantRepo     TenantRepo
-	provisioner    Provisioner
-	initialPlan    InitialPlanSelector
-	membershipRepo MembershipRepo
-	invitationRepo InvitationRepo
-	outbox         OutboxPublisher
-	clock          Clock
+	tenantRepo  TenantRepo
+	provisioner Provisioner
+	initialPlan InitialPlanSelector
+	clock       Clock
 }
 
-func NewTenantService(tr TenantRepo, mr MembershipRepo, ir InvitationRepo, ob OutboxPublisher, clock Clock, provisioner Provisioner, initialPlan InitialPlanSelector) *TenantService {
-	return &TenantService{tenantRepo: tr, provisioner: provisioner, initialPlan: initialPlan, membershipRepo: mr, invitationRepo: ir, outbox: ob, clock: clock}
+func NewTenantService(tr TenantRepo, clock Clock, provisioner Provisioner, initialPlan InitialPlanSelector) *TenantService {
+	return &TenantService{tenantRepo: tr, provisioner: provisioner, initialPlan: initialPlan, clock: clock}
 }
 
 // CheckSlug checks availability without reservation (BR-T01, no header trust).
@@ -150,57 +146,10 @@ type InviteOutput struct {
 	RawToken     string // for email dispatch by infrastructure layer, not logged; transport never exposes
 }
 
-func generateInviteToken() (raw string, hash string, err error) {
-	b := make([]byte, 24)
-	if _, err = rand.Read(b); err != nil {
-		return "", "", apperror.New(apperror.CodeInternal, "failed to generate token")
-	}
-	raw = hex.EncodeToString(b)
-	h := sha256.Sum256([]byte(raw))
-	hash = hex.EncodeToString(h[:])
-	return raw, hash, nil
-}
-
+// InviteMember remains unavailable until authorized delegation, delivery and
+// atomic persistence are implemented together.
 func (s *TenantService) InviteMember(ctx context.Context, in InviteInput) (*InviteOutput, error) {
-	if in.TenantID == uuid.Nil {
-		return nil, apperror.New(apperror.CodeValidation, "tenant_id required")
-	}
-	email := strings.ToLower(strings.TrimSpace(in.Email))
-	if email == "" {
-		return nil, apperror.New(apperror.CodeValidation, "email required")
-	}
-	if in.Role == "" {
-		return nil, apperror.New(apperror.CodeValidation, "role required")
-	}
-	raw, hash, err := generateInviteToken()
-	if err != nil {
-		return nil, err
-	}
-	now := s.clock.Now()
-	inv := &tenancyDomain.Invitation{
-		ID:        uuid.New(),
-		TenantID:  in.TenantID,
-		Email:     email,
-		Role:      in.Role,
-		TokenHash: hash,
-		ExpiresAt: now.Add(7 * 24 * time.Hour),
-		CreatedBy: in.CreatedBy,
-		CreatedAt: now,
-	}
-	if err := tenancyDomain.ValidateInvitation(inv); err != nil {
-		return nil, err
-	}
-	if err := s.invitationRepo.Create(ctx, inv); err != nil {
-		return nil, err
-	}
-	if s.outbox != nil {
-		_ = s.outbox.PublishMemberInvited(ctx, in.TenantID, inv.ID, email, in.ActorRef, in.CorrelationID)
-	}
-	preview := raw
-	if len(preview) > 8 {
-		preview = preview[:8]
-	}
-	return &InviteOutput{Invitation: inv, TokenPreview: preview, RawToken: raw}, nil
+	return nil, apperror.New(apperror.CodeUnavailable, "invitation authorization unavailable")
 }
 
 type AcceptInput struct {
@@ -211,63 +160,8 @@ type AcceptInput struct {
 	CorrelationID string
 }
 
-func hashToken(raw string) string {
-	h := sha256.Sum256([]byte(raw))
-	return hex.EncodeToString(h[:])
-}
-
+// AcceptInvitation remains unavailable until verified-recipient, scoped role
+// assignment and single-use acceptance can be committed atomically.
 func (s *TenantService) AcceptInvitation(ctx context.Context, in AcceptInput) (*tenancyDomain.Membership, error) {
-	hash := in.TokenHash
-	if in.RawToken != "" {
-		hash = hashToken(in.RawToken)
-	}
-	if hash == "" {
-		return nil, apperror.New(apperror.CodeValidation, "token required")
-	}
-	inv, err := s.invitationRepo.FindByTokenHash(ctx, hash)
-	if err != nil {
-		appErr, ok := apperror.As(err)
-		if !ok || appErr.Code != apperror.CodeNotFound {
-			return nil, err
-		}
-	}
-	if inv == nil {
-		return nil, apperror.New(apperror.CodeNotFound, "invitation not found")
-	}
-	now := s.clock.Now()
-	if inv.IsAccepted() {
-		return nil, apperror.New(apperror.CodeConflict, "invitation already accepted")
-	}
-	if inv.IsExpired(now) {
-		return nil, apperror.New(apperror.CodeValidation, "invitation expired")
-	}
-	// create membership if not exists
-	existing, err := s.membershipRepo.FindByTenantAndUser(ctx, inv.TenantID, in.UserID)
-	if err != nil {
-		appErr, ok := apperror.As(err)
-		if !ok || appErr.Code != apperror.CodeNotFound {
-			return nil, err
-		}
-	}
-	if existing != nil {
-		return nil, apperror.New(apperror.CodeConflict, "already a member")
-	}
-	mem := &tenancyDomain.Membership{
-		ID:        uuid.New(),
-		TenantID:  inv.TenantID,
-		UserID:    in.UserID,
-		Status:    tenancyDomain.MembershipActive,
-		CreatedAt: now,
-	}
-	if err := s.membershipRepo.Create(ctx, mem); err != nil {
-		return nil, err
-	}
-	// mark invitation accepted
-	if err := s.invitationRepo.MarkAccepted(ctx, inv.ID, now); err != nil {
-		return nil, err
-	}
-	if s.outbox != nil {
-		_ = s.outbox.PublishMemberJoined(ctx, inv.TenantID, in.UserID, in.ActorRef, in.CorrelationID)
-	}
-	return mem, nil
+	return nil, apperror.New(apperror.CodeUnavailable, "invitation acceptance unavailable")
 }

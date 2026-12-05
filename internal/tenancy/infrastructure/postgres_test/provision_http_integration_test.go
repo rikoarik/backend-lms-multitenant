@@ -61,7 +61,7 @@ func TestProvisionHTTPMatchesVerifiedOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := tenancyApp.NewTenantService(tenancyDB.NewTenantRepo(pool), nil, nil, nil, testClock{}, tenancyDB.NewProvisioner(pool, orgDB.NewOrganizationBootstrapper(snapshot)), snapshot)
+	service := tenancyApp.NewTenantService(tenancyDB.NewTenantRepo(pool), testClock{}, tenancyDB.NewProvisioner(pool, orgDB.NewOrganizationBootstrapper(snapshot)), snapshot)
 	handler := tenancyHTTP.NewHandler(service)
 	sessions, err := identityApp.NewSessionService(identityDB.NewSessionRepo(pool), testClock{}, time.Hour)
 	if err != nil {

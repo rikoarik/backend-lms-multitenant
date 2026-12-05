@@ -63,7 +63,7 @@ func TestCheckSlugContract(t *testing.T) {
 		{"database error", `{"slug":"example"}`, "", false, errors.New("database failure"), 500},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := application.NewTenantService(slugRepoStub{exists: tc.exists, err: tc.err}, nil, nil, nil, nil, nil, nil)
+			svc := application.NewTenantService(slugRepoStub{exists: tc.exists, err: tc.err}, nil, nil, nil)
 			handler := NewHandler(svc)
 			router := chi.NewRouter()
 			handler.Route(router)

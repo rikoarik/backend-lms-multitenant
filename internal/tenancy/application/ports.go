@@ -49,11 +49,3 @@ type InvitationRepo interface {
 	Create(ctx context.Context, inv *tenancyDomain.Invitation) error
 	MarkAccepted(ctx context.Context, id uuid.UUID, at interface{}) error
 }
-
-// Outbox port — application uses it to emit versioned events inside the same Tx path where possible.
-// Skeleton version accepts direct publish; real infrastructure uses tx+outbox.
-type OutboxPublisher interface {
-	PublishTenantProvisioned(ctx context.Context, tenantID uuid.UUID, slug string, actorRef, correlationID string) error
-	PublishMemberInvited(ctx context.Context, tenantID uuid.UUID, invitationID uuid.UUID, email string, actorRef, correlationID string) error
-	PublishMemberJoined(ctx context.Context, tenantID, userID uuid.UUID, actorRef, correlationID string) error
-}

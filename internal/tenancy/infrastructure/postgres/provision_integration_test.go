@@ -161,7 +161,7 @@ func TestProvisionFromServerPolicySnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := tenancyapp.NewTenantService(NewTenantRepo(pool), nil, nil, nil, bootstrapTestClock{}, NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(policy)), policy)
+	service := tenancyapp.NewTenantService(NewTenantRepo(pool), bootstrapTestClock{}, NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(policy)), policy)
 	input := tenancyapp.ProvisionInput{Slug: slug, Name: "Test Tenant", InitialBranchName: "Campus", OwnerEmail: user.String() + "@example.org", IdempotencyKey: "test-key", Preset: domain.PresetSchool, ActorID: user}
 	result, err := service.Provision(ctx, input)
 	if err != nil {
@@ -175,7 +175,7 @@ func TestProvisionFromServerPolicySnapshot(t *testing.T) {
 		t.Fatalf("plan=%q code=%q timezone=%q", plan, code, timezone)
 	}
 	// A completed request can be retried even if new provisioning is disabled.
-	disabled := tenancyapp.NewTenantService(NewTenantRepo(pool), nil, nil, nil, bootstrapTestClock{}, NewProvisioner(pool, nil), nil)
+	disabled := tenancyapp.NewTenantService(NewTenantRepo(pool), bootstrapTestClock{}, NewProvisioner(pool, nil), nil)
 	replay, err := disabled.Provision(ctx, input)
 	if err != nil || replay.TenantID != result.TenantID || replay.Slug != slug {
 		t.Fatalf("replay=%+v error=%v", replay, err)
@@ -222,7 +222,7 @@ func TestProvisionConcurrentIdenticalRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := tenancyapp.NewTenantService(NewTenantRepo(pool), nil, nil, nil, bootstrapTestClock{}, NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(policy)), policy)
+	service := tenancyapp.NewTenantService(NewTenantRepo(pool), bootstrapTestClock{}, NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(policy)), policy)
 	input := tenancyapp.ProvisionInput{Slug: slug, Name: "Test Tenant", InitialBranchName: "Campus", OwnerEmail: user.String() + "@example.org", IdempotencyKey: "concurrent-key", Preset: domain.PresetSchool, ActorID: user}
 	type outcome struct {
 		output *tenancyapp.ProvisionOutput

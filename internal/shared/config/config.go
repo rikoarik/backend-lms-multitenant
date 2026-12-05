@@ -30,12 +30,7 @@ func Load() (Config, error) {
 		ProvisioningPolicyJSON: strings.TrimSpace(os.Getenv("LMS_PROVISIONING_POLICY_JSON")),
 	}
 	if cfg.DatabaseURL == "" {
-		// Local provisional default over the Postgres.app unix socket.
-		// Production must supply LMS_DATABASE_URL via secret store.
-		cfg.DatabaseURL = "postgres:///dexotic_lms_dev?host=/tmp&sslmode=disable"
-	}
-	if cfg.TestDatabaseURL == "" {
-		cfg.TestDatabaseURL = "postgres:///dexotic_lms_test?host=/tmp&sslmode=disable"
+		return Config{}, fmt.Errorf("LMS_DATABASE_URL is required")
 	}
 	if cfg.APIAddr == "" {
 		return Config{}, fmt.Errorf("LMS_API_ADDR must not be empty")
