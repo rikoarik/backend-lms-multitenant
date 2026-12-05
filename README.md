@@ -6,7 +6,7 @@ Implementasi identity, tenancy, dan organisasi masih dalam tahap awal. Kontrak A
 
 Endpoint lama `/api/v1/auth/login` belum menerbitkan sesi dan sekarang mengembalikan status tidak tersedia. Login produksi memerlukan adapter identitas, MFA, serta transport sesi yang disetujui; verifikasi kata sandi saja tidak dianggap login berhasil.
 
-Fondasi konfirmasi email dan token sekali pakai belum terhubung ke endpoint atau layanan pengiriman. Masa berlaku harus dikonfigurasi, dan fungsi penerbit token hanya boleh diberikan kepada layanan tepercaya; migrasi tidak memberikan grant produksi. Rate limit, respons yang tidak membocorkan keberadaan akun, transport token, serta peninjauan hak akses masih diperlukan sebelum aktivasi.
+Fondasi konfirmasi email, token sekali pakai, dan pembatas percobaan belum terhubung ke endpoint atau layanan pengiriman. Masa berlaku, batas percobaan, kunci rahasia dan identitas jaringan dari edge tepercaya harus dikonfigurasi. Fungsi penerbit token hanya boleh diberikan kepada layanan tepercaya; migrasi tidak memberikan grant produksi. Respons yang tidak membocorkan keberadaan akun, transport token, serta peninjauan hak akses masih diperlukan sebelum aktivasi.
 
 ## Menjalankan API lokal
 
@@ -52,6 +52,7 @@ psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000034_session_bound_workspace_listing.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000035_email_verification_receipts.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000036_email_challenges.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000037_identity_attempt_limits.sql
 go run ./apps/api
 ```
 
