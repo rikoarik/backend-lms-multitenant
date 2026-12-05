@@ -43,6 +43,7 @@ psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000029_provisioning_session_binding.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000030_remove_unbound_provisioning.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000031_outbox_delivery.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000032_consumer_inbox_scope.sql
 go run ./apps/api
 ```
 

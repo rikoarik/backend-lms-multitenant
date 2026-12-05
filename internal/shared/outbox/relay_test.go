@@ -2,6 +2,7 @@ package outbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -33,9 +34,14 @@ func (s *relayStoreStub) Fail(_ context.Context, _, _ uuid.UUID, _ int, delay ti
 type publisherStub struct {
 	calls int
 	err   error
+	last  Event
 }
 
-func (s *publisherStub) Publish(context.Context, Event) error { s.calls++; return s.err }
+func (s *publisherStub) Publish(_ context.Context, event Event) error {
+	s.calls++
+	s.last = event
+	return s.err
+}
 
 func TestRelayValidatesAndSanitizesFailures(t *testing.T) {
 	policy := RelayPolicy{Lease: time.Second, BaseDelay: 10 * time.Millisecond, MaxDelay: time.Second, MaxAttempts: 2}
@@ -85,5 +91,20 @@ func TestRelayRejectsInvalidPolicyAndLostLease(t *testing.T) {
 	}
 	if _, err := relay.RunOne(context.Background()); !errors.Is(err, ErrLeaseLost) {
 		t.Fatalf("error=%v", err)
+	}
+}
+
+func TestRelayPreservesLargeJSONNumbers(t *testing.T) {
+	store := &relayStoreStub{claim: &Claim{Event: Event{EventID: uuid.New(), EventType: "test", SchemaVersion: 1, AggregateID: "a", AggregateVer: 1, OccurredAt: time.Now()}, Payload: []byte(`{"value":9007199254740993}`), LeaseToken: uuid.New(), Attempt: 1}, ack: true}
+	publisher := &publisherStub{}
+	relay, err := NewRelay(store, publisher, RelayPolicy{Lease: time.Second, BaseDelay: time.Millisecond, MaxDelay: time.Second, MaxAttempts: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := relay.RunOne(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := publisher.last.Payload["value"].(json.Number); !ok || value.String() != "9007199254740993" {
+		t.Fatalf("number=%v", publisher.last.Payload["value"])
 	}
 }

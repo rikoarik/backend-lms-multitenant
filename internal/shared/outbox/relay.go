@@ -1,10 +1,12 @@
 package outbox
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"io"
 	"math/big"
 	"strings"
 	"time"
@@ -91,7 +93,12 @@ func (r *Relay) RunOne(ctx context.Context) (RelayResult, error) {
 		return result, ErrInvalidEnvelope
 	}
 	var payload map[string]any
-	if err := json.Unmarshal(claim.Payload, &payload); err != nil || payload == nil || !validEvent(claim.Event) {
+	decoder := json.NewDecoder(bytes.NewReader(claim.Payload))
+	decoder.UseNumber()
+	if err := decoder.Decode(&payload); err != nil || payload == nil || !validEvent(claim.Event) {
+		return r.fail(ctx, claim, "invalid_envelope", ErrInvalidEnvelope)
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
 		return r.fail(ctx, claim, "invalid_envelope", ErrInvalidEnvelope)
 	}
 	claim.Event.Payload = payload
