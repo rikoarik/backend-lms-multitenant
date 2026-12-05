@@ -66,12 +66,30 @@ func (s *EmailChallengeService) Request(ctx context.Context, rawEmail string) er
 }
 
 func (s *EmailChallengeService) Confirm(ctx context.Context, token string) error {
+	return confirmEmailChallenge(ctx, s.store, token)
+}
+
+// EmailChallengeConfirmer allows an API consumer to verify codes without
+// granting it token-issuance or SMTP delivery privileges.
+type EmailChallengeConfirmer struct{ store ChallengeStore }
+
+func NewEmailChallengeConfirmer(store ChallengeStore) (*EmailChallengeConfirmer, error) {
+	if store == nil {
+		return nil, apperror.New(apperror.CodeUnavailable, "email verification unavailable")
+	}
+	return &EmailChallengeConfirmer{store: store}, nil
+}
+func (c *EmailChallengeConfirmer) Confirm(ctx context.Context, token string) error {
+	return confirmEmailChallenge(ctx, c.store, token)
+}
+
+func confirmEmailChallenge(ctx context.Context, store ChallengeStore, token string) error {
 	decoded, err := base64.RawURLEncoding.DecodeString(token)
 	if err != nil || len(decoded) != 32 || base64.RawURLEncoding.EncodeToString(decoded) != token {
 		return apperror.New(apperror.CodeDenied, "email verification denied")
 	}
 	hash := sha256.Sum256([]byte(token))
-	confirmed, err := s.store.Consume(ctx, hex.EncodeToString(hash[:]))
+	confirmed, err := store.Consume(ctx, hex.EncodeToString(hash[:]))
 	if err != nil {
 		return err
 	}

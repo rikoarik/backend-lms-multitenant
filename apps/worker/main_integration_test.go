@@ -76,13 +76,13 @@ func TestWorkerStartsWithSeparatedRolesAndProcessesQueue(t *testing.T) {
 	issuerDSN, issuerPool := makeRole("public.issue_email_challenge(text,text,timestamptz)")
 	_, writerPool := makeRole("public.enqueue_email_delivery(uuid,text,bytea,timestamptz)")
 	_, consumerPool := makeRole("public.consume_email_challenge(text)")
-	if err := validateEmailWorkerRoles(ctx, queuePool, issuerPool); err != nil {
+	if err := identitydb.ValidateEmailWorkerRoles(ctx, queuePool, issuerPool); err != nil {
 		t.Fatalf("restricted roles rejected: %v", err)
 	}
-	if err := validateEmailWorkerRoles(ctx, admin, issuerPool); err == nil {
+	if err := identitydb.ValidateEmailWorkerRoles(ctx, admin, issuerPool); err == nil {
 		t.Fatal("privileged queue role accepted")
 	}
-	if err := validateEmailWorkerRoles(ctx, queuePool, queuePool); err == nil {
+	if err := identitydb.ValidateEmailWorkerRoles(ctx, queuePool, queuePool); err == nil {
 		t.Fatal("same role accepted")
 	}
 	var queueName string
@@ -99,7 +99,7 @@ func TestWorkerStartsWithSeparatedRolesAndProcessesQueue(t *testing.T) {
 	if _, err := admin.Exec(ctx, "GRANT "+pgx.Identifier{issuerName}.Sanitize()+" TO "+pgx.Identifier{queueName}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateEmailWorkerRoles(ctx, queuePool, issuerPool); err == nil {
+	if err := identitydb.ValidateEmailWorkerRoles(ctx, queuePool, issuerPool); err == nil {
 		t.Fatal("assumable issuer role accepted")
 	}
 	if _, err := admin.Exec(ctx, "REVOKE "+pgx.Identifier{issuerName}.Sanitize()+" FROM "+pgx.Identifier{queueName}.Sanitize()); err != nil {
@@ -108,7 +108,7 @@ func TestWorkerStartsWithSeparatedRolesAndProcessesQueue(t *testing.T) {
 	if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public.enqueue_email_delivery(uuid,text,bytea,timestamptz) TO "+pgx.Identifier{issuerName}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateEmailWorkerRoles(ctx, queuePool, issuerPool); err == nil {
+	if err := identitydb.ValidateEmailWorkerRoles(ctx, queuePool, issuerPool); err == nil {
 		t.Fatal("combined issuer/writer role accepted")
 	}
 	if _, err := admin.Exec(ctx, "REVOKE EXECUTE ON FUNCTION public.enqueue_email_delivery(uuid,text,bytea,timestamptz) FROM "+pgx.Identifier{issuerName}.Sanitize()); err != nil {
@@ -117,7 +117,7 @@ func TestWorkerStartsWithSeparatedRolesAndProcessesQueue(t *testing.T) {
 	if _, err := admin.Exec(ctx, "GRANT SELECT ON public.users TO "+pgx.Identifier{issuerName}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateEmailWorkerRoles(ctx, queuePool, issuerPool); err == nil {
+	if err := identitydb.ValidateEmailWorkerRoles(ctx, queuePool, issuerPool); err == nil {
 		t.Fatal("direct identity access accepted")
 	}
 	if _, err := admin.Exec(ctx, "REVOKE SELECT ON public.users FROM "+pgx.Identifier{issuerName}.Sanitize()); err != nil {

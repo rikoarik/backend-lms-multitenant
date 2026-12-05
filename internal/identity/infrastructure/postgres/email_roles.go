@@ -1,4 +1,4 @@
-package main
+package postgres
 
 import (
 	"context"
@@ -18,7 +18,7 @@ func emailWorkerRole(ctx context.Context, pool *pgxpool.Pool) (roleAccess, error
       EXISTS (SELECT 1 FROM pg_catalog.pg_roles x WHERE (x.rolsuper OR x.rolbypassrls) AND pg_has_role(current_user,x.oid,'MEMBER'))
         OR EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.relrowsecurity AND pg_has_role(current_user,c.relowner,'MEMBER')),
       EXISTS (SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='public' AND c.relname IN ('users','sessions','email_verification_challenges','email_delivery_jobs')
+        WHERE n.nspname='public' AND c.relname IN ('users','sessions','authentication_proofs','email_verification_challenges','email_verification_receipts','identity_attempt_buckets','email_delivery_jobs')
           AND (pg_has_role(current_user,c.relowner,'MEMBER') OR EXISTS (
             SELECT 1 FROM pg_catalog.pg_roles x WHERE pg_has_role(current_user,x.oid,'MEMBER')
               AND has_table_privilege(x.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')))),
@@ -45,7 +45,7 @@ func canAssumeForbidden(ctx context.Context, pool *pgxpool.Pool, functions []str
 	return found, nil
 }
 
-func validateEmailWorkerRoles(ctx context.Context, queue, issuer *pgxpool.Pool) error {
+func ValidateEmailWorkerRoles(ctx context.Context, queue, issuer *pgxpool.Pool) error {
 	q, err := emailWorkerRole(ctx, queue)
 	if err != nil {
 		return err
@@ -57,16 +57,59 @@ func validateEmailWorkerRoles(ctx context.Context, queue, issuer *pgxpool.Pool) 
 	if q.name == i.name || q.privileged || i.privileged || q.direct || i.direct || q.issue || q.consume || q.enqueue || !q.claim || !q.ack || !q.fail || !i.issue || i.consume || i.enqueue || i.claim || i.ack || i.fail {
 		return errors.New("email worker roles are not isolated")
 	}
-	qAssume, err := canAssumeForbidden(ctx, queue, []string{"public.issue_email_challenge(text,text,timestamptz)", "public.consume_email_challenge(text)", "public.enqueue_email_delivery(uuid,text,bytea,timestamptz)"})
+	qAssume, err := canAssumeForbidden(ctx, queue, []string{"public.issue_email_challenge(text,text,timestamptz)", "public.consume_email_challenge(text)", "public.enqueue_email_delivery(uuid,text,bytea,timestamptz)", "public.confirm_verified_email(uuid,text,text)", "public.charge_identity_attempts(text[],integer[],bigint[])"})
 	if err != nil {
 		return err
 	}
-	iAssume, err := canAssumeForbidden(ctx, issuer, []string{"public.consume_email_challenge(text)", "public.enqueue_email_delivery(uuid,text,bytea,timestamptz)", "public.claim_email_delivery(bigint,integer)", "public.ack_email_delivery(uuid,uuid)", "public.fail_email_delivery(uuid,uuid,bigint,integer)"})
+	iAssume, err := canAssumeForbidden(ctx, issuer, []string{"public.consume_email_challenge(text)", "public.enqueue_email_delivery(uuid,text,bytea,timestamptz)", "public.claim_email_delivery(bigint,integer)", "public.ack_email_delivery(uuid,uuid)", "public.fail_email_delivery(uuid,uuid,bigint,integer)", "public.confirm_verified_email(uuid,text,text)", "public.charge_identity_attempts(text[],integer[],bigint[])"})
 	if err != nil {
 		return err
 	}
 	if qAssume || iAssume {
 		return errors.New("email worker roles are not isolated")
+	}
+	return nil
+}
+
+// ValidateEmailAPIRoles checks effective and assumable privileges for three
+// separate API connections. It does not replace a complete grants review.
+func ValidateEmailAPIRoles(ctx context.Context, writer, consumer, limiter *pgxpool.Pool) error {
+	definitions := []struct {
+		pool     *pgxpool.Pool
+		required string
+	}{
+		{writer, "public.enqueue_email_delivery(uuid,text,bytea,timestamptz)"},
+		{consumer, "public.consume_email_challenge(text)"},
+		{limiter, "public.charge_identity_attempts(text[],integer[],bigint[])"},
+	}
+	all := []string{"public.enqueue_email_delivery(uuid,text,bytea,timestamptz)", "public.consume_email_challenge(text)", "public.charge_identity_attempts(text[],integer[],bigint[])", "public.issue_email_challenge(text,text,timestamptz)", "public.confirm_verified_email(uuid,text,text)", "public.claim_email_delivery(bigint,integer)", "public.ack_email_delivery(uuid,uuid)", "public.fail_email_delivery(uuid,uuid,bigint,integer)"}
+	names := map[string]bool{}
+	for _, d := range definitions {
+		role, err := emailWorkerRole(ctx, d.pool)
+		if err != nil {
+			return err
+		}
+		if names[role.name] || role.privileged || role.direct {
+			return errors.New("email API roles are not isolated")
+		}
+		names[role.name] = true
+		var granted bool
+		if err := d.pool.QueryRow(ctx, "SELECT has_function_privilege(current_user,$1,'EXECUTE')", d.required).Scan(&granted); err != nil || !granted {
+			return errors.New("email API role lacks required privilege")
+		}
+		forbidden := make([]string, 0, len(all)-1)
+		for _, fn := range all {
+			if fn != d.required {
+				forbidden = append(forbidden, fn)
+			}
+		}
+		found, err := canAssumeForbidden(ctx, d.pool, forbidden)
+		if err != nil {
+			return err
+		}
+		if found {
+			return errors.New("email API roles are not isolated")
+		}
 	}
 	return nil
 }

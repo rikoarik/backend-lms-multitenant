@@ -44,6 +44,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("provisioning configuration: %v", err)
 	}
+	emailCfg, err := config.LoadEmailAPI()
+	if err != nil {
+		log.Fatalf("email verification configuration: %v", err)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -53,6 +57,15 @@ func main() {
 		log.Fatalf("database: %v", err)
 	}
 	defer pool.Close()
+	var emailHandler *identityHttp.EmailVerificationHandler
+	if emailCfg.Enabled {
+		var cleanup func()
+		emailHandler, cleanup, err = buildEmailAPI(ctx, cfg.DatabaseURL, emailCfg)
+		if err != nil {
+			log.Fatalf("email verification startup: %v", err)
+		}
+		defer cleanup()
+	}
 
 	clk := clock.SystemClock{}
 
@@ -78,7 +91,6 @@ func main() {
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(10 * time.Second))
 
@@ -91,6 +103,7 @@ func main() {
 			httpapi.WriteJSON(w, req, http.StatusOK, httpapi.Health{Status: "ok", Version: Version})
 		})
 		identityHandler.Route(v)
+		mountEmailVerification(v, emailHandler)
 		tenancyHandler.Route(v)
 	})
 
@@ -110,4 +123,12 @@ func main() {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 	_ = srv.Shutdown(shutdownCtx)
+}
+
+func mountEmailVerification(r chi.Router, h *identityHttp.EmailVerificationHandler) {
+	if h == nil {
+		return
+	}
+	r.Post("/auth/email-verification/request", h.Request)
+	r.Post("/auth/email-verification/confirm", h.Confirm)
 }

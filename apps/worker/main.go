@@ -3,24 +3,20 @@ package main
 import (
 	"context"
 	"crypto/x509"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
 	identityapp "github.com/dexotic/dexotic-lms/internal/identity/application"
 	identitydb "github.com/dexotic/dexotic-lms/internal/identity/infrastructure/postgres"
 	identitysmtp "github.com/dexotic/dexotic-lms/internal/identity/infrastructure/smtp"
+	verificationconfig "github.com/dexotic/dexotic-lms/internal/identity/infrastructure/verificationconfig"
 	"github.com/dexotic/dexotic-lms/internal/shared/clock"
 	"github.com/dexotic/dexotic-lms/internal/shared/config"
 	"github.com/dexotic/dexotic-lms/internal/shared/db"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 )
 
@@ -80,10 +76,10 @@ func runEmailWorker(ctx context.Context, worker emailRunner, interval time.Durat
 }
 
 func buildEmailWorker(ctx context.Context, c config.EmailWorker, roots *x509.CertPool) (*identityapp.EmailDeliveryWorker, func(), error) {
-	if !sameDatabaseTarget(c.QueueDatabaseURL, c.IssuerDatabaseURL) {
+	if !verificationconfig.SameDatabaseTarget(c.QueueDatabaseURL, c.IssuerDatabaseURL) {
 		return nil, nil, errors.New("database targets differ")
 	}
-	keys, err := parseKeyring(c.QueueKeysJSON)
+	keys, err := verificationconfig.ParseKeyring(c.QueueKeysJSON)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -105,7 +101,7 @@ func buildEmailWorker(ctx context.Context, c config.EmailWorker, roots *x509.Cer
 		return nil, nil, errors.New("issuer database unavailable")
 	}
 	cleanup := func() { issuerPool.Close(); queuePool.Close() }
-	if err := validateEmailWorkerRoles(ctx, queuePool.Inner(), issuerPool.Inner()); err != nil {
+	if err := identitydb.ValidateEmailWorkerRoles(ctx, queuePool.Inner(), issuerPool.Inner()); err != nil {
 		cleanup()
 		return nil, nil, err
 	}
@@ -120,64 +116,4 @@ func buildEmailWorker(ctx context.Context, c config.EmailWorker, roots *x509.Cer
 		return nil, nil, err
 	}
 	return worker, cleanup, nil
-}
-
-func sameDatabaseTarget(a, b string) bool {
-	x, err := pgxpool.ParseConfig(a)
-	if err != nil {
-		return false
-	}
-	y, err := pgxpool.ParseConfig(b)
-	if err != nil {
-		return false
-	}
-	if x.ConnConfig.Host != y.ConnConfig.Host || x.ConnConfig.Port != y.ConnConfig.Port || x.ConnConfig.Database != y.ConnConfig.Database || len(x.ConnConfig.Fallbacks) != len(y.ConnConfig.Fallbacks) {
-		return false
-	}
-	for i := range x.ConnConfig.Fallbacks {
-		if x.ConnConfig.Fallbacks[i].Host != y.ConnConfig.Fallbacks[i].Host || x.ConnConfig.Fallbacks[i].Port != y.ConnConfig.Fallbacks[i].Port {
-			return false
-		}
-	}
-	return true
-}
-
-func parseKeyring(raw string) (map[string][]byte, error) {
-	failure := func() (map[string][]byte, error) { return nil, errors.New("invalid email queue keyring") }
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	start, err := decoder.Token()
-	if err != nil || start != json.Delim('{') {
-		return failure()
-	}
-	keys := map[string][]byte{}
-	for decoder.More() {
-		token, err := decoder.Token()
-		if err != nil {
-			return failure()
-		}
-		id, ok := token.(string)
-		if !ok {
-			return failure()
-		}
-		if _, exists := keys[id]; exists {
-			return failure()
-		}
-		var encoded string
-		if err := decoder.Decode(&encoded); err != nil {
-			return failure()
-		}
-		key, err := base64.StdEncoding.Strict().DecodeString(encoded)
-		if err != nil || len(key) != 32 {
-			return failure()
-		}
-		keys[id] = key
-	}
-	end, err := decoder.Token()
-	if err != nil || end != json.Delim('}') {
-		return failure()
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return failure()
-	}
-	return keys, nil
 }

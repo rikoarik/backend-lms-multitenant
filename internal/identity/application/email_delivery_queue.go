@@ -33,6 +33,9 @@ type EmailChallengeProcessor interface {
 	Request(context.Context, string) error
 	Confirm(context.Context, string) error
 }
+type EmailChallengeConfirmation interface {
+	Confirm(context.Context, string) error
+}
 
 // EmailQueueCipher uses independently configured AES-256-GCM keys. Key IDs
 // allow in-flight jobs to survive rotation while old keys are retained.
@@ -115,10 +118,10 @@ type QueuedEmailChallenges struct {
 	cipher       *EmailQueueCipher
 	clock        Clock
 	ttl          time.Duration
-	confirmation EmailChallengeProcessor
+	confirmation EmailChallengeConfirmation
 }
 
-func NewQueuedEmailChallenges(queue EmailDeliveryQueue, cipher *EmailQueueCipher, clock Clock, ttl time.Duration, confirmation EmailChallengeProcessor) (*QueuedEmailChallenges, error) {
+func NewQueuedEmailChallenges(queue EmailDeliveryQueue, cipher *EmailQueueCipher, clock Clock, ttl time.Duration, confirmation EmailChallengeConfirmation) (*QueuedEmailChallenges, error) {
 	if queue == nil || cipher == nil || clock == nil || ttl <= 0 || confirmation == nil {
 		return nil, apperror.New(apperror.CodeUnavailable, "email queue unavailable")
 	}
