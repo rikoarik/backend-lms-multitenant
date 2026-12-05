@@ -39,6 +39,7 @@ psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000027_provisioning_idempotency.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000028_scoped_provisioning.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000029_provisioning_session_binding.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000030_remove_unbound_provisioning.sql
 go run ./apps/api
 ```
 
@@ -48,7 +49,7 @@ Cek API di [localhost:8080/api/v1/healthz](http://localhost:8080/api/v1/healthz)
 
 Migrasi 000028 menambahkan kebijakan outbox yang memanggil fungsi dengan hak `EXECUTE` terbatas. Migrasi dan pemberian hak kepada setiap role yang menulis outbox harus dikoordinasikan dalam deployment; tanpa hak tersebut penulisan event, termasuk event cabang, dapat gagal. Nama role, pemilik fungsi, dan grant produksi masih memerlukan peninjauan.
 
-Migrasi 000029 memperkenalkan fungsi provisioning yang memeriksa sesi aktif. Bila role database sudah diberi akses langsung ke fungsi lama `begin_tenant_provisioning`, cabut grant tersebut dalam rollout yang sama dan berikan hanya grant yang telah ditinjau untuk fungsi baru. Grant eksplisit lama tidak otomatis dicabut oleh migrasi ini.
+Migrasi 000029 memperkenalkan fungsi provisioning yang memeriksa sesi aktif. Migrasi 000030 menghapus fungsi lama `begin_tenant_provisioning` beserta grant eksplisitnya tanpa `CASCADE`; dependensi yang tidak terduga akan menggagalkan migrasi dan harus ditinjau. Migrasi dan grant fungsi baru perlu dikoordinasikan dalam rollout yang sama agar tidak ada jendela penggunaan fungsi lama.
 
 Sebelum menerapkan migrasi 000023 pada database yang berisi data, periksa grant global duplikat dengan query berikut. Migrasi akan gagal jika duplikat masih ada; tinjau dan rekonsiliasi data tersebut secara terkontrol sebelum mencoba kembali.
 

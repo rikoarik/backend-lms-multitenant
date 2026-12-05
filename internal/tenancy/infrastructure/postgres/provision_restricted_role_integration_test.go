@@ -89,9 +89,9 @@ func TestProvisionWithRestrictedDatabaseRole(t *testing.T) {
 			t.Fatalf("runtime role can directly read %s", table)
 		}
 	}
-	var legacyGranted bool
-	if err := pool.QueryRow(ctx, "SELECT has_function_privilege(current_user,'public.begin_tenant_provisioning(uuid,uuid,text,text,text,text,text,text,timestamptz,timestamptz)','EXECUTE')").Scan(&legacyGranted); err != nil || legacyGranted {
-		t.Fatalf("legacy begin privilege=%v error=%v", legacyGranted, err)
+	var legacyFunction *string
+	if err := pool.QueryRow(ctx, "SELECT to_regprocedure('public.begin_tenant_provisioning(uuid,uuid,text,text,text,text,text,text,timestamptz,timestamptz)')::text").Scan(&legacyFunction); err != nil || legacyFunction != nil {
+		t.Fatalf("legacy function=%v error=%v", legacyFunction, err)
 	}
 	if _, err := pool.Exec(ctx, "INSERT INTO roles(id,tenant_id,key,name) VALUES ($1,$2,'bad','Bad')", uuid.New(), otherTenant); err == nil {
 		t.Fatal("runtime role can directly create roles")
