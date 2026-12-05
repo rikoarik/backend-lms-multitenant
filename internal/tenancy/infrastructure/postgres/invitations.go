@@ -6,6 +6,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/dexotic/dexotic-lms/internal/identity/application/sessionctx"
+	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
 	"github.com/dexotic/dexotic-lms/internal/tenancy/application"
 )
 
@@ -16,9 +18,13 @@ func NewPendingInvitationReader(pool *pgxpool.Pool) *PendingInvitationReader {
 }
 
 func (r *PendingInvitationReader) ListPending(ctx context.Context, actorID uuid.UUID) ([]application.PendingInvitation, error) {
-	rows, err := r.pool.Query(ctx, "SELECT invitation_id,tenant_id,tenant_name,tenant_slug,role_key,expires_at FROM public.list_pending_invitations($1)", actorID)
+	digest, ok := sessionctx.Digest(ctx)
+	if !ok {
+		return nil, apperror.New(apperror.CodeDenied, "verified session required")
+	}
+	rows, err := r.pool.Query(ctx, "SELECT invitation_id,tenant_id,tenant_name,tenant_slug,role_key,expires_at FROM public.list_pending_invitations($1,$2)", actorID, digest)
 	if err != nil {
-		return nil, err
+		return nil, listingError(err)
 	}
 	defer rows.Close()
 	invitations := make([]application.PendingInvitation, 0)
@@ -30,7 +36,7 @@ func (r *PendingInvitationReader) ListPending(ctx context.Context, actorID uuid.
 		invitations = append(invitations, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, listingError(err)
 	}
 	return invitations, nil
 }

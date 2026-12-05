@@ -6,6 +6,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/dexotic/dexotic-lms/internal/identity/application/sessionctx"
+	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
 	"github.com/dexotic/dexotic-lms/internal/tenancy/application"
 )
 
@@ -14,9 +16,13 @@ type WorkspaceReader struct{ pool *pgxpool.Pool }
 func NewWorkspaceReader(pool *pgxpool.Pool) *WorkspaceReader { return &WorkspaceReader{pool: pool} }
 
 func (r *WorkspaceReader) ListActiveWorkspaces(ctx context.Context, actorID uuid.UUID) ([]application.Workspace, error) {
-	rows, err := r.pool.Query(ctx, "SELECT tenant_id,tenant_name,slug,preset FROM public.list_active_workspaces($1)", actorID)
+	digest, ok := sessionctx.Digest(ctx)
+	if !ok {
+		return nil, apperror.New(apperror.CodeDenied, "verified session required")
+	}
+	rows, err := r.pool.Query(ctx, "SELECT tenant_id,tenant_name,slug,preset FROM public.list_active_workspaces($1,$2)", actorID, digest)
 	if err != nil {
-		return nil, err
+		return nil, listingError(err)
 	}
 	defer rows.Close()
 	workspaces := make([]application.Workspace, 0)
@@ -31,7 +37,7 @@ func (r *WorkspaceReader) ListActiveWorkspaces(ctx context.Context, actorID uuid
 		workspaces = append(workspaces, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, listingError(err)
 	}
 	return workspaces, nil
 }

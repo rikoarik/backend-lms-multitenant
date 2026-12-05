@@ -61,7 +61,7 @@ func TestAuthenticatedWorkspacesThroughDatabase(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public.resolve_active_session(text), public.list_active_workspaces(uuid), public.list_pending_invitations(uuid) TO "+role); err != nil {
+	if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public.resolve_active_session(text), public.list_active_workspaces(uuid,text), public.list_pending_invitations(uuid,text) TO "+role); err != nil {
 		t.Fatal(err)
 	}
 	user, tenant, other := uuid.New(), uuid.New(), uuid.New()

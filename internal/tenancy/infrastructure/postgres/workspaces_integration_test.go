@@ -4,10 +4,13 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/url"
 	"os"
 	"testing"
 
+	"github.com/dexotic/dexotic-lms/internal/identity/application/sessionctx"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -37,12 +40,12 @@ func TestWorkspacesAreScopedToActiveMembership(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public.list_active_workspaces(uuid) TO "+role); err != nil {
+	if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public.list_active_workspaces(uuid,text) TO "+role); err != nil {
 		t.Fatal(err)
 	}
 	actor, other := uuid.New(), uuid.New()
 	for _, user := range []uuid.UUID{actor, other} {
-		if _, err := admin.Exec(ctx, "INSERT INTO users(id,email) VALUES ($1,$2)", user, user.String()+"@example.org"); err != nil {
+		if _, err := admin.Exec(ctx, "INSERT INTO users(id,email,email_verified) VALUES ($1,$2,true)", user, user.String()+"@example.org"); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
@@ -51,6 +54,12 @@ func TestWorkspacesAreScopedToActiveMembership(t *testing.T) {
 			}
 		})
 	}
+	token := uuid.NewString() + uuid.NewString()
+	digest := sha256.Sum256([]byte(token))
+	if _, err := admin.Exec(ctx, "INSERT INTO sessions(user_id,refresh_token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '1 hour')", actor, hex.EncodeToString(digest[:])); err != nil {
+		t.Fatal(err)
+	}
+	verified := sessionctx.WithVerifiedToken(ctx, token)
 	tenants := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
 	for _, tenant := range tenants {
 		if _, err := admin.Exec(ctx, "INSERT INTO tenants(id,slug,name,preset) VALUES ($1,$2,'Test','highered')", tenant, "test-"+tenant.String()); err != nil {
@@ -82,11 +91,33 @@ func TestWorkspacesAreScopedToActiveMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
-	items, err := NewWorkspaceReader(client).ListActiveWorkspaces(ctx, actor)
+	reader := NewWorkspaceReader(client)
+	items, err := reader.ListActiveWorkspaces(verified, actor)
 	if err != nil || len(items) != 1 || items[0].TenantID != tenants[0] || items[0].Preset != "higher_ed" {
 		t.Fatalf("workspaces=%+v err=%v", items, err)
 	}
 	if _, err := client.Exec(ctx, "SELECT * FROM tenants"); err == nil {
 		t.Fatal("direct tenant read allowed")
+	}
+	if _, err := reader.ListActiveWorkspaces(ctx, actor); err == nil {
+		t.Fatal("missing session accepted")
+	}
+	if _, err := reader.ListActiveWorkspaces(verified, other); err == nil {
+		t.Fatal("different actor accepted")
+	}
+	if _, err := admin.Exec(ctx, "UPDATE sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE user_id=$1", actor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.ListActiveWorkspaces(verified, actor); err == nil {
+		t.Fatal("expired session accepted")
+	}
+	if _, err := admin.Exec(ctx, "UPDATE sessions SET expires_at=clock_timestamp()+interval '1 hour' WHERE user_id=$1", actor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, "UPDATE sessions SET revoked_at=clock_timestamp() WHERE user_id=$1", actor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.ListActiveWorkspaces(verified, actor); err == nil {
+		t.Fatal("revoked session accepted")
 	}
 }

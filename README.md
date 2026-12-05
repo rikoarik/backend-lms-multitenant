@@ -47,6 +47,7 @@ psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000031_outbox_delivery.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000032_consumer_inbox_scope.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000033_outbox_replay.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000034_session_bound_workspace_listing.sql
 go run ./apps/api
 ```
 
@@ -61,6 +62,8 @@ Fondasi replay dead-letter belum boleh diaktifkan: pemeriksaan izin dan MFA yang
 Migrasi 000028 menambahkan kebijakan outbox yang memanggil fungsi dengan hak `EXECUTE` terbatas. Migrasi dan pemberian hak kepada setiap role yang menulis outbox harus dikoordinasikan dalam deployment; tanpa hak tersebut penulisan event, termasuk event cabang, dapat gagal. Nama role, pemilik fungsi, dan grant produksi masih memerlukan peninjauan.
 
 Migrasi 000029 memperkenalkan fungsi provisioning yang memeriksa sesi aktif. Migrasi 000030 menghapus fungsi lama `begin_tenant_provisioning` beserta grant eksplisitnya tanpa `CASCADE`; dependensi yang tidak terduga akan menggagalkan migrasi dan harus ditinjau. Migrasi dan grant fungsi baru perlu dikoordinasikan dalam rollout yang sama agar tidak ada jendela penggunaan fungsi lama.
+
+Migrasi 000034 mengganti fungsi daftar workspace dan undangan yang hanya menerima ID pengguna dengan fungsi yang juga memeriksa sesi aktif. Grant lama hilang; grant untuk fungsi baru dan pembaruan aplikasi harus dikoordinasikan agar daftar tidak gagal selama rollout. Migrasi gagal jika ada dependensi tak terduga pada fungsi lama; kepemilikan fungsi dan grant produksi masih perlu ditinjau.
 
 Sebelum menerapkan migrasi 000023 pada database yang berisi data, periksa grant global duplikat dengan query berikut. Migrasi akan gagal jika duplikat masih ada; tinjau dan rekonsiliasi data tersebut secara terkontrol sebelum mencoba kembali.
 

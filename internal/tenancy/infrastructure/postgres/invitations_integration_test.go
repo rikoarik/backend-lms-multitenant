@@ -4,11 +4,14 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/dexotic/dexotic-lms/internal/identity/application/sessionctx"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -38,7 +41,7 @@ func TestPendingInvitationsRequireVerifiedRecipient(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public.list_pending_invitations(uuid) TO "+role); err != nil {
+	if _, err := admin.Exec(ctx, "GRANT EXECUTE ON FUNCTION public.list_pending_invitations(uuid,text) TO "+role); err != nil {
 		t.Fatal(err)
 	}
 	actor, other, tenant := uuid.New(), uuid.New(), uuid.New()
@@ -46,6 +49,12 @@ func TestPendingInvitationsRequireVerifiedRecipient(t *testing.T) {
 	if _, err := admin.Exec(ctx, "INSERT INTO users(id,email,email_verified) VALUES ($1,$2,true),($3,$4,true)", actor, email, other, other.String()+"@example.org"); err != nil {
 		t.Fatal(err)
 	}
+	token := uuid.NewString() + uuid.NewString()
+	digest := sha256.Sum256([]byte(token))
+	if _, err := admin.Exec(ctx, "INSERT INTO sessions(user_id,refresh_token_hash,expires_at) VALUES($1,$2,clock_timestamp()+interval '1 hour')", actor, hex.EncodeToString(digest[:])); err != nil {
+		t.Fatal(err)
+	}
+	verified := sessionctx.WithVerifiedToken(ctx, token)
 	t.Cleanup(func() {
 		if _, err := admin.Exec(ctx, "DELETE FROM users WHERE id=$1 OR id=$2", actor, other); err != nil {
 			t.Error(err)
@@ -87,15 +96,21 @@ func TestPendingInvitationsRequireVerifiedRecipient(t *testing.T) {
 	}
 	t.Cleanup(client.Close)
 	reader := NewPendingInvitationReader(client)
-	items, err := reader.ListPending(ctx, actor)
+	items, err := reader.ListPending(verified, actor)
 	if err != nil || len(items) != 1 || items[0].ID != pending {
 		t.Fatalf("items=%+v err=%v", items, err)
+	}
+	if _, err := reader.ListPending(ctx, actor); err == nil {
+		t.Fatal("missing session accepted")
+	}
+	if _, err := reader.ListPending(verified, other); err == nil {
+		t.Fatal("different actor accepted")
 	}
 	if _, err := admin.Exec(ctx, "UPDATE users SET email_verified=false WHERE id=$1", actor); err != nil {
 		t.Fatal(err)
 	}
-	items, err = reader.ListPending(ctx, actor)
-	if err != nil || len(items) != 0 {
+	items, err = reader.ListPending(verified, actor)
+	if err == nil || len(items) != 0 {
 		t.Fatalf("unverified items=%+v err=%v", items, err)
 	}
 	if _, err := client.Exec(ctx, "SELECT * FROM invitations"); err == nil {
