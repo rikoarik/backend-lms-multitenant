@@ -8,11 +8,13 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/dexotic/dexotic-lms/internal/identity/application/sessionctx"
 	orgdb "github.com/dexotic/dexotic-lms/internal/organization/infrastructure/postgres"
 	tenancyapp "github.com/dexotic/dexotic-lms/internal/tenancy/application"
 	"github.com/dexotic/dexotic-lms/internal/tenancy/domain"
@@ -43,10 +45,10 @@ func TestProvisionWithRestrictedDatabaseRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	functions := []string{
-		"public.lock_verified_provisioning_owner(uuid,text)",
+		"public.lock_verified_provisioning_session(uuid,text,text)",
 		"public.lock_provisioning_replay(uuid,uuid)",
 		"public.is_current_provisioning_scope(uuid,uuid)",
-		"public.begin_tenant_provisioning(uuid,uuid,text,text,text,text,text,text,timestamptz,timestamptz)",
+		"public.begin_verified_tenant_provisioning(uuid,uuid,text,text,text,text,text,text,timestamptz,timestamptz,text,text)",
 		"public.create_provisioning_owner(uuid,uuid,uuid,timestamptz)",
 		"public.initialize_provisioning_organization(uuid,uuid,uuid,uuid,text,text,text,uuid,text,text,uuid,text[],timestamptz)",
 		"public.end_tenant_provisioning(uuid,uuid)",
@@ -60,6 +62,8 @@ func TestProvisionWithRestrictedDatabaseRole(t *testing.T) {
 	if _, err := admin.Exec(ctx, "INSERT INTO users(id,email,email_verified) VALUES ($1,$2,true)", user, user.String()+"@example.org"); err != nil {
 		t.Fatal(err)
 	}
+	ctx = provisionTestSession(t, admin, ctx, user)
+	sessionDigest, _ := sessionctx.Digest(ctx)
 	if _, err := admin.Exec(ctx, "INSERT INTO tenants(id,slug,name) VALUES ($1,$2,'Other')", otherTenant, "other-"+otherTenant.String()[:8]); err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +88,10 @@ func TestProvisionWithRestrictedDatabaseRole(t *testing.T) {
 		if _, err := pool.Exec(ctx, "SELECT * FROM "+table); err == nil {
 			t.Fatalf("runtime role can directly read %s", table)
 		}
+	}
+	var legacyGranted bool
+	if err := pool.QueryRow(ctx, "SELECT has_function_privilege(current_user,'public.begin_tenant_provisioning(uuid,uuid,text,text,text,text,text,text,timestamptz,timestamptz)','EXECUTE')").Scan(&legacyGranted); err != nil || legacyGranted {
+		t.Fatalf("legacy begin privilege=%v error=%v", legacyGranted, err)
 	}
 	if _, err := pool.Exec(ctx, "INSERT INTO roles(id,tenant_id,key,name) VALUES ($1,$2,'bad','Bad')", uuid.New(), otherTenant); err == nil {
 		t.Fatal("runtime role can directly create roles")
@@ -111,7 +119,7 @@ func TestProvisionWithRestrictedDatabaseRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	newTenant, member := uuid.New(), uuid.New()
-	if _, err := tx.Exec(ctx, "SELECT public.begin_tenant_provisioning($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp(),clock_timestamp())", newTenant, user, key, "test-"+newTenant.String()[:8], "Scoped", "school", "trial", "test-plan"); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT public.begin_verified_tenant_provisioning($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp(),clock_timestamp(),$9,$10)", newTenant, user, key, "test-"+newTenant.String()[:8], "Scoped", "school", "trial", "test-plan", user.String()+"@example.org", sessionDigest); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tx.Exec(ctx, "SAVEPOINT cross_tenant"); err != nil {
@@ -169,6 +177,13 @@ func TestProvisionWithRestrictedDatabaseRole(t *testing.T) {
 	}
 	service := tenancyapp.NewTenantService(NewTenantRepo(pool), nil, nil, nil, bootstrapTestClock{}, NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(policy)), policy)
 	input := tenancyapp.ProvisionInput{Slug: slug, Name: "Test Tenant", InitialBranchName: "Campus", OwnerEmail: user.String() + "@example.org", IdempotencyKey: "restricted-test", Preset: domain.PresetSchool, ActorID: user}
+	if _, err := service.Provision(context.Background(), input); err == nil {
+		t.Fatal("missing verified session accepted")
+	}
+	wrongSession := sessionctx.WithVerifiedToken(ctx, "wrong-session")
+	if _, err := service.Provision(wrongSession, input); err == nil {
+		t.Fatal("wrong session accepted")
+	}
 	result, err := service.Provision(ctx, input)
 	if err != nil {
 		t.Fatal(err)
@@ -177,9 +192,108 @@ func TestProvisionWithRestrictedDatabaseRole(t *testing.T) {
 	if err != nil || replay.TenantID != result.TenantID {
 		t.Fatalf("replay=%+v error=%v", replay, err)
 	}
+	// Expiry is checked after waiting for the session row lock.
+	expiryCtx := sessionctx.WithVerifiedToken(ctx, "test-expiring-session")
+	expiringDigest, _ := sessionctx.Digest(expiryCtx)
+	var expiresAt time.Time
+	if err := admin.QueryRow(ctx, "INSERT INTO sessions(id,user_id,refresh_token_hash,expires_at) VALUES ($1,$2,$3,clock_timestamp()+interval '500 milliseconds') RETURNING expires_at", uuid.New(), user, expiringDigest).Scan(&expiresAt); err != nil {
+		t.Fatal(err)
+	}
+	hold, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Rollback(ctx)
+	if _, err := hold.Exec(ctx, "SELECT id FROM sessions WHERE refresh_token_hash=$1 FOR UPDATE", expiringDigest); err != nil {
+		t.Fatal(err)
+	}
+	connection, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Release()
+	var backendPID int
+	if err := connection.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&backendPID); err != nil {
+		t.Fatal(err)
+	}
+	type sessionCheck struct {
+		allowed bool
+		err     error
+	}
+	checked := make(chan sessionCheck, 1)
+	go func() {
+		var allowed bool
+		err := connection.QueryRow(ctx, "SELECT public.lock_verified_provisioning_session($1,$2,$3)", user, input.OwnerEmail, expiringDigest).Scan(&allowed)
+		checked <- sessionCheck{allowed, err}
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		var waiting bool
+		if err := admin.QueryRow(ctx, "SELECT COALESCE(wait_event_type='Lock',false) FROM pg_stat_activity WHERE pid=$1", backendPID).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("session check did not wait for lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if remaining := time.Until(expiresAt.Add(100 * time.Millisecond)); remaining > 0 {
+		time.Sleep(remaining)
+	}
+	if err := hold.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-checked:
+		if result.err != nil || result.allowed {
+			t.Fatalf("expired session accepted=%v error=%v", result.allowed, result.err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("session check did not resume")
+	}
 	var branchCount, grantCount, eventCount, scopeCount int
 	if err := admin.QueryRow(ctx, "SELECT (SELECT count(*) FROM branches WHERE tenant_id=$1),(SELECT count(*) FROM role_grants WHERE tenant_id=$1),(SELECT count(*) FROM outbox WHERE tenant_id=$1),(SELECT count(*) FROM provisioning_scopes WHERE tenant_id=$1)", result.TenantID).Scan(&branchCount, &grantCount, &eventCount, &scopeCount); err != nil || branchCount != 1 || grantCount != 1 || eventCount != 1 || scopeCount != 0 {
 		t.Fatalf("counts=%d %d %d %d error=%v", branchCount, grantCount, eventCount, scopeCount, err)
+	}
+	tx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var verified bool
+	if err := tx.QueryRow(ctx, "SELECT public.lock_verified_provisioning_session($1,$2,$3)", user, input.OwnerEmail, sessionDigest).Scan(&verified); err != nil || !verified {
+		t.Fatalf("session lock=%v error=%v", verified, err)
+	}
+	started, finished := make(chan struct{}), make(chan error, 1)
+	go func() {
+		close(started)
+		_, err := admin.Exec(ctx, "UPDATE sessions SET revoked_at=clock_timestamp() WHERE refresh_token_hash=$1", sessionDigest)
+		finished <- err
+	}()
+	<-started
+	select {
+	case err := <-finished:
+		t.Fatalf("revocation ran before session lock released: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("session revocation did not resume")
+	}
+	if _, err := service.Provision(ctx, input); err == nil {
+		t.Fatal("revoked session accepted")
+	}
+	if _, err := admin.Exec(ctx, "UPDATE sessions SET revoked_at=NULL WHERE refresh_token_hash=$1", sessionDigest); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := admin.Exec(ctx, "UPDATE memberships SET status='revoked' WHERE tenant_id=$1 AND user_id=$2", result.TenantID, user); err != nil {
 		t.Fatal(err)

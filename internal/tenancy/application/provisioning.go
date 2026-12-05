@@ -39,6 +39,9 @@ func PersistProvisioning(ctx context.Context, store Provisioner, selector Initia
 			return err
 		}
 		if replay != nil {
+			if err := tx.VerifyOwner(ctx, owner.UserID, request.OwnerEmail); err != nil {
+				return err
+			}
 			result = replay
 			return nil
 		}
@@ -56,7 +59,7 @@ func PersistProvisioning(ctx context.Context, store Provisioner, selector Initia
 		if err := domain.ValidateTenant(tenant); err != nil {
 			return err
 		}
-		if err := tx.CreateTenant(ctx, tenant, owner.UserID, request.KeyHash); err != nil {
+		if err := tx.CreateTenant(ctx, tenant, owner.UserID, request.OwnerEmail, request.KeyHash); err != nil {
 			return err
 		}
 		if err := tx.SetTenantScope(ctx, tenant.ID); err != nil {

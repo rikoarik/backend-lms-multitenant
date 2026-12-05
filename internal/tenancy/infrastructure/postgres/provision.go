@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/dexotic/dexotic-lms/internal/identity/application/sessionctx"
 	orgapp "github.com/dexotic/dexotic-lms/internal/organization/application"
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
 	"github.com/dexotic/dexotic-lms/internal/shared/outbox"
@@ -50,8 +51,12 @@ type provisioningTransaction struct {
 }
 
 func (p *provisioningTransaction) VerifyOwner(ctx context.Context, userID uuid.UUID, email string) error {
+	digest, ok := sessionctx.Digest(ctx)
+	if !ok {
+		return apperror.New(apperror.CodeDenied, "verified session required")
+	}
 	var verified bool
-	if err := p.tx.QueryRow(ctx, "SELECT public.lock_verified_provisioning_owner($1,$2)", userID, email).Scan(&verified); err != nil {
+	if err := p.tx.QueryRow(ctx, "SELECT public.lock_verified_provisioning_session($1,$2,$3)", userID, email, digest).Scan(&verified); err != nil {
 		return err
 	}
 	if !verified {
@@ -109,8 +114,12 @@ func (p *provisioningTransaction) CompleteRequest(ctx context.Context, actorID u
 	return err
 }
 
-func (p *provisioningTransaction) CreateTenant(ctx context.Context, tenant *domain.Tenant, actorID uuid.UUID, keyHash string) error {
-	_, err := p.tx.Exec(ctx, `SELECT public.begin_tenant_provisioning($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, tenant.ID, actorID, keyHash, tenant.Slug, tenant.Name, tenant.Preset, tenant.Lifecycle, tenant.PlanName, tenant.CreatedAt, tenant.UpdatedAt)
+func (p *provisioningTransaction) CreateTenant(ctx context.Context, tenant *domain.Tenant, actorID uuid.UUID, ownerEmail, keyHash string) error {
+	digest, ok := sessionctx.Digest(ctx)
+	if !ok {
+		return apperror.New(apperror.CodeDenied, "verified session required")
+	}
+	_, err := p.tx.Exec(ctx, `SELECT public.begin_verified_tenant_provisioning($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, tenant.ID, actorID, keyHash, tenant.Slug, tenant.Name, tenant.Preset, tenant.Lifecycle, tenant.PlanName, tenant.CreatedAt, tenant.UpdatedAt, ownerEmail, digest)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "idx_tenants_slug" {
 		return apperror.New(apperror.CodeConflict, "slug already taken")

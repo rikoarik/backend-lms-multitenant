@@ -4,17 +4,23 @@ package postgres_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	identityApp "github.com/dexotic/dexotic-lms/internal/identity/application"
+	identityDB "github.com/dexotic/dexotic-lms/internal/identity/infrastructure/postgres"
 	identityHTTP "github.com/dexotic/dexotic-lms/internal/identity/transport/http"
 	orgDB "github.com/dexotic/dexotic-lms/internal/organization/infrastructure/postgres"
 	tenancyApp "github.com/dexotic/dexotic-lms/internal/tenancy/application"
@@ -22,12 +28,6 @@ import (
 	tenancyDB "github.com/dexotic/dexotic-lms/internal/tenancy/infrastructure/postgres"
 	tenancyHTTP "github.com/dexotic/dexotic-lms/internal/tenancy/transport/http"
 )
-
-type onboardingVerifier struct{ actor uuid.UUID }
-
-func (v onboardingVerifier) Verify(_ context.Context, _ string) (uuid.UUID, error) {
-	return v.actor, nil
-}
 
 func TestProvisionHTTPMatchesVerifiedOwner(t *testing.T) {
 	dsn := os.Getenv("LMS_TEST_DATABASE_URL")
@@ -45,6 +45,11 @@ func TestProvisionHTTPMatchesVerifiedOwner(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO users(id,email,email_verified) VALUES ($1,$2,true)", user, email); err != nil {
 		t.Fatal(err)
 	}
+	token := base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+	testDigest := sha256.Sum256([]byte(token))
+	if _, err := pool.Exec(ctx, "INSERT INTO sessions(id,user_id,refresh_token_hash,expires_at) VALUES ($1,$2,$3,clock_timestamp()+interval '1 hour')", uuid.New(), user, hex.EncodeToString(testDigest[:])); err != nil {
+		t.Fatal(err)
+	}
 	slug := "test-" + uuid.NewString()[:8]
 	defer func() {
 		_, _ = pool.Exec(ctx, "DELETE FROM tenant_provisioning_requests WHERE actor_id=$1", user)
@@ -58,15 +63,19 @@ func TestProvisionHTTPMatchesVerifiedOwner(t *testing.T) {
 	}
 	service := tenancyApp.NewTenantService(tenancyDB.NewTenantRepo(pool), nil, nil, nil, testClock{}, tenancyDB.NewProvisioner(pool, orgDB.NewOrganizationBootstrapper(snapshot)), snapshot)
 	handler := tenancyHTTP.NewHandler(service)
+	sessions, err := identityApp.NewSessionService(identityDB.NewSessionRepo(pool), testClock{}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
 	router := chi.NewRouter()
-	router.With(identityHTTP.RequireSession(onboardingVerifier{actor: user}, testSessionCredential{})).Post("/tenants/provision", handler.Provision)
+	router.With(identityHTTP.RequireSession(sessions, testSessionCredential{})).Post("/tenants/provision", handler.Provision)
 	post := func(ownerEmail string) *httptest.ResponseRecorder {
 		body, err := json.Marshal(map[string]string{"organizationName": "Test Tenant", "slug": slug, "preset": "school", "branchName": "Campus", "ownerEmail": ownerEmail})
 		if err != nil {
 			t.Fatal(err)
 		}
 		req := httptest.NewRequest(http.MethodPost, "/tenants/provision", strings.NewReader(string(body)))
-		req.Header.Set("X-Test-Session", "test-credential")
+		req.Header.Set("X-Test-Session", token)
 		req.Header.Set("Idempotency-Key", "onboarding-test")
 		resp := httptest.NewRecorder()
 		router.ServeHTTP(resp, req)

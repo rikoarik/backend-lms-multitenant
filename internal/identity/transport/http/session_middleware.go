@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 
+	"github.com/dexotic/dexotic-lms/internal/identity/application/sessionctx"
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
 	"github.com/dexotic/dexotic-lms/internal/shared/httpapi"
 	"github.com/dexotic/dexotic-lms/internal/shared/tenantctx"
@@ -52,6 +53,7 @@ func RequireSession(verifier SessionVerifier, credential SessionCredential) func
 				correlationID = uuid.NewString()
 			}
 			ctx := tenantctx.WithScope(r.Context(), tenantctx.Scope{ActorUserID: actor, CorrelationID: correlationID})
+			ctx = sessionctx.WithVerifiedToken(ctx, token)
 			ctx = context.WithValue(ctx, authenticatedCredentialKey{}, token)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})

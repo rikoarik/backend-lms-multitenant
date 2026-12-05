@@ -4,7 +4,9 @@ package postgres
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"os"
@@ -16,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/dexotic/dexotic-lms/internal/identity/application/sessionctx"
 	orgapp "github.com/dexotic/dexotic-lms/internal/organization/application"
 	orgdb "github.com/dexotic/dexotic-lms/internal/organization/infrastructure/postgres"
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
@@ -31,6 +34,20 @@ func (p bootstrapTestPolicy) ForPreset(context.Context, string) (orgapp.Bootstra
 }
 
 type fixturePlan string
+
+func provisionTestSession(t *testing.T, pool *pgxpool.Pool, ctx context.Context, userID uuid.UUID) context.Context {
+	t.Helper()
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		t.Fatal(err)
+	}
+	ctx = sessionctx.WithVerifiedToken(ctx, base64.RawURLEncoding.EncodeToString(raw))
+	digest, _ := sessionctx.Digest(ctx)
+	if _, err := pool.Exec(ctx, "INSERT INTO public.sessions(id,user_id,refresh_token_hash,expires_at) VALUES ($1,$2,$3,clock_timestamp()+interval '1 hour')", uuid.New(), userID, digest); err != nil {
+		t.Fatal(err)
+	}
+	return ctx
+}
 
 func (p fixturePlan) InitialPlan(context.Context, domain.Preset) (string, error) {
 	return string(p), nil
@@ -68,6 +85,7 @@ func TestProvisionAtomic(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO users(id,email) VALUES ($1,$2)", userID, userID.String()+"@example.org"); err != nil {
 		t.Fatal(err)
 	}
+	ctx = provisionTestSession(t, pool, ctx, userID)
 	defer pool.Exec(ctx, "DELETE FROM users WHERE id=$1", userID)
 	if err := persistFixture(ctx, repo, tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", ""); err == nil {
 		t.Fatal("unverified user accepted")
@@ -131,6 +149,7 @@ func TestProvisionFromServerPolicySnapshot(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO users(id,email,email_verified) VALUES ($1,$2,true)", user, user.String()+"@example.org"); err != nil {
 		t.Fatal(err)
 	}
+	ctx = provisionTestSession(t, pool, ctx, user)
 	slug := "test-" + uuid.NewString()[:8]
 	defer func() {
 		_, _ = pool.Exec(ctx, "DELETE FROM tenant_provisioning_requests WHERE actor_id=$1", user)
@@ -191,6 +210,7 @@ func TestProvisionConcurrentIdenticalRetry(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO users(id,email,email_verified) VALUES ($1,$2,true)", user, user.String()+"@example.org"); err != nil {
 		t.Fatal(err)
 	}
+	ctx = provisionTestSession(t, pool, ctx, user)
 	slug := "test-" + uuid.NewString()[:8]
 	defer func() {
 		_, _ = pool.Exec(ctx, "DELETE FROM tenant_provisioning_requests WHERE actor_id=$1", user)
@@ -237,6 +257,7 @@ func TestProvisionConcurrentSlug(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO users(id,email,email_verified) VALUES ($1,$2,true)", userID, userID.String()+"@example.org"); err != nil {
 		t.Fatal(err)
 	}
+	ctx = provisionTestSession(t, pool, ctx, userID)
 	defer pool.Exec(ctx, "DELETE FROM users WHERE id=$1", userID)
 	slug := "test-" + uuid.NewString()[:8]
 	defer pool.Exec(ctx, "DELETE FROM tenants WHERE slug=$1", slug)
@@ -309,6 +330,7 @@ func TestProvisionRollsBackWhenOutboxFails(t *testing.T) {
 	if _, err := pool.Exec(ctx, "INSERT INTO public.users(id,email,email_verified) VALUES ($1,$2,true)", owner.UserID, owner.UserID.String()+"@example.org"); err != nil {
 		t.Fatal(err)
 	}
+	ctx = provisionTestSession(t, pool, ctx, owner.UserID)
 	defer pool.Exec(ctx, "DELETE FROM public.users WHERE id=$1", owner.UserID)
 	err = persistFixture(ctx, NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(bootstrapTestPolicy{permissions: []string{"org:read", "org:write"}})), tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", "")
 	var pgErr *pgconn.PgError

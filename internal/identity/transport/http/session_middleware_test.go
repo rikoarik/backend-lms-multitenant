@@ -2,11 +2,14 @@ package http
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/dexotic/dexotic-lms/internal/identity/application/sessionctx"
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
 	"github.com/dexotic/dexotic-lms/internal/shared/tenantctx"
 	"github.com/google/uuid"
@@ -52,6 +55,11 @@ func TestRequireSession(t *testing.T) {
 				scope, ok := tenantctx.FromContext(r.Context())
 				if !ok || scope.ActorUserID != actor || scope.TenantID != uuid.Nil || scope.BranchID != "" {
 					t.Fatalf("unexpected scope: %+v", scope)
+				}
+				digest, ok := sessionctx.Digest(r.Context())
+				expected := sha256.Sum256([]byte(tc.credential.token))
+				if !ok || digest != hex.EncodeToString(expected[:]) {
+					t.Fatal("verified session digest missing")
 				}
 				w.WriteHeader(http.StatusNoContent)
 			})

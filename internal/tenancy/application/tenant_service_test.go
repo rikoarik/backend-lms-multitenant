@@ -89,7 +89,7 @@ func (s *provisionerStub) ClaimRequest(context.Context, uuid.UUID, string, strin
 func (s *provisionerStub) CompleteRequest(context.Context, uuid.UUID, string, *domain.Tenant) error {
 	return nil
 }
-func (s *provisionerStub) CreateTenant(_ context.Context, tenant *domain.Tenant, _ uuid.UUID, _ string) error {
+func (s *provisionerStub) CreateTenant(_ context.Context, tenant *domain.Tenant, _ uuid.UUID, _, _ string) error {
 	s.tenant = tenant
 	return nil
 }
