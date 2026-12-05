@@ -6,6 +6,8 @@ Implementasi identity, tenancy, dan organisasi masih dalam tahap awal. Kontrak A
 
 Endpoint lama `/api/v1/auth/login` belum menerbitkan sesi dan sekarang mengembalikan status tidak tersedia. Login produksi memerlukan adapter identitas, MFA, serta transport sesi yang disetujui; verifikasi kata sandi saja tidak dianggap login berhasil.
 
+Fondasi konfirmasi email belum terhubung ke endpoint atau layanan pengiriman. Fungsi database hanya boleh diberikan kepada layanan verifikasi tepercaya yang memvalidasi bukti dan identitas penerima; migrasi tidak memberikan grant tersebut.
+
 ## Menjalankan API lokal
 
 Gunakan Go 1.27 dan PostgreSQL. Buat database pengembangan kosong dan tetapkan `LMS_DATABASE_URL` di `.env`; aplikasi gagal mulai jika konfigurasi tersebut kosong. Jalankan migrasi berurutan dengan akun migrasi pada database lokal.
@@ -48,6 +50,7 @@ psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000032_consumer_inbox_scope.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000033_outbox_replay.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000034_session_bound_workspace_listing.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000035_email_verification_receipts.sql
 go run ./apps/api
 ```
 
