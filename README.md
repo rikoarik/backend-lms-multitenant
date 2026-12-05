@@ -8,6 +8,8 @@ Endpoint lama `/api/v1/auth/login` belum menerbitkan sesi dan sekarang mengembal
 
 Fondasi konfirmasi email, token sekali pakai, dan pembatas percobaan belum terhubung ke endpoint atau layanan pengiriman. Masa berlaku, batas percobaan, kunci rahasia dan identitas jaringan dari edge tepercaya harus dikonfigurasi. Fungsi penerbit token hanya boleh diberikan kepada layanan tepercaya; migrasi tidak memberikan grant produksi. Respons yang tidak membocorkan keberadaan akun, transport token, serta peninjauan hak akses masih diperlukan sebelum aktivasi.
 
+Adapter SMTP provisional tersedia untuk TLS langsung atau STARTTLS wajib, tetapi belum dihubungkan ke konfigurasi aplikasi atau penyedia. Penerimaan pesan oleh server SMTP belum membuktikan email telah sampai ke penerima.
+
 ## Menjalankan API lokal
 
 Gunakan Go 1.27 dan PostgreSQL. Buat database pengembangan kosong dan tetapkan `LMS_DATABASE_URL` di `.env`; aplikasi gagal mulai jika konfigurasi tersebut kosong. Jalankan migrasi berurutan dengan akun migrasi pada database lokal.
