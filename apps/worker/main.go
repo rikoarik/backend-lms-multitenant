@@ -32,6 +32,6 @@ func main() {
 	}
 	defer pool.Close()
 
-	log.Printf("worker ready env=%s version=%s db=testSet=%v", cfg.Env, Version, cfg.TestDatabaseURL != "")
+	log.Printf("worker idle: event publisher not configured env=%s version=%s", cfg.Env, Version)
 	select {}
 }
