@@ -18,6 +18,7 @@ import (
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
 	tenancyapp "github.com/dexotic/dexotic-lms/internal/tenancy/application"
 	"github.com/dexotic/dexotic-lms/internal/tenancy/domain"
+	provisionpolicy "github.com/dexotic/dexotic-lms/internal/tenancy/infrastructure/policy"
 )
 
 type bootstrapTestPolicy struct{ permissions []string }
@@ -93,6 +94,49 @@ func TestProvisionAtomic(t *testing.T) {
 	}
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM outbox WHERE tenant_id=$1 AND event_type='tenant.provisioned'", id).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("event count=%d error=%v", count, err)
+	}
+}
+
+type bootstrapTestClock struct{}
+
+func (bootstrapTestClock) Now() time.Time { return time.Now().UTC() }
+
+func TestProvisionFromServerPolicySnapshot(t *testing.T) {
+	dsn := os.Getenv("LMS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Fatal("LMS_TEST_DATABASE_URL is required")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	user := uuid.New()
+	if _, err := pool.Exec(ctx, "INSERT INTO users(id,email,email_verified) VALUES ($1,$2,true)", user, user.String()+"@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	slug := "test-" + uuid.NewString()[:8]
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM outbox WHERE tenant_id IN (SELECT id FROM tenants WHERE slug=$1)", slug)
+		_, _ = pool.Exec(ctx, "DELETE FROM tenants WHERE slug=$1", slug)
+		_, _ = pool.Exec(ctx, "DELETE FROM users WHERE id=$1", user)
+	}()
+	policy, err := provisionpolicy.Parse(`{"school":{"planName":"test-plan","branchCode":"MAIN","timezone":"Asia/Jakarta","ownerRoleKey":"owner","ownerRoleName":"Owner","ownerPermissionKeys":["org:read","org:write"]}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := tenancyapp.NewTenantService(NewTenantRepo(pool), nil, nil, nil, bootstrapTestClock{}, NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(policy)), policy)
+	result, err := service.Provision(ctx, tenancyapp.ProvisionInput{Slug: slug, Name: "Test Tenant", InitialBranchName: "Campus", Preset: domain.PresetSchool, ActorID: user})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan, code, timezone string
+	if err := pool.QueryRow(ctx, "SELECT t.plan_name,b.code,b.timezone FROM tenants t JOIN branches b ON b.tenant_id=t.id WHERE t.id=$1", result.Tenant.ID).Scan(&plan, &code, &timezone); err != nil {
+		t.Fatal(err)
+	}
+	if plan != "test-plan" || code != "MAIN" || timezone != "Asia/Jakarta" {
+		t.Fatalf("plan=%q code=%q timezone=%q", plan, code, timezone)
 	}
 }
 

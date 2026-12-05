@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -32,22 +31,12 @@ func (b *OrganizationBootstrapper) Initialize(ctx context.Context, tx pgx.Tx, in
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(config.OwnerRoleKey) == "" || strings.TrimSpace(config.OwnerRoleName) == "" || len(config.OwnerPermissionKeys) == 0 {
-		return apperror.New(apperror.CodeUnavailable, "owner role policy unavailable")
+	if err := application.ValidateBootstrapConfiguration(config); err != nil {
+		return err
 	}
 	branch := domain.Branch{ID: uuid.New(), TenantID: input.TenantID, Code: config.BranchCode, Name: strings.TrimSpace(input.BranchName), Status: "active", Timezone: config.Timezone, CreatedAt: input.CreatedAt.UTC()}
 	if err := domain.ValidateBranch(&branch); err != nil {
 		return err
-	}
-	if _, err := time.LoadLocation(branch.Timezone); err != nil {
-		return apperror.New(apperror.CodeUnavailable, "bootstrap timezone unavailable")
-	}
-	seen := make(map[string]bool, len(config.OwnerPermissionKeys))
-	for _, key := range config.OwnerPermissionKeys {
-		if strings.TrimSpace(key) == "" || seen[key] {
-			return apperror.New(apperror.CodeUnavailable, "invalid owner permission policy")
-		}
-		seen[key] = true
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO branches(id,tenant_id,code,name,status,timezone,address,created_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, branch.ID, branch.TenantID, branch.Code, branch.Name, branch.Status, branch.Timezone, branch.Address, branch.CreatedAt); err != nil {

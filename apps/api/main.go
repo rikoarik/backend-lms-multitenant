@@ -22,8 +22,10 @@ import (
 	identityApp "github.com/dexotic/dexotic-lms/internal/identity/application"
 	identityInfra "github.com/dexotic/dexotic-lms/internal/identity/infrastructure/postgres"
 	identityHttp "github.com/dexotic/dexotic-lms/internal/identity/transport/http"
+	orgInfra "github.com/dexotic/dexotic-lms/internal/organization/infrastructure/postgres"
 
 	tenancyApp "github.com/dexotic/dexotic-lms/internal/tenancy/application"
+	provisionPolicy "github.com/dexotic/dexotic-lms/internal/tenancy/infrastructure/policy"
 	tenancyInfra "github.com/dexotic/dexotic-lms/internal/tenancy/infrastructure/postgres"
 	tenancyHttp "github.com/dexotic/dexotic-lms/internal/tenancy/transport/http"
 )
@@ -38,6 +40,10 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("config: %v", err)
+	}
+	policy, err := provisionPolicy.Parse(cfg.ProvisioningPolicyJSON)
+	if err != nil {
+		log.Fatalf("provisioning configuration: %v", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -60,14 +66,20 @@ func main() {
 	tenancyTenantRepo := tenancyInfra.NewTenantRepo(pool.Inner())
 	tenancyMembershipRepo := tenancyInfra.NewMembershipRepo(pool.Inner())
 	tenancyInvitationRepo := tenancyInfra.NewInvitationRepo(pool.Inner())
+	var selector tenancyApp.InitialPlanSelector
+	var bootstrap tenancyInfra.InitialOrganizationBootstrapper
+	if policy != nil {
+		selector = policy
+		bootstrap = orgInfra.NewOrganizationBootstrapper(policy)
+	}
 	tenancySvc := tenancyApp.NewTenantService(
 		tenancyTenantRepo,
 		tenancyMembershipRepo,
 		tenancyInvitationRepo,
 		ob,
 		clk,
-		tenancyInfra.NewProvisioner(pool.Inner(), nil), // Organization bootstrap policy is not configured.
-		nil, // Initial plan policy is not yet configured.
+		tenancyInfra.NewProvisioner(pool.Inner(), bootstrap),
+		selector,
 	)
 	tenancyHandler := tenancyHttp.NewHandler(tenancySvc)
 

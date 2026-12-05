@@ -9,11 +9,12 @@ import (
 // Config is typed startup configuration. Missing required values fail fast.
 // Secrets come from the environment/secret store only; never commit them.
 type Config struct {
-	Env             string
-	APIAddr         string
-	DatabaseURL     string
-	TestDatabaseURL string
-	LogLevel        string
+	Env                    string
+	APIAddr                string
+	DatabaseURL            string
+	TestDatabaseURL        string
+	LogLevel               string
+	ProvisioningPolicyJSON string
 }
 
 // Load reads and validates configuration. Local .env loading is done by the
@@ -21,11 +22,12 @@ type Config struct {
 // imports provider SDKs or touches the network.
 func Load() (Config, error) {
 	cfg := Config{
-		Env:             envOr("LMS_ENV", "development"),
-		APIAddr:         envOr("LMS_API_ADDR", ":8080"),
-		DatabaseURL:     strings.TrimSpace(os.Getenv("LMS_DATABASE_URL")),
-		TestDatabaseURL: strings.TrimSpace(os.Getenv("LMS_TEST_DATABASE_URL")),
-		LogLevel:        envOr("LMS_LOG_LEVEL", "info"),
+		Env:                    envOr("LMS_ENV", "development"),
+		APIAddr:                envOr("LMS_API_ADDR", ":8080"),
+		DatabaseURL:            strings.TrimSpace(os.Getenv("LMS_DATABASE_URL")),
+		TestDatabaseURL:        strings.TrimSpace(os.Getenv("LMS_TEST_DATABASE_URL")),
+		LogLevel:               envOr("LMS_LOG_LEVEL", "info"),
+		ProvisioningPolicyJSON: strings.TrimSpace(os.Getenv("LMS_PROVISIONING_POLICY_JSON")),
 	}
 	if cfg.DatabaseURL == "" {
 		// Local provisional default over the Postgres.app unix socket.

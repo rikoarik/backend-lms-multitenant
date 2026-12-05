@@ -46,6 +46,13 @@ var validLifecycles = map[Lifecycle]bool{
 	LifecycleArchived: true, LifecycleDeletionPending: true, LifecycleDeleted: true, LifecycleClosed: true,
 }
 
+func ValidatePreset(preset Preset) error {
+	if !validPresets[preset] {
+		return apperror.New(apperror.CodeValidation, "invalid preset")
+	}
+	return nil
+}
+
 // Tenant is the top-level isolation boundary.
 type Tenant struct {
 	ID        uuid.UUID
@@ -66,8 +73,8 @@ func ValidateTenant(t *Tenant) error {
 	if len(t.Name) < 2 || len(t.Name) > 200 {
 		return apperror.New(apperror.CodeValidation, "tenant name must be 2-200 characters")
 	}
-	if !validPresets[t.Preset] {
-		return apperror.New(apperror.CodeValidation, "invalid preset")
+	if err := ValidatePreset(t.Preset); err != nil {
+		return err
 	}
 	if !validLifecycles[t.Lifecycle] {
 		return apperror.New(apperror.CodeValidation, "invalid lifecycle")

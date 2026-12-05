@@ -40,6 +40,8 @@ go run ./apps/api
 
 Cek API di [localhost:8080/api/v1/healthz](http://localhost:8080/api/v1/healthz). Worker lokal memakai konfigurasi database yang sama dan dijalankan dengan `go run ./apps/worker`.
 
+`LMS_PROVISIONING_POLICY_JSON` adalah konfigurasi server opsional berupa objek JSON berdasarkan preset. Setiap preset berisi `planName`, `branchCode`, `timezone`, `ownerRoleKey`, `ownerRoleName`, dan `ownerPermissionKeys`. Nilai kosong menonaktifkan provisioning; konfigurasi tidak valid menggagalkan startup. Kebijakan dibaca sekali saat startup, dan daftar izin harus cocok dengan katalog permission database. Konfigurasi ini belum mengaktifkan endpoint produksi atau menggantikan peninjauan plan dan hak akses.
+
 Sebelum menerapkan migrasi 000023 pada database yang berisi data, periksa grant global duplikat dengan query berikut. Migrasi akan gagal jika duplikat masih ada; tinjau dan rekonsiliasi data tersebut secara terkontrol sebelum mencoba kembali.
 
 ```sql
