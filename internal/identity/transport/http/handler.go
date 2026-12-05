@@ -61,13 +61,6 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "invalid request"))
 		return
 	}
-	out, err := h.userSvc.Authenticate(r.Context(), identityApp.AuthenticateInput{
-		Email:    req.Email,
-		Password: req.Password,
-	})
-	if err != nil {
-		httpapi.WriteError(w, r, err)
-		return
-	}
-	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{"id": out.User.ID, "email": out.User.Email})
+	// A password check alone does not establish a session or the required MFA.
+	httpapi.WriteError(w, r, apperror.New(apperror.CodeUnavailable, "sign-in unavailable"))
 }

@@ -38,6 +38,15 @@ func (s *SessionService) Issue(ctx context.Context, user *domain.User, authentic
 	if user == nil || user.ID == uuid.Nil || user.DeletedAt != nil || !user.EmailVerified {
 		return "", apperror.New(apperror.CodeDenied, "verified identity required")
 	}
+	return s.IssueFromProof(ctx, user.ID, authenticationProof)
+}
+
+// IssueFromProof relies on the session repository to atomically consume a
+// valid proof for this user and recheck the user's verified, active state.
+func (s *SessionService) IssueFromProof(ctx context.Context, userID uuid.UUID, authenticationProof string) (string, error) {
+	if userID == uuid.Nil {
+		return "", apperror.New(apperror.CodeDenied, "verified identity required")
+	}
 	if authenticationProof == "" {
 		return "", apperror.New(apperror.CodeDenied, "completed authentication required")
 	}
@@ -47,7 +56,7 @@ func (s *SessionService) Issue(ctx context.Context, user *domain.User, authentic
 	}
 	token := base64.RawURLEncoding.EncodeToString(bytes)
 	now := s.clock.Now().UTC()
-	session := &domain.Session{ID: uuid.New(), UserID: user.ID, RefreshTokenHash: sessionHash(token), CreatedAt: now, ExpiresAt: now.Add(s.lifetime)}
+	session := &domain.Session{ID: uuid.New(), UserID: userID, RefreshTokenHash: sessionHash(token), CreatedAt: now, ExpiresAt: now.Add(s.lifetime)}
 	if err := s.sessions.CreateAuthorized(ctx, session, sessionHash(authenticationProof)); err != nil {
 		return "", err
 	}

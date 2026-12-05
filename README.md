@@ -4,6 +4,8 @@ Backend Dexotic Universal LMS. Repo ini berisi Go API di `apps/api`, worker di `
 
 Implementasi identity, tenancy, dan organisasi masih dalam tahap awal. Kontrak API bersifat provisional.
 
+Endpoint lama `/api/v1/auth/login` belum menerbitkan sesi dan sekarang mengembalikan status tidak tersedia. Login produksi memerlukan adapter identitas, MFA, serta transport sesi yang disetujui; verifikasi kata sandi saja tidak dianggap login berhasil.
+
 ## Menjalankan API lokal
 
 Gunakan Go 1.27 dan PostgreSQL. Buat database pengembangan kosong dan sesuaikan `LMS_DATABASE_URL` di `.env` bila diperlukan. Jalankan migrasi berurutan dengan akun migrasi pada database lokal.

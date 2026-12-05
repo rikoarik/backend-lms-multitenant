@@ -101,6 +101,18 @@ func TestProofIssuerAndSessionUseSeparateRoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	otherUser := uuid.New()
+	if _, err := admin.Exec(ctx, "INSERT INTO users(id,email,email_verified) VALUES ($1,$2,true)", otherUser, otherUser.String()+"@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(ctx, "DELETE FROM users WHERE id=$1", otherUser); err != nil {
+			t.Error(err)
+		}
+	})
+	if token, err := sessions.IssueFromProof(ctx, otherUser, proof); err == nil || token != "" {
+		t.Fatal("proof accepted for another user")
+	}
 	token, err := sessions.Issue(ctx, &domain.User{ID: userID, EmailVerified: true}, proof)
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +122,23 @@ func TestProofIssuerAndSessionUseSeparateRoles(t *testing.T) {
 	}
 	if got, err := sessions.Verify(ctx, token); err != nil || got != userID {
 		t.Fatalf("session=%s err=%v", got, err)
+	}
+	completion := application.NewSignInCompletion(proofService, sessions)
+	credential, err := completion.Complete(ctx, []byte("verified-test-evidence"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := sessions.Verify(ctx, credential); err != nil || got != userID {
+		t.Fatalf("completed sign-in user=%s error=%v", got, err)
+	}
+	if _, err := completion.Complete(ctx, []byte("invalid")); err == nil {
+		t.Fatal("invalid evidence completed sign-in")
+	}
+	if _, err := admin.Exec(ctx, "UPDATE users SET email_verified=false WHERE id=$1", userID); err != nil {
+		t.Fatal(err)
+	}
+	if credential, err := completion.Complete(ctx, []byte("verified-test-evidence")); err == nil || credential != "" {
+		t.Fatal("unverified user received a session")
 	}
 	if err := NewSessionRepo(idp).CreateAuthorized(ctx, &domain.Session{ID: uuid.New(), UserID: userID, RefreshTokenHash: uuid.NewString(), CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}, uuid.NewString()); err == nil {
 		t.Fatal("identity role could issue session")

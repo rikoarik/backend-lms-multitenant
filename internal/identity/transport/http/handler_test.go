@@ -17,3 +17,12 @@ func TestMalformedIdentityRequestsReturnValidationError(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyPasswordLoginDoesNotClaimSession(t *testing.T) {
+	handler := NewHandler(nil)
+	response := httptest.NewRecorder()
+	handler.Login(response, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"email":"user@example.org","password":"not-a-real-password"}`)))
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d", response.Code)
+	}
+}
