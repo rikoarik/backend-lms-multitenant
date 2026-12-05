@@ -44,12 +44,15 @@ psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000030_remove_unbound_provisioning.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000031_outbox_delivery.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000032_consumer_inbox_scope.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000033_outbox_replay.sql
 go run ./apps/api
 ```
 
 Cek API di [localhost:8080/api/v1/healthz](http://localhost:8080/api/v1/healthz). `go run ./apps/worker` saat ini hanya membuka koneksi lalu menunggu; publisher dan consumer event belum dikonfigurasi, sehingga worker belum mengirim event.
 
 Implementasi relay outbox memiliki lease, retry dan dead-letter, tetapi belum terhubung ke worker. Lihat [bukti dan batasannya](docs/backend/evidence/WP00/README.md) sebelum mengonfigurasi publisher atau role database.
+
+Fondasi replay dead-letter belum boleh diaktifkan: pemeriksaan izin dan MFA yang sebenarnya, pencabutan izin, pemisahan role, serta pemilik fungsi database masih perlu diselesaikan dan ditinjau. Migrasi tidak memberikan grant produksi.
 
 `LMS_PROVISIONING_POLICY_JSON` adalah konfigurasi server opsional berupa objek JSON berdasarkan preset. Setiap preset berisi `planName`, `branchCode`, `timezone`, `ownerRoleKey`, `ownerRoleName`, dan `ownerPermissionKeys`. Nilai kosong menonaktifkan provisioning; konfigurasi tidak valid menggagalkan startup. Kebijakan dibaca sekali saat startup, dan daftar izin harus cocok dengan katalog permission database. Konfigurasi ini belum mengaktifkan endpoint produksi atau menggantikan peninjauan plan dan hak akses.
 
