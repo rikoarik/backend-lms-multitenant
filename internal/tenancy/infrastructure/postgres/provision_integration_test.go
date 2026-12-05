@@ -47,7 +47,7 @@ func TestProvisionAtomic(t *testing.T) {
 	tenant := &domain.Tenant{ID: id, Slug: "test-" + id.String(), Name: "Test", Preset: domain.PresetSchool, Lifecycle: domain.LifecycleTrial, PlanName: "starter", CreatedAt: now, UpdatedAt: now}
 	owner := &domain.Membership{ID: uuid.New(), TenantID: id, UserID: userID, Status: domain.MembershipActive, CreatedAt: now}
 	repo := NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(bootstrapTestPolicy{permissions: []string{"org:read", "org:write"}}))
-	if err := tenancyapp.PersistProvisioning(ctx, repo, tenant, owner, "Campus", "", ""); err == nil {
+	if err := tenancyapp.PersistProvisioning(ctx, repo, tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", ""); err == nil {
 		t.Fatal("expected foreign key failure for nonexistent user")
 	}
 	var count int
@@ -58,13 +58,16 @@ func TestProvisionAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Exec(ctx, "DELETE FROM users WHERE id=$1", userID)
-	if err := tenancyapp.PersistProvisioning(ctx, repo, tenant, owner, "Campus", "", ""); err == nil {
+	if err := tenancyapp.PersistProvisioning(ctx, repo, tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", ""); err == nil {
 		t.Fatal("unverified user accepted")
 	}
 	if _, err := pool.Exec(ctx, "UPDATE users SET email_verified=true WHERE id=$1", userID); err != nil {
 		t.Fatal(err)
 	}
-	if err := tenancyapp.PersistProvisioning(ctx, repo, tenant, owner, "Campus", "", ""); err != nil {
+	if err := tenancyapp.PersistProvisioning(ctx, repo, tenant, owner, "someone-else@example.org", "Campus", "", ""); err == nil {
+		t.Fatal("different owner email accepted")
+	}
+	if err := tenancyapp.PersistProvisioning(ctx, repo, tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Exec(ctx, "DELETE FROM tenants WHERE id=$1", id)
@@ -86,7 +89,7 @@ func TestProvisionAtomic(t *testing.T) {
 	failedOwner.ID = uuid.New()
 	failedOwner.TenantID = failedID
 	bad := NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(bootstrapTestPolicy{permissions: []string{"org:read", "missing:permission"}}))
-	if err := tenancyapp.PersistProvisioning(ctx, bad, &failedTenant, &failedOwner, "Campus", "", ""); err == nil {
+	if err := tenancyapp.PersistProvisioning(ctx, bad, &failedTenant, &failedOwner, failedOwner.UserID.String()+"@example.org", "Campus", "", ""); err == nil {
 		t.Fatal("unknown owner permission accepted")
 	}
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM tenants WHERE id=$1", failedID).Scan(&count); err != nil || count != 0 {
@@ -127,7 +130,7 @@ func TestProvisionFromServerPolicySnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := tenancyapp.NewTenantService(NewTenantRepo(pool), nil, nil, nil, bootstrapTestClock{}, NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(policy)), policy)
-	result, err := service.Provision(ctx, tenancyapp.ProvisionInput{Slug: slug, Name: "Test Tenant", InitialBranchName: "Campus", Preset: domain.PresetSchool, ActorID: user})
+	result, err := service.Provision(ctx, tenancyapp.ProvisionInput{Slug: slug, Name: "Test Tenant", InitialBranchName: "Campus", OwnerEmail: user.String() + "@example.org", Preset: domain.PresetSchool, ActorID: user})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +175,7 @@ func TestProvisionConcurrentSlug(t *testing.T) {
 			tenant := &domain.Tenant{ID: id, Slug: slug, Name: "Test", Preset: domain.PresetSchool, Lifecycle: domain.LifecycleTrial, PlanName: "starter", CreatedAt: now, UpdatedAt: now}
 			owner := &domain.Membership{ID: uuid.New(), TenantID: id, UserID: userID, Status: domain.MembershipActive, CreatedAt: now}
 			<-start
-			results <- tenancyapp.PersistProvisioning(ctx, repo, tenant, owner, "Campus", "", "")
+			results <- tenancyapp.PersistProvisioning(ctx, repo, tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", "")
 		}(id)
 	}
 	close(start)
@@ -233,7 +236,7 @@ func TestProvisionRollsBackWhenOutboxFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Exec(ctx, "DELETE FROM public.users WHERE id=$1", owner.UserID)
-	if err := tenancyapp.PersistProvisioning(ctx, NewProvisioner(pool, bootstrapNoop{}), tenant, owner, "Campus", "", ""); err == nil {
+	if err := tenancyapp.PersistProvisioning(ctx, NewProvisioner(pool, bootstrapNoop{}), tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", ""); err == nil {
 		t.Fatal("expected event insert to fail")
 	}
 	for _, table := range []string{"tenants", "memberships", "outbox"} {

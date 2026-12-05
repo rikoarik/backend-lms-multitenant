@@ -3,6 +3,7 @@ package http
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -89,14 +90,16 @@ func (h *Handler) CheckSlugContract(w http.ResponseWriter, r *http.Request) {
 }
 
 type provisionReq struct {
-	Slug       string               `json:"slug"`
-	Name       string               `json:"name"`
-	Preset     tenancyDomain.Preset `json:"preset"`
-	BranchName string               `json:"branchName"`
+	Slug             string               `json:"slug"`
+	OrganizationName string               `json:"organizationName"`
+	Preset           tenancyDomain.Preset `json:"preset"`
+	BranchName       string               `json:"branchName"`
+	OwnerEmail       string               `json:"ownerEmail"`
 }
 
 type provisionResp struct {
-	Tenant *tenancyDomain.Tenant `json:"tenant"`
+	TenantID uuid.UUID `json:"tenantId"`
+	Slug     string    `json:"slug"`
 }
 
 func (h *Handler) Provision(w http.ResponseWriter, r *http.Request) {
@@ -106,17 +109,24 @@ func (h *Handler) Provision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req provisionReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil {
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "invalid request"))
+		return
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
 		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "invalid request"))
 		return
 	}
 	actorID := scope.ActorUserID
 	actorRef := scope.ActorUserID.String()
-	corr := r.Header.Get("X-Correlation-ID")
+	corr := scope.CorrelationID
 	out, err := h.tenantSvc.Provision(r.Context(), tenancyApp.ProvisionInput{
 		Slug:              req.Slug,
-		Name:              req.Name,
+		Name:              req.OrganizationName,
 		InitialBranchName: req.BranchName,
+		OwnerEmail:        req.OwnerEmail,
 		Preset:            req.Preset,
 		ActorID:           actorID,
 		ActorRef:          actorRef,
@@ -126,7 +136,7 @@ func (h *Handler) Provision(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, r, http.StatusCreated, provisionResp{Tenant: out.Tenant})
+	httpapi.WriteJSON(w, r, http.StatusCreated, provisionResp{TenantID: out.Tenant.ID, Slug: out.Tenant.Slug})
 }
 
 type inviteReq struct {

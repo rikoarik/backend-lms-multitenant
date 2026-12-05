@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -50,6 +51,7 @@ type ProvisionInput struct {
 	Slug              string
 	Name              string
 	InitialBranchName string
+	OwnerEmail        string
 	Preset            tenancyDomain.Preset
 	ActorID           uuid.UUID // provisioning user
 	ActorRef          string
@@ -65,11 +67,24 @@ func (s *TenantService) Provision(ctx context.Context, in ProvisionInput) (*Prov
 	if err := tenancyDomain.ValidateSlug(slug); err != nil {
 		return nil, err
 	}
-	if len(in.Name) < 2 || len(in.Name) > 200 {
-		return nil, apperror.New(apperror.CodeValidation, "tenant name must be 2-200 chars")
+	if len(slug) > 32 {
+		return nil, apperror.New(apperror.CodeValidation, "slug must be 3-32 characters")
 	}
-	if strings.TrimSpace(in.InitialBranchName) == "" {
-		return nil, apperror.New(apperror.CodeValidation, "initial branch name required")
+	name := strings.TrimSpace(in.Name)
+	if length := utf8.RuneCountInString(name); length < 2 || length > 120 {
+		return nil, apperror.New(apperror.CodeValidation, "tenant name must be 2-120 characters")
+	}
+	if length := utf8.RuneCountInString(strings.TrimSpace(in.InitialBranchName)); length < 2 || length > 80 {
+		return nil, apperror.New(apperror.CodeValidation, "initial branch name must be 2-80 characters")
+	}
+	if strings.TrimSpace(in.OwnerEmail) == "" {
+		return nil, apperror.New(apperror.CodeValidation, "owner email required")
+	}
+	if in.Preset == tenancyDomain.PresetLegacyHigherEd {
+		return nil, apperror.New(apperror.CodeValidation, "invalid preset")
+	}
+	if err := tenancyDomain.ValidatePreset(in.Preset); err != nil {
+		return nil, err
 	}
 	// availability
 	av, _, err := s.CheckSlug(ctx, slug)
@@ -94,7 +109,7 @@ func (s *TenantService) Provision(ctx context.Context, in ProvisionInput) (*Prov
 	tenant := &tenancyDomain.Tenant{
 		ID:        uuid.New(),
 		Slug:      slug,
-		Name:      strings.TrimSpace(in.Name),
+		Name:      name,
 		Preset:    in.Preset,
 		Lifecycle: tenancyDomain.LifecycleTrial, // BR-T01 trial starts
 		PlanName:  plan,
@@ -115,7 +130,7 @@ func (s *TenantService) Provision(ctx context.Context, in ProvisionInput) (*Prov
 	if err := tenancyDomain.ValidateMembership(mem); err != nil {
 		return nil, err
 	}
-	if err := PersistProvisioning(ctx, s.provisioner, tenant, mem, strings.TrimSpace(in.InitialBranchName), in.ActorRef, in.CorrelationID); err != nil {
+	if err := PersistProvisioning(ctx, s.provisioner, tenant, mem, strings.TrimSpace(in.OwnerEmail), strings.TrimSpace(in.InitialBranchName), in.ActorRef, in.CorrelationID); err != nil {
 		return nil, err
 	}
 	return &ProvisionOutput{Tenant: tenant}, nil

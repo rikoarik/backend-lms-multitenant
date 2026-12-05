@@ -200,8 +200,8 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/ProvisionRequest' }
       responses:
-        '200':
-          description: provision queued
+        '201':
+          description: Tenant created
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ProvisionResponse' }
@@ -475,19 +475,22 @@ components:
       required: [organizationName, slug, preset, ownerEmail, branchName]
       properties:
         organizationName: { type: string, minLength: 2, maxLength: 120 }
-        slug: { type: string, pattern: '^[a-z0-9-]{3,32}$' }
+        slug: { type: string, minLength: 3, maxLength: 32, pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' }
         preset: { type: string, enum: [school, higher_ed, corporate, training_center, creator, community] }
         ownerEmail: { type: string, format: email }
         branchName: { type: string, minLength: 2, maxLength: 80 }
 
     ProvisionResponse:
       type: object
-      required: [status, message]
+      required: [data, correlationId]
       properties:
-        status: { type: string, enum: [queued, validation_error, denied] }
-        caseId: { type: string }
-        message: { type: string }
-        fields: { type: array, items: { type: string } }
+        data:
+          type: object
+          required: [tenantId, slug]
+          properties:
+            tenantId: { type: string, format: uuid }
+            slug: { type: string }
+        correlationId: { type: string }
 
     # ---- Org / members / branches ----
     MemberEntry:

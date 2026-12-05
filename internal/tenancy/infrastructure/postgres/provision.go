@@ -49,9 +49,9 @@ type provisioningTransaction struct {
 	organization InitialOrganizationBootstrapper
 }
 
-func (p *provisioningTransaction) VerifyOwner(ctx context.Context, userID uuid.UUID) error {
+func (p *provisioningTransaction) VerifyOwner(ctx context.Context, userID uuid.UUID, email string) error {
 	var verified bool
-	if err := p.tx.QueryRow(ctx, "SELECT public.lock_verified_provisioning_actor($1)", userID).Scan(&verified); err != nil {
+	if err := p.tx.QueryRow(ctx, "SELECT public.lock_verified_provisioning_owner($1,$2)", userID, email).Scan(&verified); err != nil {
 		return err
 	}
 	if !verified {
