@@ -30,8 +30,8 @@ func NewProvisioner(pool *pgxpool.Pool, organization InitialOrganizationBootstra
 }
 
 func (p *Provisioner) WithinTransaction(ctx context.Context, fn func(application.ProvisioningTransaction) error) error {
-	if p.pool == nil || p.organization == nil {
-		return apperror.New(apperror.CodeUnavailable, "organization bootstrap unavailable")
+	if p.pool == nil {
+		return apperror.New(apperror.CodeUnavailable, "tenant provisioning unavailable")
 	}
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
@@ -60,6 +60,54 @@ func (p *provisioningTransaction) VerifyOwner(ctx context.Context, userID uuid.U
 	return nil
 }
 
+func (p *provisioningTransaction) ClaimRequest(ctx context.Context, actorID uuid.UUID, keyHash, requestHash string) (*application.ProvisionReceipt, error) {
+	if _, err := p.tx.Exec(ctx, "SELECT set_config('app.actor_id',$1,true)", actorID.String()); err != nil {
+		return nil, err
+	}
+	var inserted bool
+	err := p.tx.QueryRow(ctx, `INSERT INTO tenant_provisioning_requests(actor_id,key_hash,request_hash)
+		VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING true`, actorID, keyHash, requestHash).Scan(&inserted)
+	if err == nil {
+		return nil, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	var previousHash string
+	var tenantID *uuid.UUID
+	var slug *string
+	if err := p.tx.QueryRow(ctx, `SELECT request_hash,tenant_id,tenant_slug FROM tenant_provisioning_requests
+		WHERE actor_id=$1 AND key_hash=$2 FOR UPDATE`, actorID, keyHash).Scan(&previousHash, &tenantID, &slug); err != nil {
+		return nil, err
+	}
+	if previousHash != requestHash {
+		return nil, apperror.New(apperror.CodeConflict, "idempotency key reused with different input")
+	}
+	if tenantID == nil || slug == nil {
+		return nil, apperror.New(apperror.CodeUnavailable, "provisioning retry unavailable")
+	}
+	var authorized bool
+	if err := p.tx.QueryRow(ctx, "SELECT public.lock_provisioning_replay($1,$2)", actorID, *tenantID).Scan(&authorized); err != nil {
+		return nil, err
+	}
+	if !authorized {
+		return nil, apperror.New(apperror.CodeDenied, "tenant access denied")
+	}
+	return &application.ProvisionReceipt{TenantID: *tenantID, Slug: *slug}, nil
+}
+
+func (p *provisioningTransaction) CompleteRequest(ctx context.Context, actorID uuid.UUID, keyHash string, tenant *domain.Tenant) error {
+	result, err := p.tx.Exec(ctx, `UPDATE tenant_provisioning_requests SET tenant_id=$3,tenant_slug=$4
+		WHERE actor_id=$1 AND key_hash=$2 AND tenant_id IS NULL`, actorID, keyHash, tenant.ID, tenant.Slug)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() != 1 {
+		return apperror.New(apperror.CodeConflict, "provisioning request changed")
+	}
+	return nil
+}
+
 func (p *provisioningTransaction) CreateTenant(ctx context.Context, tenant *domain.Tenant) error {
 	_, err := p.tx.Exec(ctx, `INSERT INTO tenants(id,slug,name,preset,lifecycle,plan_name,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, tenant.ID, tenant.Slug, tenant.Name, tenant.Preset, tenant.Lifecycle, tenant.PlanName, tenant.CreatedAt, tenant.UpdatedAt)
 	var pgErr *pgconn.PgError
@@ -80,6 +128,9 @@ func (p *provisioningTransaction) CreateMembership(ctx context.Context, owner *d
 }
 
 func (p *provisioningTransaction) InitializeOrganization(ctx context.Context, tenant *domain.Tenant, owner *domain.Membership, branchName string) error {
+	if p.organization == nil {
+		return apperror.New(apperror.CodeUnavailable, "organization bootstrap unavailable")
+	}
 	return p.organization.Initialize(ctx, p.tx, orgapp.BootstrapInput{TenantID: tenant.ID, OwnerMembershipID: owner.ID, OwnerUserID: owner.UserID, Preset: string(tenant.Preset), BranchName: branchName, CreatedAt: tenant.CreatedAt})
 }
 

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -52,6 +53,7 @@ type ProvisionInput struct {
 	Name              string
 	InitialBranchName string
 	OwnerEmail        string
+	IdempotencyKey    string
 	Preset            tenancyDomain.Preset
 	ActorID           uuid.UUID // provisioning user
 	ActorRef          string
@@ -59,7 +61,8 @@ type ProvisionInput struct {
 }
 
 type ProvisionOutput struct {
-	Tenant *tenancyDomain.Tenant
+	TenantID uuid.UUID
+	Slug     string
 }
 
 func (s *TenantService) Provision(ctx context.Context, in ProvisionInput) (*ProvisionOutput, error) {
@@ -80,30 +83,26 @@ func (s *TenantService) Provision(ctx context.Context, in ProvisionInput) (*Prov
 	if strings.TrimSpace(in.OwnerEmail) == "" {
 		return nil, apperror.New(apperror.CodeValidation, "owner email required")
 	}
+	key := strings.TrimSpace(in.IdempotencyKey)
+	if len(key) == 0 || len(key) > 128 {
+		return nil, apperror.New(apperror.CodeValidation, "idempotency key must be 1-128 bytes")
+	}
 	if in.Preset == tenancyDomain.PresetLegacyHigherEd {
 		return nil, apperror.New(apperror.CodeValidation, "invalid preset")
 	}
 	if err := tenancyDomain.ValidatePreset(in.Preset); err != nil {
 		return nil, err
 	}
-	// availability
-	av, _, err := s.CheckSlug(ctx, slug)
-	if err != nil {
-		return nil, err
-	}
-	if !av {
-		return nil, apperror.New(apperror.CodeConflict, "slug already taken")
-	}
-	if s.initialPlan == nil || s.provisioner == nil {
+	if s.provisioner == nil || s.clock == nil {
 		return nil, apperror.New(apperror.CodeUnavailable, "tenant provisioning is unavailable")
 	}
-	plan, err := s.initialPlan.InitialPlan(ctx, in.Preset)
+	ownerEmail := strings.ToLower(strings.TrimSpace(in.OwnerEmail))
+	branchName := strings.TrimSpace(in.InitialBranchName)
+	request, err := json.Marshal(struct{ Slug, Name, BranchName, OwnerEmail, Preset string }{slug, name, branchName, ownerEmail, string(in.Preset)})
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(plan) == "" {
-		return nil, apperror.New(apperror.CodeUnavailable, "initial tenant plan is unavailable")
-	}
+	keyDigest, requestDigest := sha256.Sum256([]byte(key)), sha256.Sum256(request)
 
 	now := s.clock.Now()
 	tenant := &tenancyDomain.Tenant{
@@ -112,7 +111,6 @@ func (s *TenantService) Provision(ctx context.Context, in ProvisionInput) (*Prov
 		Name:      name,
 		Preset:    in.Preset,
 		Lifecycle: tenancyDomain.LifecycleTrial, // BR-T01 trial starts
-		PlanName:  plan,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
@@ -130,10 +128,11 @@ func (s *TenantService) Provision(ctx context.Context, in ProvisionInput) (*Prov
 	if err := tenancyDomain.ValidateMembership(mem); err != nil {
 		return nil, err
 	}
-	if err := PersistProvisioning(ctx, s.provisioner, tenant, mem, strings.TrimSpace(in.OwnerEmail), strings.TrimSpace(in.InitialBranchName), in.ActorRef, in.CorrelationID); err != nil {
+	result, err := PersistProvisioning(ctx, s.provisioner, s.initialPlan, tenant, mem, ProvisionRequestContext{OwnerEmail: ownerEmail, BranchName: branchName, ActorRef: in.ActorRef, CorrelationID: in.CorrelationID, KeyHash: hex.EncodeToString(keyDigest[:]), RequestHash: hex.EncodeToString(requestDigest[:])})
+	if err != nil {
 		return nil, err
 	}
-	return &ProvisionOutput{Tenant: tenant}, nil
+	return &ProvisionOutput{TenantID: result.TenantID, Slug: result.Slug}, nil
 }
 
 type InviteInput struct {

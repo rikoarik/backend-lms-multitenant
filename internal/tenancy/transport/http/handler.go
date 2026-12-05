@@ -127,6 +127,7 @@ func (h *Handler) Provision(w http.ResponseWriter, r *http.Request) {
 		Name:              req.OrganizationName,
 		InitialBranchName: req.BranchName,
 		OwnerEmail:        req.OwnerEmail,
+		IdempotencyKey:    r.Header.Get("Idempotency-Key"),
 		Preset:            req.Preset,
 		ActorID:           actorID,
 		ActorRef:          actorRef,
@@ -136,7 +137,7 @@ func (h *Handler) Provision(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, r, http.StatusCreated, provisionResp{TenantID: out.Tenant.ID, Slug: out.Tenant.Slug})
+	httpapi.WriteJSON(w, r, http.StatusCreated, provisionResp{TenantID: out.TenantID, Slug: out.Slug})
 }
 
 type inviteReq struct {

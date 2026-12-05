@@ -194,6 +194,11 @@ paths:
       operationId: provisionTenant
       x-provisional: true
       tags: [tenants]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
       requestBody:
         required: true
         content:

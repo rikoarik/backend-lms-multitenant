@@ -35,6 +35,12 @@ func (p *provisionTrace) WithinTransaction(_ context.Context, fn func(Provisioni
 func (p *provisionTrace) VerifyOwner(context.Context, uuid.UUID, string) error {
 	return p.step("verify")
 }
+func (p *provisionTrace) ClaimRequest(context.Context, uuid.UUID, string, string) (*ProvisionReceipt, error) {
+	return nil, p.step("claim")
+}
+func (p *provisionTrace) CompleteRequest(context.Context, uuid.UUID, string, *domain.Tenant) error {
+	return p.step("complete")
+}
 func (p *provisionTrace) CreateTenant(context.Context, *domain.Tenant) error { return p.step("tenant") }
 func (p *provisionTrace) SetTenantScope(context.Context, uuid.UUID) error    { return p.step("scope") }
 func (p *provisionTrace) CreateMembership(context.Context, *domain.Membership) error {
@@ -48,21 +54,22 @@ func (p *provisionTrace) AppendProvisioned(context.Context, *domain.Tenant, stri
 }
 
 func TestPersistProvisioningStopsOnFailure(t *testing.T) {
-	steps := []string{"verify", "tenant", "scope", "membership", "organization", "event"}
-	tenant := &domain.Tenant{ID: uuid.New()}
+	steps := []string{"verify", "claim", "tenant", "scope", "membership", "organization", "event", "complete"}
+	tenant := &domain.Tenant{ID: uuid.New(), Slug: "example", Name: "Example", Preset: domain.PresetSchool, Lifecycle: domain.LifecycleTrial}
 	owner := &domain.Membership{TenantID: tenant.ID, UserID: uuid.New()}
+	request := ProvisionRequestContext{OwnerEmail: "owner@example.org", BranchName: "Campus", ActorRef: "actor", CorrelationID: "correlation", KeyHash: "key", RequestHash: "request"}
 	for i, name := range steps {
 		t.Run(name, func(t *testing.T) {
 			failure := errors.New("step failed")
 			trace := &provisionTrace{failAt: name, failure: failure}
-			err := PersistProvisioning(context.Background(), trace, tenant, owner, "owner@example.org", "Campus", "actor", "correlation")
+			_, err := PersistProvisioning(context.Background(), trace, initialPlanStub{plan: "test"}, tenant, owner, request)
 			if !errors.Is(err, failure) || trace.committed || !reflect.DeepEqual(trace.steps, steps[:i+1]) {
 				t.Fatalf("steps=%v committed=%v error=%v", trace.steps, trace.committed, err)
 			}
 		})
 	}
 	trace := &provisionTrace{}
-	if err := PersistProvisioning(context.Background(), trace, tenant, owner, "owner@example.org", "Campus", "actor", "correlation"); err != nil || !trace.committed || !reflect.DeepEqual(trace.steps, steps) {
+	if _, err := PersistProvisioning(context.Background(), trace, initialPlanStub{plan: "test"}, tenant, owner, request); err != nil || !trace.committed || !reflect.DeepEqual(trace.steps, steps) {
 		t.Fatalf("steps=%v committed=%v error=%v", trace.steps, trace.committed, err)
 	}
 }

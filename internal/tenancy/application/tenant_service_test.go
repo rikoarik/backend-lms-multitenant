@@ -83,6 +83,12 @@ func (s *provisionerStub) WithinTransaction(_ context.Context, fn func(Provision
 	return fn(s)
 }
 func (s *provisionerStub) VerifyOwner(context.Context, uuid.UUID, string) error { return nil }
+func (s *provisionerStub) ClaimRequest(context.Context, uuid.UUID, string, string) (*ProvisionReceipt, error) {
+	return nil, nil
+}
+func (s *provisionerStub) CompleteRequest(context.Context, uuid.UUID, string, *domain.Tenant) error {
+	return nil
+}
 func (s *provisionerStub) CreateTenant(_ context.Context, tenant *domain.Tenant) error {
 	s.tenant = tenant
 	return nil
@@ -112,7 +118,7 @@ func TestProvisionUsesAuthoritativeInitialPlan(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			writer := &provisionerStub{}
 			service := NewTenantService(slugRepo{}, nil, nil, nil, fixedClock{}, writer, tc.selector)
-			out, err := service.Provision(context.Background(), ProvisionInput{Slug: "example", Name: "Example", InitialBranchName: "Campus", OwnerEmail: "owner@example.org", Preset: domain.PresetSchool, ActorID: uuid.New()})
+			out, err := service.Provision(context.Background(), ProvisionInput{Slug: "example", Name: "Example", InitialBranchName: "Campus", OwnerEmail: "owner@example.org", IdempotencyKey: "test-key", Preset: domain.PresetSchool, ActorID: uuid.New()})
 			if tc.wantPlan != "" {
 				if err != nil || out == nil || writer.tenant == nil || writer.tenant.PlanName != tc.wantPlan {
 					t.Fatalf("Provision = %#v, %v; saved = %#v", out, err, writer.tenant)

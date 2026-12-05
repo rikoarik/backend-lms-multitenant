@@ -47,6 +47,7 @@ func TestProvisionHTTPMatchesVerifiedOwner(t *testing.T) {
 	}
 	slug := "test-" + uuid.NewString()[:8]
 	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM tenant_provisioning_requests WHERE actor_id=$1", user)
 		_, _ = pool.Exec(ctx, "DELETE FROM outbox WHERE tenant_id IN (SELECT id FROM tenants WHERE slug=$1)", slug)
 		_, _ = pool.Exec(ctx, "DELETE FROM tenants WHERE slug=$1", slug)
 		_, _ = pool.Exec(ctx, "DELETE FROM users WHERE id=$1", user)
@@ -66,6 +67,7 @@ func TestProvisionHTTPMatchesVerifiedOwner(t *testing.T) {
 		}
 		req := httptest.NewRequest(http.MethodPost, "/tenants/provision", strings.NewReader(string(body)))
 		req.Header.Set("X-Test-Session", "test-credential")
+		req.Header.Set("Idempotency-Key", "onboarding-test")
 		resp := httptest.NewRecorder()
 		router.ServeHTTP(resp, req)
 		return resp
@@ -91,7 +93,23 @@ func TestProvisionHTTPMatchesVerifiedOwner(t *testing.T) {
 	if resp.Code != http.StatusCreated || result.Data.TenantID == uuid.Nil || result.Data.Slug != slug || result.CorrelationID == "" {
 		t.Fatalf("response=%d %s", resp.Code, resp.Body.String())
 	}
+	retry := post(email)
+	var replay struct {
+		Data struct {
+			TenantID uuid.UUID `json:"tenantId"`
+			Slug     string    `json:"slug"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(retry.Body.Bytes(), &replay); err != nil || retry.Code != http.StatusCreated || replay.Data.TenantID != result.Data.TenantID || replay.Data.Slug != slug {
+		t.Fatalf("retry=%d %s error=%v", retry.Code, retry.Body.String(), err)
+	}
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM branches b JOIN memberships m ON m.tenant_id=b.tenant_id WHERE b.tenant_id=$1 AND m.user_id=$2", result.Data.TenantID, user).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("initial organization=%d error=%v", count, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE memberships SET status='revoked' WHERE tenant_id=$1 AND user_id=$2", result.Data.TenantID, user); err != nil {
+		t.Fatal(err)
+	}
+	if retry := post(email); retry.Code != http.StatusForbidden {
+		t.Fatalf("revoked retry=%d %s", retry.Code, retry.Body.String())
 	}
 }

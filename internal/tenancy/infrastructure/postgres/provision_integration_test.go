@@ -4,6 +4,8 @@ package postgres
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"sync"
 	"testing"
@@ -31,6 +33,18 @@ type bootstrapNoop struct{}
 
 func (bootstrapNoop) Initialize(context.Context, pgx.Tx, orgapp.BootstrapInput) error { return nil }
 
+type fixturePlan string
+
+func (p fixturePlan) InitialPlan(context.Context, domain.Preset) (string, error) {
+	return string(p), nil
+}
+func persistFixture(ctx context.Context, store tenancyapp.Provisioner, tenant *domain.Tenant, owner *domain.Membership, email, branch, actor, correlation string) error {
+	digest := sha256.Sum256([]byte(tenant.ID.String()))
+	hash := hex.EncodeToString(digest[:])
+	_, err := tenancyapp.PersistProvisioning(ctx, store, fixturePlan(tenant.PlanName), tenant, owner, tenancyapp.ProvisionRequestContext{OwnerEmail: email, BranchName: branch, ActorRef: actor, CorrelationID: correlation, KeyHash: hash, RequestHash: hash})
+	return err
+}
+
 func TestProvisionAtomic(t *testing.T) {
 	dsn := os.Getenv("LMS_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -44,10 +58,10 @@ func TestProvisionAtomic(t *testing.T) {
 	defer pool.Close()
 	id, userID := uuid.New(), uuid.New()
 	now := time.Now().UTC()
-	tenant := &domain.Tenant{ID: id, Slug: "test-" + id.String(), Name: "Test", Preset: domain.PresetSchool, Lifecycle: domain.LifecycleTrial, PlanName: "starter", CreatedAt: now, UpdatedAt: now}
+	tenant := &domain.Tenant{ID: id, Slug: "test-" + id.String()[:8], Name: "Test", Preset: domain.PresetSchool, Lifecycle: domain.LifecycleTrial, PlanName: "starter", CreatedAt: now, UpdatedAt: now}
 	owner := &domain.Membership{ID: uuid.New(), TenantID: id, UserID: userID, Status: domain.MembershipActive, CreatedAt: now}
 	repo := NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(bootstrapTestPolicy{permissions: []string{"org:read", "org:write"}}))
-	if err := tenancyapp.PersistProvisioning(ctx, repo, tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", ""); err == nil {
+	if err := persistFixture(ctx, repo, tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", ""); err == nil {
 		t.Fatal("expected foreign key failure for nonexistent user")
 	}
 	var count int
@@ -58,20 +72,21 @@ func TestProvisionAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Exec(ctx, "DELETE FROM users WHERE id=$1", userID)
-	if err := tenancyapp.PersistProvisioning(ctx, repo, tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", ""); err == nil {
+	if err := persistFixture(ctx, repo, tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", ""); err == nil {
 		t.Fatal("unverified user accepted")
 	}
 	if _, err := pool.Exec(ctx, "UPDATE users SET email_verified=true WHERE id=$1", userID); err != nil {
 		t.Fatal(err)
 	}
-	if err := tenancyapp.PersistProvisioning(ctx, repo, tenant, owner, "someone-else@example.org", "Campus", "", ""); err == nil {
+	if err := persistFixture(ctx, repo, tenant, owner, "someone-else@example.org", "Campus", "", ""); err == nil {
 		t.Fatal("different owner email accepted")
 	}
-	if err := tenancyapp.PersistProvisioning(ctx, repo, tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", ""); err != nil {
+	if err := persistFixture(ctx, repo, tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Exec(ctx, "DELETE FROM tenants WHERE id=$1", id)
 	defer pool.Exec(ctx, "DELETE FROM outbox WHERE tenant_id=$1", id)
+	defer pool.Exec(ctx, "DELETE FROM tenant_provisioning_requests WHERE actor_id=$1", userID)
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM memberships WHERE tenant_id=$1 AND user_id=$2", id, userID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("membership count=%d error=%v", count, err)
 	}
@@ -84,12 +99,12 @@ func TestProvisionAtomic(t *testing.T) {
 	failedID := uuid.New()
 	failedTenant := *tenant
 	failedTenant.ID = failedID
-	failedTenant.Slug = "test-" + failedID.String()
+	failedTenant.Slug = "test-" + failedID.String()[:8]
 	failedOwner := *owner
 	failedOwner.ID = uuid.New()
 	failedOwner.TenantID = failedID
 	bad := NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(bootstrapTestPolicy{permissions: []string{"org:read", "missing:permission"}}))
-	if err := tenancyapp.PersistProvisioning(ctx, bad, &failedTenant, &failedOwner, failedOwner.UserID.String()+"@example.org", "Campus", "", ""); err == nil {
+	if err := persistFixture(ctx, bad, &failedTenant, &failedOwner, failedOwner.UserID.String()+"@example.org", "Campus", "", ""); err == nil {
 		t.Fatal("unknown owner permission accepted")
 	}
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM tenants WHERE id=$1", failedID).Scan(&count); err != nil || count != 0 {
@@ -121,6 +136,7 @@ func TestProvisionFromServerPolicySnapshot(t *testing.T) {
 	}
 	slug := "test-" + uuid.NewString()[:8]
 	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM tenant_provisioning_requests WHERE actor_id=$1", user)
 		_, _ = pool.Exec(ctx, "DELETE FROM outbox WHERE tenant_id IN (SELECT id FROM tenants WHERE slug=$1)", slug)
 		_, _ = pool.Exec(ctx, "DELETE FROM tenants WHERE slug=$1", slug)
 		_, _ = pool.Exec(ctx, "DELETE FROM users WHERE id=$1", user)
@@ -130,16 +146,82 @@ func TestProvisionFromServerPolicySnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := tenancyapp.NewTenantService(NewTenantRepo(pool), nil, nil, nil, bootstrapTestClock{}, NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(policy)), policy)
-	result, err := service.Provision(ctx, tenancyapp.ProvisionInput{Slug: slug, Name: "Test Tenant", InitialBranchName: "Campus", OwnerEmail: user.String() + "@example.org", Preset: domain.PresetSchool, ActorID: user})
+	input := tenancyapp.ProvisionInput{Slug: slug, Name: "Test Tenant", InitialBranchName: "Campus", OwnerEmail: user.String() + "@example.org", IdempotencyKey: "test-key", Preset: domain.PresetSchool, ActorID: user}
+	result, err := service.Provision(ctx, input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var plan, code, timezone string
-	if err := pool.QueryRow(ctx, "SELECT t.plan_name,b.code,b.timezone FROM tenants t JOIN branches b ON b.tenant_id=t.id WHERE t.id=$1", result.Tenant.ID).Scan(&plan, &code, &timezone); err != nil {
+	if err := pool.QueryRow(ctx, "SELECT t.plan_name,b.code,b.timezone FROM tenants t JOIN branches b ON b.tenant_id=t.id WHERE t.id=$1", result.TenantID).Scan(&plan, &code, &timezone); err != nil {
 		t.Fatal(err)
 	}
 	if plan != "test-plan" || code != "MAIN" || timezone != "Asia/Jakarta" {
 		t.Fatalf("plan=%q code=%q timezone=%q", plan, code, timezone)
+	}
+	// A completed request can be retried even if new provisioning is disabled.
+	disabled := tenancyapp.NewTenantService(NewTenantRepo(pool), nil, nil, nil, bootstrapTestClock{}, NewProvisioner(pool, nil), nil)
+	replay, err := disabled.Provision(ctx, input)
+	if err != nil || replay.TenantID != result.TenantID || replay.Slug != slug {
+		t.Fatalf("replay=%+v error=%v", replay, err)
+	}
+	changed := input
+	changed.InitialBranchName = "Other Campus"
+	if _, err := service.Provision(ctx, changed); err == nil {
+		t.Fatal("same key accepted for a different request")
+	} else if appErr, ok := apperror.As(err); !ok || appErr.Code != apperror.CodeConflict {
+		t.Fatalf("mismatch error=%v", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE memberships SET status='revoked' WHERE tenant_id=$1 AND user_id=$2", result.TenantID, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Provision(ctx, input); err == nil {
+		t.Fatal("revoked membership could replay")
+	}
+}
+
+func TestProvisionConcurrentIdenticalRetry(t *testing.T) {
+	dsn := os.Getenv("LMS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Fatal("LMS_TEST_DATABASE_URL is required")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	user := uuid.New()
+	if _, err := pool.Exec(ctx, "INSERT INTO users(id,email,email_verified) VALUES ($1,$2,true)", user, user.String()+"@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	slug := "test-" + uuid.NewString()[:8]
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM tenant_provisioning_requests WHERE actor_id=$1", user)
+		_, _ = pool.Exec(ctx, "DELETE FROM outbox WHERE tenant_id IN (SELECT id FROM tenants WHERE slug=$1)", slug)
+		_, _ = pool.Exec(ctx, "DELETE FROM tenants WHERE slug=$1", slug)
+		_, _ = pool.Exec(ctx, "DELETE FROM users WHERE id=$1", user)
+	}()
+	policy, err := provisionpolicy.Parse(`{"school":{"planName":"test-plan","branchCode":"MAIN","timezone":"Asia/Jakarta","ownerRoleKey":"owner","ownerRoleName":"Owner","ownerPermissionKeys":["org:read","org:write"]}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := tenancyapp.NewTenantService(NewTenantRepo(pool), nil, nil, nil, bootstrapTestClock{}, NewProvisioner(pool, orgdb.NewOrganizationBootstrapper(policy)), policy)
+	input := tenancyapp.ProvisionInput{Slug: slug, Name: "Test Tenant", InitialBranchName: "Campus", OwnerEmail: user.String() + "@example.org", IdempotencyKey: "concurrent-key", Preset: domain.PresetSchool, ActorID: user}
+	type outcome struct {
+		output *tenancyapp.ProvisionOutput
+		err    error
+	}
+	results := make(chan outcome, 2)
+	for i := 0; i < 2; i++ {
+		go func() { output, err := service.Provision(ctx, input); results <- outcome{output, err} }()
+	}
+	first, second := <-results, <-results
+	if first.err != nil || second.err != nil || first.output.TenantID != second.output.TenantID {
+		t.Fatalf("concurrent retry=%+v %+v", first, second)
+	}
+	var branches, events, requests int
+	if err := pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM branches WHERE tenant_id=$1),(SELECT count(*) FROM outbox WHERE tenant_id=$1 AND event_type='tenant.provisioned'),(SELECT count(*) FROM tenant_provisioning_requests WHERE actor_id=$2)", first.output.TenantID, user).Scan(&branches, &events, &requests); err != nil || branches != 1 || events != 1 || requests != 1 {
+		t.Fatalf("counts=%d %d %d error=%v", branches, events, requests, err)
 	}
 }
 
@@ -159,11 +241,12 @@ func TestProvisionConcurrentSlug(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Exec(ctx, "DELETE FROM users WHERE id=$1", userID)
-	slug := "test-" + uuid.NewString()
+	slug := "test-" + uuid.NewString()[:8]
 	defer pool.Exec(ctx, "DELETE FROM tenants WHERE slug=$1", slug)
 	now := time.Now().UTC()
 	ids := []uuid.UUID{uuid.New(), uuid.New()}
 	defer pool.Exec(ctx, "DELETE FROM outbox WHERE tenant_id=ANY($1)", ids)
+	defer pool.Exec(ctx, "DELETE FROM tenant_provisioning_requests WHERE actor_id=$1", userID)
 	results := make(chan error, len(ids))
 	var ready sync.WaitGroup
 	start := make(chan struct{})
@@ -175,7 +258,7 @@ func TestProvisionConcurrentSlug(t *testing.T) {
 			tenant := &domain.Tenant{ID: id, Slug: slug, Name: "Test", Preset: domain.PresetSchool, Lifecycle: domain.LifecycleTrial, PlanName: "starter", CreatedAt: now, UpdatedAt: now}
 			owner := &domain.Membership{ID: uuid.New(), TenantID: id, UserID: userID, Status: domain.MembershipActive, CreatedAt: now}
 			<-start
-			results <- tenancyapp.PersistProvisioning(ctx, repo, tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", "")
+			results <- persistFixture(ctx, repo, tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", "")
 		}(id)
 	}
 	close(start)
@@ -220,6 +303,7 @@ func TestProvisionRollsBackWhenOutboxFails(t *testing.T) {
 	}
 	defer pool.Close()
 	for _, query := range []string{
+		"CREATE TEMP TABLE tenant_provisioning_requests (actor_id uuid, key_hash text, request_hash text, tenant_id uuid, tenant_slug text, PRIMARY KEY(actor_id,key_hash))",
 		"CREATE TEMP TABLE tenants (id uuid, slug text, name text, preset text, lifecycle text, plan_name text, created_at timestamptz, updated_at timestamptz)",
 		"CREATE TEMP TABLE memberships (id uuid, tenant_id uuid, user_id uuid, status text, created_at timestamptz)",
 		"CREATE TEMP TABLE outbox (event_id uuid, event_type text CHECK (event_type <> 'tenant.provisioned'), schema_version integer, tenant_id uuid, aggregate_id text, aggregate_version bigint, occurred_at timestamptz, actor_ref text, correlation_id text, payload text)",
@@ -236,10 +320,10 @@ func TestProvisionRollsBackWhenOutboxFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Exec(ctx, "DELETE FROM public.users WHERE id=$1", owner.UserID)
-	if err := tenancyapp.PersistProvisioning(ctx, NewProvisioner(pool, bootstrapNoop{}), tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", ""); err == nil {
+	if err := persistFixture(ctx, NewProvisioner(pool, bootstrapNoop{}), tenant, owner, owner.UserID.String()+"@example.org", "Campus", "", ""); err == nil {
 		t.Fatal("expected event insert to fail")
 	}
-	for _, table := range []string{"tenants", "memberships", "outbox"} {
+	for _, table := range []string{"tenants", "memberships", "outbox", "tenant_provisioning_requests"} {
 		var count int
 		if err := pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("%s has %d rows after rollback, error=%v", table, count, err)
