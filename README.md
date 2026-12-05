@@ -10,7 +10,7 @@ Fondasi konfirmasi email, token sekali pakai, dan pembatas percobaan belum terhu
 
 Adapter SMTP provisional tersedia untuk TLS langsung atau STARTTLS wajib, tetapi belum dihubungkan ke konfigurasi aplikasi atau penyedia. Penerimaan pesan oleh server SMTP belum membuktikan email telah sampai ke penerima.
 
-Handler verifikasi email masih belum dipasang pada API. [Usulan kontrak dan batasannya](docs/backend/evidence/WP01/email-verification-contract-proposal.md) memerlukan peninjauan; khususnya durasi pengiriman sinkron masih dapat membocorkan keberadaan akun melalui waktu respons.
+Handler verifikasi email masih belum dipasang pada API. Antrean terenkripsi dan worker provisional memisahkan pengiriman dari respons, tetapi belum diaktifkan. [Usulan kontrak dan batasannya](docs/backend/evidence/WP01/email-verification-contract-proposal.md) masih memerlukan peninjauan, termasuk pengujian kebocoran melalui waktu respons.
 
 ## Menjalankan API lokal
 
@@ -57,6 +57,7 @@ psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000035_email_verification_receipts.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000036_email_challenges.sql
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000037_identity_attempt_limits.sql
+psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000038_email_delivery_queue.sql
 go run ./apps/api
 ```
 

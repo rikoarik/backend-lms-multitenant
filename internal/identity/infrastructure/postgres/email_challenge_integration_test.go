@@ -95,6 +95,8 @@ func TestEmailChallengeLifecycle(t *testing.T) {
 	issuer := makeRole("public.issue_email_challenge(text,text,timestamptz)")
 	consumer := makeRole("public.consume_email_challenge(text)")
 	limiterPool := makeRole("public.charge_identity_attempts(text[],integer[],bigint[])")
+	queueWriter := makeRole("public.enqueue_email_delivery(uuid,text,bytea,timestamptz)")
+	queueWorker := makeRole("public.claim_email_delivery(bigint,integer),public.ack_email_delivery(uuid,uuid),public.fail_email_delivery(uuid,uuid,bigint,integer)")
 	if _, err := consumer.Exec(ctx, "SELECT public.issue_email_challenge(NULL,NULL,NULL)"); err == nil {
 		t.Fatal("consumer can issue tokens")
 	}
@@ -227,7 +229,26 @@ func TestEmailChallengeLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy := identityapp.AttemptPolicy{Limit: 10, Window: time.Minute}
-	guard, err := identityapp.NewGuardedEmailChallenges(service, limiter, identityapp.EmailChallengePolicies{RequestEmail: policy, RequestNetwork: policy, ConfirmNetwork: policy})
+	keyID := "http_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), "DELETE FROM email_delivery_jobs WHERE key_id=$1", keyID); err != nil {
+			t.Error(err)
+		}
+	})
+	cipher, err := identityapp.NewEmailQueueCipher(keyID, map[string][]byte{keyID: []byte(strings.Repeat("k", 32))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := NewEmailDeliveryQueue(queueWriter, queueWorker)
+	queued, err := identityapp.NewQueuedEmailChallenges(queue, cipher, challengeClock{}, time.Minute, service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := identityapp.NewEmailDeliveryWorker(queue, cipher, service, identityapp.EmailDeliveryPolicy{Lease: time.Minute, RetryDelay: time.Second, MaxAttempts: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard, err := identityapp.NewGuardedEmailChallenges(queued, limiter, identityapp.EmailChallengePolicies{RequestEmail: policy, RequestNetwork: policy, ConfirmNetwork: policy})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,10 +265,23 @@ func TestEmailChallengeLifecycle(t *testing.T) {
 		fn(response, request)
 		return response
 	}
+	deliveriesBefore := delivery.calls
 	unknown := post(handler.Request, `{"email":"notfound@example.test"}`)
 	requested := post(handler.Request, `{"email":"`+httpActor.String()+`@example.test"}`)
 	if unknown.Code != http.StatusAccepted || requested.Code != http.StatusAccepted || unknown.Body.String() != requested.Body.String() {
 		t.Fatalf("request responses differ: %d %d", unknown.Code, requested.Code)
+	}
+	if delivery.calls != deliveriesBefore {
+		t.Fatal("HTTP request delivered synchronously")
+	}
+	for i := 0; i < 2; i++ {
+		worked, err := worker.RunOne(ctx)
+		if err != nil || !worked {
+			t.Fatalf("worker: %v %v", worked, err)
+		}
+	}
+	if delivery.calls != deliveriesBefore+1 {
+		t.Fatal("worker did not send exactly one known-account message")
 	}
 	confirmed := post(handler.Confirm, `{"token":"`+delivery.token+`"}`)
 	if confirmed.Code != http.StatusNoContent || confirmed.Header().Get("Cache-Control") != "no-store" {

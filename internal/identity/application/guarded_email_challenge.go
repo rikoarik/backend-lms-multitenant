@@ -23,12 +23,12 @@ func (e *AttemptLimitError) Error() string { return "attempt limit reached" }
 // Network identities must come from a trusted, configured edge, never a
 // client-controlled forwarded header. No handler is mounted by this package.
 type GuardedEmailChallenges struct {
-	service  *EmailChallengeService
+	service  *QueuedEmailChallenges
 	limiter  *AttemptLimiter
 	policies EmailChallengePolicies
 }
 
-func NewGuardedEmailChallenges(service *EmailChallengeService, limiter *AttemptLimiter, policies EmailChallengePolicies) (*GuardedEmailChallenges, error) {
+func NewGuardedEmailChallenges(service *QueuedEmailChallenges, limiter *AttemptLimiter, policies EmailChallengePolicies) (*GuardedEmailChallenges, error) {
 	if service == nil || limiter == nil {
 		return nil, apperror.New(apperror.CodeUnavailable, "email verification unavailable")
 	}
