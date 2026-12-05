@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	identityapp "github.com/dexotic/dexotic-lms/internal/identity/application"
+	identityhttp "github.com/dexotic/dexotic-lms/internal/identity/transport/http"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -36,6 +39,16 @@ func (d *challengeDelivery) SendVerification(_ context.Context, email, token str
 type challengeClock struct{}
 
 func (challengeClock) Now() time.Time { return time.Now() }
+
+type verificationNetworkFixture struct{}
+
+func (verificationNetworkFixture) ResolveNetwork(*http.Request) (string, error) {
+	return "trusted-test-network", nil
+}
+
+type verificationObserverFixture struct{ failures int }
+
+func (o *verificationObserverFixture) VerificationRequestFailed(context.Context) { o.failures++ }
 
 func TestEmailChallengeLifecycle(t *testing.T) {
 	dsn := os.Getenv("LMS_TEST_DATABASE_URL")
@@ -81,6 +94,7 @@ func TestEmailChallengeLifecycle(t *testing.T) {
 	}
 	issuer := makeRole("public.issue_email_challenge(text,text,timestamptz)")
 	consumer := makeRole("public.consume_email_challenge(text)")
+	limiterPool := makeRole("public.charge_identity_attempts(text[],integer[],bigint[])")
 	if _, err := consumer.Exec(ctx, "SELECT public.issue_email_challenge(NULL,NULL,NULL)"); err == nil {
 		t.Fatal("consumer can issue tokens")
 	}
@@ -93,14 +107,14 @@ func TestEmailChallengeLifecycle(t *testing.T) {
 	// The application uses the two roles separately even though they implement
 	// one use-case port, so token issuance privileges never reach the consumer.
 	store := NewEmailChallengeStore(issuer, consumer)
-	actor, other, changed := uuid.New(), uuid.New(), uuid.New()
-	for _, id := range []uuid.UUID{actor, other, changed} {
+	actor, other, changed, httpActor := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for _, id := range []uuid.UUID{actor, other, changed, httpActor} {
 		if _, err := admin.Exec(ctx, "INSERT INTO users(id,email) VALUES($1,$2)", id, id.String()+"@example.test"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Cleanup(func() {
-		if _, err := admin.Exec(context.Background(), "DELETE FROM users WHERE id=ANY($1)", []uuid.UUID{actor, other, changed}); err != nil {
+		if _, err := admin.Exec(context.Background(), "DELETE FROM users WHERE id=ANY($1)", []uuid.UUID{actor, other, changed, httpActor}); err != nil {
 			t.Error(err)
 		}
 	})
@@ -198,5 +212,52 @@ func TestEmailChallengeLifecycle(t *testing.T) {
 	delivery.err = errors.New("delivery failure")
 	if err := service.Request(ctx, other.String()+"@example.test"); !errors.Is(err, delivery.err) {
 		t.Fatal("delivery failure hidden")
+	}
+	delivery.err = nil
+	tracked := &trackedAttemptStore{store: NewAttemptStore(limiterPool), hashes: map[string]bool{}}
+	t.Cleanup(func() {
+		for hash := range tracked.hashes {
+			if _, err := admin.Exec(context.Background(), "DELETE FROM identity_attempt_buckets WHERE bucket_hash=$1", hash); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	limiter, err := identityapp.NewAttemptLimiter(tracked, []byte(strings.Repeat("b", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := identityapp.AttemptPolicy{Limit: 10, Window: time.Minute}
+	guard, err := identityapp.NewGuardedEmailChallenges(service, limiter, identityapp.EmailChallengePolicies{RequestEmail: policy, RequestNetwork: policy, ConfirmNetwork: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	observer := &verificationObserverFixture{}
+	handler, err := identityhttp.NewEmailVerificationHandler(guard, limiter, verificationNetworkFixture{}, observer, policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(fn http.HandlerFunc, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPost, "/test", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		fn(response, request)
+		return response
+	}
+	unknown := post(handler.Request, `{"email":"notfound@example.test"}`)
+	requested := post(handler.Request, `{"email":"`+httpActor.String()+`@example.test"}`)
+	if unknown.Code != http.StatusAccepted || requested.Code != http.StatusAccepted || unknown.Body.String() != requested.Body.String() {
+		t.Fatalf("request responses differ: %d %d", unknown.Code, requested.Code)
+	}
+	confirmed := post(handler.Confirm, `{"token":"`+delivery.token+`"}`)
+	if confirmed.Code != http.StatusNoContent || confirmed.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("confirmation status %d", confirmed.Code)
+	}
+	replay := post(handler.Confirm, `{"token":"`+delivery.token+`"}`)
+	if replay.Code != http.StatusForbidden {
+		t.Fatalf("replayed status %d", replay.Code)
+	}
+	if err := admin.QueryRow(ctx, "SELECT email_verified FROM users WHERE id=$1", httpActor).Scan(&verified); err != nil || !verified {
+		t.Fatalf("HTTP verification: %v %v", verified, err)
 	}
 }
