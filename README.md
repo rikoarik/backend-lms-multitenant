@@ -10,6 +10,8 @@ Endpoint lama `/api/v1/auth/login` belum menerbitkan sesi dan sekarang mengembal
 
 Gunakan Go 1.27 dan PostgreSQL. Buat database pengembangan kosong dan sesuaikan `LMS_DATABASE_URL` di `.env` bila diperlukan. Jalankan migrasi berurutan dengan akun migrasi pada database lokal.
 
+Perintah `psql` di bawah hanya untuk database lokal kosong dan tidak membuat riwayat checksum pada runner Go. Runner tersebut belum terhubung ke perintah deployment; jangan menggunakannya untuk mengadopsi database yang sudah dimigrasikan secara manual tanpa proses rekonsiliasi yang ditinjau.
+
 ```sh
 cp .env.example .env
 psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations/000001_foundation.sql

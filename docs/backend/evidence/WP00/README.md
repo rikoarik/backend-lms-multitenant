@@ -2,6 +2,10 @@
 
 Status: in progress. No gate approval is implied.
 
+The provisional Go migration runner validates immutable SQL checksums, names and ordered history under a PostgreSQL advisory lock. It rejects mismatched, missing, unknown or duplicate versions and requires explicit bootstrap for an independently verified empty database; the caller must use a read-committed transaction, roll back on error and commit only on success. Tests cover concurrent runners, changed history, legacy history, rollback and an empty-database upgrade using the project migrations. The runner is not connected to a deployment command. Manual `psql` instructions do not create runner history; existing manually migrated databases and legacy histories must be reconciled by a reviewed process before adopting it. The test upgrade does not prove recovery or upgrade on representative data.
+
+`go test -race -tags=integration -count=1 ./...` passed on isolated PostgreSQL through 000033, including the runner's separate newly created test database; `go build ./...`, `go vet ./...`, and the backend guard passed. The integration account requires CREATEDB and CREATEROLE.
+
 The relay storage adapter claims events using transactionally assigned leases, preserves ordering behind earlier unpublished aggregate versions, and prevents stale leases from acknowledging or failing a newer attempt. A configured retry policy provides bounded attempts with exponential backoff and jitter. Failed or repeatedly abandoned events are marked dead-lettered; a dead-lettered earlier version blocks later versions of the same aggregate. Only fixed error categories are persisted, not publisher error text.
 
 The relay provides at-least-once delivery: a publisher can accept an event and the acknowledgement can fail, so a retry can publish the same event ID again. A real publisher must acknowledge only after durable acceptance, and consumers must deduplicate by event ID and enforce their own authorization before delivering protected data. The ordering check observes committed events and depends on producers serializing aggregate version changes.
