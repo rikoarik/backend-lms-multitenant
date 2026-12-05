@@ -8,9 +8,9 @@ Endpoint lama `/api/v1/auth/login` belum menerbitkan sesi dan sekarang mengembal
 
 Fondasi konfirmasi email, token sekali pakai, dan pembatas percobaan belum terhubung ke endpoint atau layanan pengiriman. Masa berlaku, batas percobaan, kunci rahasia dan identitas jaringan dari edge tepercaya harus dikonfigurasi. Fungsi penerbit token hanya boleh diberikan kepada layanan tepercaya; migrasi tidak memberikan grant produksi. Respons yang tidak membocorkan keberadaan akun, transport token, serta peninjauan hak akses masih diperlukan sebelum aktivasi.
 
-Adapter SMTP provisional tersedia untuk TLS langsung atau STARTTLS wajib, tetapi belum dihubungkan ke konfigurasi aplikasi atau penyedia. Penerimaan pesan oleh server SMTP belum membuktikan email telah sampai ke penerima.
+Adapter SMTP provisional tersedia untuk TLS langsung atau STARTTLS wajib. Worker dapat dikonfigurasi secara eksplisit melalui variabel `LMS_EMAIL_*` pada `.env.example`; konfigurasi dan role database yang tidak lengkap atau tidak terpisah menyebabkan startup gagal. Kunci antrean adalah JSON berisi ID kunci ke nilai base64 dari 32 byte rahasia; simpan di secret store, bukan repository. Pertahankan kunci lama sampai pekerjaan terkait selesai. Penerimaan pesan oleh server SMTP belum membuktikan email telah sampai ke penerima. Tidak ada penyedia yang telah disetujui atau dikonfigurasi.
 
-Handler verifikasi email masih belum dipasang pada API. Antrean terenkripsi dan worker provisional memisahkan pengiriman dari respons, tetapi belum diaktifkan. [Usulan kontrak dan batasannya](docs/backend/evidence/WP01/email-verification-contract-proposal.md) masih memerlukan peninjauan, termasuk pengujian kebocoran melalui waktu respons.
+Handler verifikasi email masih belum dipasang pada API. Antrean terenkripsi dan worker provisional memisahkan pengiriman dari respons saat dikonfigurasi. [Usulan kontrak dan batasannya](docs/backend/evidence/WP01/email-verification-contract-proposal.md) masih memerlukan peninjauan, termasuk pengujian kebocoran melalui waktu respons.
 
 ## Menjalankan API lokal
 
@@ -61,7 +61,7 @@ psql --single-transaction -v ON_ERROR_STOP=1 -d dexotic_lms_dev -f db/migrations
 go run ./apps/api
 ```
 
-Cek API di [localhost:8080/api/v1/healthz](http://localhost:8080/api/v1/healthz). `go run ./apps/worker` saat ini hanya membuka koneksi lalu menunggu; publisher dan consumer event belum dikonfigurasi, sehingga worker belum mengirim event.
+Cek API di [localhost:8080/api/v1/healthz](http://localhost:8080/api/v1/healthz). `go run ./apps/worker` menunggu saat pengiriman email dinonaktifkan; relay event umum belum dikonfigurasi.
 
 Implementasi relay outbox memiliki lease, retry dan dead-letter, tetapi belum terhubung ke worker. Lihat [bukti dan batasannya](docs/backend/evidence/WP00/README.md) sebelum mengonfigurasi publisher atau role database.
 
