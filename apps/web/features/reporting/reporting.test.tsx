@@ -232,3 +232,29 @@ describe("FE12 tenant isolation", () => {
     expect(aurora.savedViews).toEqual([]);
   });
 });
+
+describe("deterministic empty scenario keeps the screen operable", () => {
+  it("empties records but preserves table schema and fixed enumerations", async () => {
+    const admin = await asAdmin();
+    admin.demo?.setScenario("empty");
+
+    const catalog = await admin.data.get("RP-01");
+    expect(catalog.definitions).toEqual([]);
+    expect(catalog.savedViews).toEqual([]);
+    // Schema must survive, otherwise the empty table renders colSpan={0} and no header.
+    expect(catalog.table.columns.length).toBeGreaterThan(0);
+    expect(catalog.table.rows).toEqual([]);
+
+    const exports = await admin.data.get("RP-02");
+    expect(exports.jobs).toEqual([]);
+    expect(exports.formats.length).toBeGreaterThan(0);
+  });
+
+  it("keeps AI settings operable with no provider records left", async () => {
+    const admin = await asAdmin();
+    admin.demo?.setScenario("empty");
+    const settings = await admin.data.get("AI-04");
+    expect(settings.providers.length).toBeGreaterThan(0);
+    expect(settings.retention.days).toBeGreaterThan(0);
+  });
+});

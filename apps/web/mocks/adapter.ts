@@ -339,13 +339,29 @@ function currentSession(store: Store): SessionVM {
   };
 }
 
-/** Deterministic "empty" scenario: collection fields become empty without inventing values. */
-function emptyify<T>(value: T): T {
-  if (Array.isArray(value)) return [] as T;
+/**
+ * Deterministic "empty" scenario: data collections become empty without inventing values.
+ *
+ * Structural keys are not collection data: `columns` is the table schema, and `formats`,
+ * `reportReasons`, `steps` and `requirements` are fixed enumerations the screen needs to stay
+ * operable. Emptying them produced invalid markup (`colSpan={0}`) and dead forms, so they are
+ * preserved while their row/record counterparts still go empty.
+ */
+const STRUCTURAL_KEYS = new Set([
+  "columns",
+  "formats",
+  "reportReasons",
+  "steps",
+  "requirements",
+  "providers",
+]);
+
+function emptyify<T>(value: T, key?: string): T {
+  if (Array.isArray(value)) return (key && STRUCTURAL_KEYS.has(key) ? value : []) as T;
   if (value && typeof value === "object") {
     const output: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      output[key] = emptyify(child);
+    for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
+      output[childKey] = emptyify(child, childKey);
     }
     return output as T;
   }
@@ -909,9 +925,17 @@ export function createDemoRuntime(): AppRuntime {
           }
         }
         if (LIVE_SCREENS.has(screen)) {
-          assertLiveAccess(screen, activeRoles(store));
+          const roles = activeRoles(store);
+          assertLiveAccess(screen, roles);
           const ctx = liveContext(store);
           const id = query?.id ?? "lv_algebra_01";
+          // Demo-only presence signal: opening the room is the "joined live" state, the same way
+          // opening LE-06 is the "attempt in progress" state. It lets FE07 derive the live
+          // restriction; the authoritative gate still belongs to the server.
+          if (roles.includes("learner")) {
+            if (screen === "LV-03") store.activeRooms.add(learnerSessionKey(store));
+            else store.activeRooms.delete(learnerSessionKey(store));
+          }
           switch (screen) {
             case "LV-01":
               return buildLiveSessions(ctx, { id: query?.id });
