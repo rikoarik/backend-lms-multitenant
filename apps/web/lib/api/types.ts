@@ -432,16 +432,24 @@ export interface SetupStepVM {
   status: "done" | "current" | "pending";
 }
 
-export interface OnboardingSetupPayload {
+interface OnboardingSetupContent {
   steps: SetupStepVM[];
-  templates: TemplateCardVM[];
+  templates: (Pick<TemplateCardVM, "key" | "label" | "terminology"> & { description?: string })[];
+  requirements: string[];
+}
+
+export type OnboardingSetupPayload = OnboardingSetupContent & ({
+  mode: "demo";
   defaultTemplate: PresetKey;
   slugSuggestion: string;
   trialDays: number;
   ownershipOptions: { value: string; label: string; detail: string }[];
   branchSeed: string[];
-  requirements: string[];
-}
+} | {
+  mode: "live";
+  ownerEmail: string;
+  canCreate: boolean;
+});
 
 export interface CsvIssueVM {
   row: number;

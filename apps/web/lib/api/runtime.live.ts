@@ -1,3 +1,4 @@
+import { PRESET_LABELS, TERMS } from "@/lib/navigation";
 import { PortError } from "./errors";
 import type { AppPorts, AppRuntime, ScreenId, ScreenPayloads, ScreenQuery } from "./ports";
 import type {
@@ -3311,6 +3312,32 @@ const livePorts: AppPorts = {
           recentTenants: [],
           canCreate: true,
         };
+        return payload as unknown as ScreenPayloads[K];
+      }
+      if (screen === "ON-02") {
+        const payload = await withSession(async (): Promise<ScreenPayloads["ON-02"]> => {
+          const [me, workspaces] = await Promise.all([liveApi.me(), liveApi.workspaces()]);
+          const templates = Object.keys(PRESET_LABELS)
+            .filter((key): key is PresetKey => Object.hasOwn(PRESET_LABELS, key))
+            .map((key) => ({
+              key,
+              label: PRESET_LABELS[key],
+              terminology: TERMS[key],
+            }));
+          return {
+            mode: "live",
+            ownerEmail: me.user.email,
+            canCreate: workspaces.canCreate,
+            steps: [
+              { id: "organization", label: "Organization", status: "current" },
+              { id: "template", label: "Template", status: "pending" },
+              { id: "branch", label: "Branch & owner", status: "pending" },
+              { id: "review", label: "Review", status: "pending" },
+            ],
+            templates,
+            requirements: ["At least one branch name", "A unique workspace slug"],
+          };
+        }, "Workspace setup could not be loaded.");
         return payload as unknown as ScreenPayloads[K];
       }
       if (screen === "TN-05" || screen === "TN-06") {

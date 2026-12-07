@@ -10,6 +10,7 @@ import { Alert, ErrorState, LoadingState } from "@/components/ui/states";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { actionErrorMessage } from "@/lib/api/action-error";
 import { useI18n } from "@/lib/i18n/provider";
+import { PRESET_LABELS } from "@/lib/navigation";
 import styles from "./account.module.css";
 
 const LIFECYCLE_LABEL: Record<MembershipVM["lifecycle"], string> = {
@@ -20,15 +21,6 @@ const LIFECYCLE_LABEL: Record<MembershipVM["lifecycle"], string> = {
   restricted: "Restricted",
   suspended: "Suspended",
   archived: "Archived",
-};
-
-const PRESET_LABEL: Record<MembershipVM["preset"], string> = {
-  school: "School",
-  higher_ed: "Higher education",
-  training_center: "Training center",
-  corporate: "Corporate",
-  creator: "Creator",
-  community: "Community",
 };
 
 const ROLE_LABEL: Record<string, string> = {
@@ -164,7 +156,7 @@ function WorkspacesContent({ data, reload, onNotice }: { data: WorkspacesPayload
                 </div>
                 <div className={styles.badgeRow}>
                   <Badge tone={lifecycleTone(membership.lifecycle)}>{LIFECYCLE_LABEL[membership.lifecycle]}</Badge>
-                  <Badge tone="neutral">{PRESET_LABEL[membership.preset]}</Badge>
+                  <Badge tone="neutral">{PRESET_LABELS[membership.preset]}</Badge>
                 </div>
                 <p className={styles.membershipMeta}>
                   {t("Roles: {roles} · Modes: {modes}", {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { usePorts, useScreenData } from "@/lib/api/context";
+import { useApp, usePorts, useScreenData } from "@/lib/api/context";
 import { actionErrorMessage } from "@/lib/api/action-error";
 import type { OnboardingSetupPayload, PresetKey, SlugCheckResult } from "@/lib/api/types";
 import { Badge, Button, ButtonLink } from "@/components/ui/controls";
@@ -12,10 +12,31 @@ import { useT } from "@/lib/i18n/provider";
 import styles from "./onboarding.module.css";
 
 export function SetupScreen() {
+  const { isDemo, session, sessionStatus, sessionError, refreshSession } = useApp();
+  if (!isDemo && sessionStatus === "loading") return <LoadingState label="Loading setup" />;
+  if (!isDemo && sessionStatus === "error") {
+    return (
+      <ErrorState code={sessionError?.code ?? "error"} onRetry={() => void refreshSession().catch(() => undefined)} />
+    );
+  }
+  if (!isDemo && !session) {
+    return (
+      <Card title="Sign in to continue" description="Sign in to create a workspace for your account.">
+        <ButtonLink href="/auth/sign-in" variant="primary">Sign in</ButtonLink>
+      </Card>
+    );
+  }
+  return <SetupLoader />;
+}
+
+function SetupLoader() {
   const { data, status, error, reload } = useScreenData("ON-02");
   if (status === "loading") return <LoadingState label="Loading setup" />;
   if (status === "error" || !data) {
     return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  }
+  if (data.mode === "live" && !data.canCreate) {
+    return <ErrorState code="denied" message="Your account cannot create a workspace." />;
   }
   return <SetupWizard data={data} />;
 }
@@ -23,13 +44,14 @@ export function SetupScreen() {
 function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
   const t = useT();
   const ports = usePorts();
+  const demo = data.mode === "demo" ? data : null;
   const [step, setStep] = useState(0);
   const [organizationName, setOrganizationName] = useState("");
-  const [ownerEmail, setOwnerEmail] = useState("");
+  const [demoOwnerEmail, setDemoOwnerEmail] = useState("");
   const [ownership, setOwnership] = useState("owner");
-  const [template, setTemplate] = useState<PresetKey>(data.defaultTemplate);
-  const [slug, setSlug] = useState(data.slugSuggestion);
-  const [branchName, setBranchName] = useState(data.branchSeed[0] ?? "Main campus");
+  const [template, setTemplate] = useState<PresetKey | null>(demo?.defaultTemplate ?? null);
+  const [slug, setSlug] = useState(demo?.slugSuggestion ?? "");
+  const [branchName, setBranchName] = useState(demo?.branchSeed[0] ?? "");
   const [slugResult, setSlugResult] = useState<SlugCheckResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -39,13 +61,17 @@ function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
     message: string;
   } | null>(null);
 
+  const ownerEmail = data.mode === "live" ? data.ownerEmail : demoOwnerEmail;
   const selectedTemplate = data.templates.find((item) => item.key === template);
+  const slugAvailable = slugResult?.status === "available" && slugResult.slug === slug.trim();
 
   const checkSlug = async () => {
     setBusy(true);
+    setErrorText(null);
     try {
-      setSlugResult(await ports.actions.checkSlug(slug));
+      setSlugResult(await ports.actions.checkSlug(slug.trim()));
     } catch (error) {
+      setSlugResult(null);
       setErrorText(actionErrorMessage(error, "The slug check could not be completed."));
     } finally {
       setBusy(false);
@@ -53,14 +79,18 @@ function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
   };
 
   const canContinue = () => {
-    if (step === 0) return organizationName.trim().length >= 3 && ownerEmail.includes("@");
+    if (step === 0) return organizationName.trim().length >= 2 && ownerEmail.includes("@");
     if (step === 1) return Boolean(template);
-    if (step === 2) return branchName.trim().length >= 2 && slugResult?.status === "available";
+    if (step === 2) return branchName.trim().length >= 2 && slugAvailable;
     return true;
   };
 
   const provision = async () => {
-    if (slugResult?.status !== "available") {
+    if (!template) {
+      setStep(1);
+      return;
+    }
+    if (!slugAvailable) {
       setErrorText("Check the workspace slug and continue only when it is available.");
       setStep(2);
       return;
@@ -69,14 +99,18 @@ function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
     setErrorText(null);
     try {
       const result = await ports.actions.provisionTenant({
-        organizationName,
-        slug,
+        organizationName: organizationName.trim(),
+        slug: slug.trim(),
         preset: template,
-        ownerEmail,
-        branchName,
+        ownerEmail: ownerEmail.trim(),
+        branchName: branchName.trim(),
       });
       if (result.status === "validation_error" || result.status === "denied") {
         setErrorText(result.message);
+        if (result.status === "validation_error" && result.fields.includes("slug")) {
+          setSlugResult(null);
+          setStep(2);
+        }
         return;
       }
       if (result.status === "created") {
@@ -89,7 +123,7 @@ function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
       }
       setProvisioned({ status: "queued", reference: result.caseId, message: result.message });
     } catch (error) {
-      setErrorText(actionErrorMessage(error, "Provisioning could not be requested. Nothing was created."));
+      setErrorText(actionErrorMessage(error, "Workspace creation was not confirmed. Check your workspaces before retrying."));
     } finally {
       setBusy(false);
     }
@@ -114,13 +148,15 @@ function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
           </Alert>
           <p className={styles.text}>
             {created
-              ? t("Open the workspace selector to switch into the new tenant. Entitlements, billing and branding arrive with later modules.")
+              ? t("Open your workspaces to select the new workspace.")
               : t("Production provisioning must be performed by the Go backend with idempotency, owner verification and an audit record. This frontend cannot create a workspace.")}
           </p>
           <div className={styles.actions}>
-            <ButtonLink href="/onboarding/assisted" variant="secondary">
-              Open assisted onboarding view
-            </ButtonLink>
+            {demo ? (
+              <ButtonLink href="/onboarding/assisted" variant="secondary">
+                Open assisted onboarding view
+              </ButtonLink>
+            ) : null}
             <ButtonLink href="/account/workspaces" variant="primary">
               Back to workspaces
             </ButtonLink>
@@ -135,8 +171,10 @@ function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
       <PageHeader
         eyebrow="Self-service onboarding"
         title="Set up a workspace"
-        description="Four steps: organization, template, branch and owner, then trial review. Every value here is synthetic."
-        meta={<Badge tone="info">{t("Trial length proposed: {days} days", { days: data.trialDays })}</Badge>}
+        description={demo
+          ? "Four steps: organization, template, branch and owner, then trial review. Every value here is synthetic."
+          : "Choose a template, add your first branch, and review the workspace details."}
+        meta={demo ? <Badge tone="info">{t("Trial length proposed: {days} days", { days: demo.trialDays })}</Badge> : undefined}
       />
 
       <ol className={styles.stepper} aria-label={t("Setup steps")}>
@@ -161,32 +199,38 @@ function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
                 <Input
                   id="org-name"
                   value={organizationName}
+                  maxLength={200}
                   onChange={(event) => setOrganizationName(event.target.value)}
                   placeholder="e.g. Bina Cendekia Foundation"
                 />
               </Field>
-              <Field label="Owner email" htmlFor="owner-email" required hint="Owner verification is required before billing. Not sent in this demo.">
+              <Field label="Owner email" htmlFor="owner-email" required hint={demo
+                ? "Owner verification is required before billing. Not sent in this demo."
+                : "The signed-in account becomes the workspace owner."}>
                 <Input
                   id="owner-email"
                   type="email"
                   value={ownerEmail}
-                  onChange={(event) => setOwnerEmail(event.target.value)}
+                  readOnly={!demo}
+                  onChange={(event) => setDemoOwnerEmail(event.target.value)}
                   placeholder="owner@example.org"
                 />
               </Field>
-              <Field
-                label="Your relationship"
-                htmlFor="ownership"
-                hint={data.ownershipOptions.find((option) => option.value === ownership)?.detail ?? ""}
-              >
-                <Select id="ownership" value={ownership} onChange={(event) => setOwnership(event.target.value)}>
-                  {data.ownershipOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
+              {demo ? (
+                <Field
+                  label="Your relationship"
+                  htmlFor="ownership"
+                  hint={demo.ownershipOptions.find((option) => option.value === ownership)?.detail ?? ""}
+                >
+                  <Select id="ownership" value={ownership} onChange={(event) => setOwnership(event.target.value)}>
+                    {demo.ownershipOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              ) : null}
             </div>
           ) : null}
 
@@ -204,7 +248,7 @@ function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
                     <strong>{t(item.label)}</strong>
                     {item.key === template ? <Badge tone="accent">{t("Selected")}</Badge> : null}
                   </span>
-                  <span className={styles.text}>{t(item.description)}</span>
+                  {item.description ? <span className={styles.text}>{t(item.description)}</span> : null}
                   <span className={styles.terms}>
                     {Object.entries(item.terminology).map(([canonical, label]) => (
                       <span key={canonical}>
@@ -234,12 +278,14 @@ function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
                     id="slug"
                     invalid={Boolean(slugResult && slugResult.status !== "available")}
                     value={slug}
+                    disabled={busy}
                     onChange={(event) => {
                       setSlug(event.target.value.toLowerCase());
                       setSlugResult(null);
+                      setErrorText(null);
                     }}
                   />
-                  <Button variant="secondary" loading={busy} onClick={() => void checkSlug()}>
+                  <Button variant="secondary" loading={busy} disabled={!slug.trim()} onClick={() => void checkSlug()}>
                     Check
                   </Button>
                 </div>
@@ -252,11 +298,11 @@ function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
                     : ""}
                 </Alert>
               ) : null}
-              <p className={styles.text}>
-                {t(
-                  "Reserved platform slugs cannot be used. This check is a presentation simulation; the backend must enforce uniqueness atomically.",
-                )}
-              </p>
+              {demo ? (
+                <p className={styles.text}>
+                  {t("Reserved platform slugs cannot be used. This check is a presentation simulation; the backend must enforce uniqueness atomically.")}
+                </p>
+              ) : null}
             </div>
           ) : null}
 
@@ -267,21 +313,31 @@ function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
                 <dd>{organizationName || t("Not set")}</dd>
                 <dt>{t("Owner")}</dt>
                 <dd>{ownerEmail || t("Not set")}</dd>
-                <dt>{t("Relationship")}</dt>
-                <dd>{t(data.ownershipOptions.find((option) => option.value === ownership)?.label ?? "")}</dd>
+                {demo ? (
+                  <>
+                    <dt>{t("Relationship")}</dt>
+                    <dd>{t(demo.ownershipOptions.find((option) => option.value === ownership)?.label ?? "")}</dd>
+                  </>
+                ) : null}
                 <dt>{t("Template")}</dt>
-                <dd>{t(selectedTemplate?.label ?? template)}</dd>
+                <dd>{t(selectedTemplate?.label ?? "Not set")}</dd>
                 <dt>{t("Branch")}</dt>
                 <dd>{branchName}</dd>
                 <dt>{t("Slug")}</dt>
                 <dd className={styles.code}>{slug}</dd>
-                <dt>{t("Trial")}</dt>
-                <dd>{t("{days} days · example terms, no charge", { days: data.trialDays })}</dd>
+                {demo ? (
+                  <>
+                    <dt>{t("Trial")}</dt>
+                    <dd>{t("{days} days · example terms, no charge", { days: demo.trialDays })}</dd>
+                  </>
+                ) : null}
               </dl>
-              <Alert tone="warning" title="Not a commitment">
-                Submitting only queues a synthetic case. It does not create a tenant, send email, charge a card or
-                grant any entitlement.
-              </Alert>
+              {demo ? (
+                <Alert tone="warning" title="Not a commitment">
+                  Submitting only queues a synthetic case. It does not create a tenant, send email, charge a card or
+                  grant any entitlement.
+                </Alert>
+              ) : null}
             </div>
           ) : null}
 
@@ -293,7 +349,7 @@ function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
               <Button
                 variant="primary"
                 onClick={() => setStep((value) => Math.min(3, value + 1))}
-                disabled={!canContinue()}
+                disabled={busy || !canContinue()}
                 disabledReason={
                   canContinue()
                     ? undefined
@@ -306,7 +362,7 @@ function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
               </Button>
             ) : (
               <Button variant="primary" loading={busy} onClick={() => void provision()}>
-                Queue provisioning
+                {demo ? "Queue provisioning" : "Create workspace"}
               </Button>
             )}
           </div>
@@ -320,14 +376,16 @@ function SetupWizard({ data }: { data: OnboardingSetupPayload }) {
               ))}
             </ul>
           </Card>
-          <Alert tone="info" title="What changes with a template">
-            Template selection changes default modules and terminology. It never changes permissions or creates a
-            separate database model.
-          </Alert>
+          {demo ? (
+            <Alert tone="info" title="What changes with a template">
+              Template selection changes default modules and terminology. It never changes permissions or creates a
+              separate database model.
+            </Alert>
+          ) : null}
           <Card title="Already have access?">
-            <p className={styles.text}>{t("Use a verified invitation instead of creating another workspace.")}</p>
+            {demo ? <p className={styles.text}>{t("Use a verified invitation instead of creating another workspace.")}</p> : null}
             <ButtonLink href="/account/workspaces" variant="secondary" fullWidth>
-              Open invitations
+              {demo ? "Open invitations" : "Back to workspaces"}
             </ButtonLink>
           </Card>
         </aside>

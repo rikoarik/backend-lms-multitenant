@@ -14,6 +14,15 @@ export interface NavGroup {
   items: NavItem[];
 }
 
+export const PRESET_LABELS: Record<PresetKey, string> = {
+  school: "School",
+  higher_ed: "Higher education",
+  training_center: "Training center",
+  corporate: "Corporate",
+  creator: "Creator",
+  community: "Community",
+};
+
 export const TERMS: Record<PresetKey, { learner: string; instructor: string; course: string; group: string; organization: string }> = {
   school: { learner: "Student", instructor: "Teacher", course: "Subject", group: "Class", organization: "School" },
   higher_ed: { learner: "Student", instructor: "Lecturer", course: "Course", group: "Class", organization: "Campus" },

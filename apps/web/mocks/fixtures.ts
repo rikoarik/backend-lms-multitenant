@@ -552,6 +552,7 @@ export const MARKETING: MarketingPayload = {
 };
 
 export const ONBOARDING_SETUP: OnboardingSetupPayload = {
+  mode: "demo",
   steps: [
     { id: "organization", label: "Organization", status: "current" },
     { id: "template", label: "Template", status: "pending" },

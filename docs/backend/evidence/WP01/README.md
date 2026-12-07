@@ -136,3 +136,10 @@ and `NEXT_PUBLIC_LMS_API_URL` on the web build. Set `PW_BASE_URL`,
 ```sh
 npx playwright test -c playwright.live.config.ts
 ```
+
+The `ON-02` browser regression creates a workspace through the live setup wizard.
+It covers sign-in, the signed-in owner's read-only email, a reserved slug, a
+valid slug, and a successful Go response with the workspace and first branch.
+The new workspace is then visible in the account list. Billing terms and the
+demo activation checklist are outside this flow. The Go API contract and the
+database schema are unchanged.

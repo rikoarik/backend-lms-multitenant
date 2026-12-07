@@ -2,6 +2,17 @@ import type { Catalog } from "../types";
 
 /** Setup wizard, assisted onboarding and activation. */
 export const onboarding: Catalog = {
+  "Sign in to create a workspace for your account.": "Masuk untuk membuat ruang kerja bagi akun Anda.",
+  "Your account cannot create a workspace.": "Akun Anda tidak dapat membuat ruang kerja.",
+  "Workspace setup could not be loaded.": "Penyiapan ruang kerja tidak dapat dimuat.",
+  "Choose a template, add your first branch, and review the workspace details.":
+    "Pilih templat, tambahkan cabang pertama, lalu tinjau detail ruang kerja.",
+  "The signed-in account becomes the workspace owner.": "Akun yang sedang masuk akan menjadi pemilik ruang kerja.",
+  "Open your workspaces to select the new workspace.": "Buka daftar ruang kerja untuk memilih ruang kerja baru.",
+  "Workspace creation was not confirmed. Check your workspaces before retrying.":
+    "Pembuatan ruang kerja belum dikonfirmasi. Periksa daftar ruang kerja sebelum mencoba lagi.",
+  "Slug is available": "Slug tersedia",
+  "Slug is already taken": "Slug sudah digunakan",
   "Roster CSV preview; scrolls horizontally to reveal all columns.":
     "Pratinjau CSV daftar hadir; gulir ke samping untuk melihat semua kolom.",
   "owner@example.org": "owner@example.org",
