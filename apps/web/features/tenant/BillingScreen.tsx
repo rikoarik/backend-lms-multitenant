@@ -8,7 +8,7 @@ import { Alert, ErrorState, LoadingState } from "@/components/ui/states";
 import { usePorts, useScreenData } from "@/lib/api/context";
 import { useT } from "@/lib/i18n/provider";
 import type { BillingPayload, PlanChangeVM, TenantMutationResult } from "@/lib/api/types";
-import { ScopeBar, ScopeNotice } from "./shared";
+import { DemoDataBadge, ScopeBar, ScopeNotice } from "./shared";
 import styles from "./tenant.module.css";
 
 export function BillingScreen() {
@@ -63,7 +63,7 @@ function BillingContent({ data }: { data: BillingPayload }) {
             </Badge>
             <span>{t(data.subscription.planName)}</span>
             <span>{t("Renews {date}", { date: data.subscription.renewalAt })}</span>
-            <Badge tone="neutral">Synthetic demo data</Badge>
+            <DemoDataBadge />
           </>
         }
       />

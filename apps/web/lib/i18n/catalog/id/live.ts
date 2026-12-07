@@ -94,4 +94,10 @@ export const live: Catalog = {
   "Of course — it starts with a concrete observation.":
     "Tentu — model ini dimulai dengan pengamatan yang konkret.",
   "Local only: nothing is delivered.": "Hanya lokal: tidak ada yang dikirim.",
+  "This build never requests a camera or microphone.":
+    "Build ini tidak pernah meminta akses kamera atau mikrofon.",
+  "No amendment endpoint exists; the form cannot be saved.":
+    "Tidak ada endpoint perubahan; formulir tidak dapat disimpan.",
+  "Not stored: the API has no correction endpoint.":
+    "Tidak disimpan: API tidak memiliki endpoint koreksi.",
 };

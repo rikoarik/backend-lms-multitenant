@@ -311,6 +311,25 @@ func TestSignInRejectsWrongPassword(t *testing.T) {
 	}
 }
 
+func TestMFAEnabledAccountRejectsPasswordOnlySessions(t *testing.T) {
+	h := newHarness()
+	ctx := context.Background()
+	in := SignInInput{Email: "owner@example.com", Password: "correct1horse"}
+	h.registeredUser(t, in.Email, in.Password)
+	previous, err := h.svc.SignIn(ctx, in)
+	if err != nil {
+		t.Fatalf("create existing session: %v", err)
+	}
+	h.users.byEmail[in.Email].MFAEnabled = true
+	newSession, err := h.svc.SignIn(ctx, in)
+	if err == nil || newSession != nil || len(h.sessions.sessions) != 1 {
+		t.Fatal("SignIn issued a password-only session for an MFA-enabled account")
+	}
+	if _, err := h.svc.ResolveSession(ctx, previous.Token); err == nil {
+		t.Fatal("ResolveSession authorized an existing password-only session for an MFA-enabled account")
+	}
+}
+
 func TestSignInDoesNotRevealUnknownAccount(t *testing.T) {
 	h := newHarness()
 	_, knownErr := h.svc.SignIn(context.Background(), SignInInput{Email: "nobody@example.com", Password: "correct1horse"})

@@ -597,7 +597,7 @@ export interface BranchesPayload {
   note: string;
 }
 
-export type MemberStatus = "active" | "invited" | "suspended" | "expired";
+export type MemberStatus = "active" | "invited" | "suspended" | "expired" | "revoked";
 
 export interface MemberVM {
   id: string;

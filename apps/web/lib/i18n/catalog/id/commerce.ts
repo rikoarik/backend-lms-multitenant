@@ -118,4 +118,13 @@ export const commerce: Catalog = {
     "Jumlah total pesanan yang dikembalikan dananya.",
   "Gross minus refunded.": "Penjualan kotor dikurangi pengembalian dana.",
   "Count of orders in the period.": "Jumlah pesanan dalam periode tersebut.",
+  "Prices come from the server; no payment provider is connected.":
+    "Harga berasal dari server; belum ada penyedia pembayaran yang terhubung.",
+  "No disputes": "Tidak ada sengketa",
+  "The commerce API exposes no dispute records.":
+    "API perdagangan tidak menyediakan catatan sengketa.",
+  "Not stored: the API has no price-change reason field.":
+    "Tidak disimpan: API tidak memiliki kolom alasan perubahan harga.",
+  "Required by the server; the request stores it.":
+    "Diwajibkan oleh server; permintaan menyimpannya.",
 };

@@ -123,6 +123,11 @@ func (s *UserService) SignIn(ctx context.Context, in SignInInput) (*SignInOutput
 		if cerr := domain.ComparePassword(u.PasswordHash, in.Password); cerr != nil {
 			return apperror.New(apperror.CodeValidation, "invalid credentials")
 		}
+		// This sign-in path only proves a password. MFA-enabled accounts require
+		// the provider-backed flow tracked by A13.
+		if u.MFAEnabled {
+			return apperror.New(apperror.CodeValidation, "invalid credentials")
+		}
 		session := &domain.Session{
 			ID:             uuid.New(),
 			UserID:         u.ID,
@@ -163,7 +168,7 @@ func (s *UserService) ResolveSession(ctx context.Context, rawToken string) (auth
 			return apperror.New(apperror.CodeDenied, "invalid or expired session")
 		}
 		u, uerr := repos.Users().FindByID(ctx, session.UserID)
-		if uerr != nil || u == nil || u.DeletedAt != nil {
+		if uerr != nil || u == nil || u.DeletedAt != nil || u.MFAEnabled {
 			return apperror.New(apperror.CodeDenied, "invalid or expired session")
 		}
 		_ = repos.Sessions().Touch(ctx, session.ID, now)

@@ -6,7 +6,7 @@ import { Alert, ErrorState, LoadingState } from "@/components/ui/states";
 import { useScreenData } from "@/lib/api/context";
 import { useT } from "@/lib/i18n/provider";
 import type { PolicyFieldVM, PrivacyPayload } from "@/lib/api/types";
-import { ScopeBar, ScopeNotice } from "./shared";
+import { DemoDataBadge, ScopeBar, ScopeNotice } from "./shared";
 import styles from "./tenant.module.css";
 
 export function PrivacyScreen() {
@@ -53,7 +53,7 @@ function PrivacyContent({ data }: { data: PrivacyPayload }) {
         meta={
           <>
             <span>{t("Last policy review {date}", { date: data.consent.lastReviewedAt })}</span>
-            <Badge tone="neutral">Synthetic demo data</Badge>
+            <DemoDataBadge />
           </>
         }
       />

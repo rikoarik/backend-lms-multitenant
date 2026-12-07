@@ -6,6 +6,10 @@ Date: 2026-12-07. Environment: API `go run ./apps/api` on `:8099`, worker
 IDs mirror `testing-guide.md` §9 (`PERF-NFR-xx`, shortened to NFR-xx below).
 No gate (G3) is claimed; thresholds are PRD targets to record against.
 
+The [production-readiness follow-up](../production-readiness-follow-up.md)
+records later local measurements for NFR-03/04, NFR-05 and NFR-13. The table
+below is the original run registry.
+
 | ID | PRD target (short) | WP16 status | Evidence |
 |---|---|---|---|
 | NFR-01 | 0 unauthorized reads/writes | **MEASURED — 27/27 denied** | `nfr-nfr01-nfr07.sh` (SEC-01–09 matrix, 2 tenants + stranger); raw log `/tmp/wp16_nfr0107b.log` |

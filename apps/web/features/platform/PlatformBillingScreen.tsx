@@ -30,9 +30,13 @@ function BillingContent({ data }: { data: PlatformBillingPayload }) {
           <>
             <Badge tone="neutral">{data.access.roleLabel}</Badge>
             <span>{t("As of {asOf}", { asOf: data.asOf })}</span>
-            <Badge tone={data.summary.pending > 0 ? "warning" : "success"}>
-              {t("{count} pending verification", { count: data.summary.pending })}
-            </Badge>
+            {data.rows.length > 0 ? (
+              <Badge tone={data.summary.pending > 0 ? "warning" : "success"}>
+                {t("{count} pending verification", { count: data.summary.pending })}
+              </Badge>
+            ) : (
+              <Badge tone="neutral">{t("No reconciliation source")}</Badge>
+            )}
           </>
         }
       />

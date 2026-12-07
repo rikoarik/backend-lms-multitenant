@@ -62,7 +62,7 @@ function StorefrontContent({ data }: { data: StorefrontPayload }) {
   const t = useT();
   return (
     <div className={styles.page}>
-      <PageHeader eyebrow="Course commerce" title="Storefront" description="Prices are synthetic; no payment provider is connected." />
+      <PageHeader eyebrow="Course commerce" title="Storefront" description="Prices come from the server; no payment provider is connected." />
       <ScopeBar scope={data.scope} />
       <div className={styles.twoCol}>
         <Card title="Listings">
@@ -194,28 +194,26 @@ function CheckoutContent({ data, reload }: { data: CheckoutPayload; reload: () =
               ))}
             </ul>
             <div className={styles.actions}>
-              {data.quote.expired ? (
-                <Button
-                  variant="secondary"
-                  onClick={async () => {
-                    if (!line) return;
-                    setPending(true);
-                    setResult(null);
-                    try {
-                      const response = await ports.actions.reQuoteCheckout({ listingId: line.listingId });
-                      setResult(response);
-                      if (response.status === "recorded") reload();
-                    } catch {
-                      setResult({ status: "blocked", message: "The quote could not be refreshed." });
-                    } finally {
-                      setPending(false);
-                    }
-                  }}
-                  disabled={pending}
-                >
-                  {pending ? "Refreshing…" : "Request fresh quote"}
-                </Button>
-              ) : null}
+              <Button
+                variant="secondary"
+                onClick={async () => {
+                  if (!line) return;
+                  setPending(true);
+                  setResult(null);
+                  try {
+                    const response = await ports.actions.reQuoteCheckout({ listingId: line.listingId });
+                    setResult(response);
+                    if (response.status === "recorded" || response.status === "saved") reload();
+                  } catch {
+                    setResult({ status: "blocked", message: "The cart could not be re-read." });
+                  } finally {
+                    setPending(false);
+                  }
+                }}
+                disabled={pending || !line}
+              >
+                {data.quote.expired ? "Request fresh quote" : "Re-read server cart"}
+              </Button>
               <Button variant="primary" onClick={submit} disabled={pending || Boolean(data.payment.disabledReason)}>
                 {pending ? "Submitting…" : "Submit checkout"}
               </Button>
@@ -320,7 +318,7 @@ function ListingsContent({ data, reload }: { data: ListingManagerPayload; reload
                 onChange={(event) => setPrice(Number(event.target.value))}
               />
             </Field>
-            <Field label="Reason" htmlFor="listing-reason" hint="Required when the listing is active.">
+            <Field label="Reason" htmlFor="listing-reason" hint="Not stored: the API has no price-change reason field.">
               <Textarea id="listing-reason" value={reason} onChange={(event) => setReason(event.target.value)} rows={2} />
             </Field>
             <div className={styles.actions}>
@@ -421,7 +419,7 @@ function CommerceOrdersContent({
                 ))}
               </Select>
             </Field>
-            <Field label="Reason" htmlFor="refund-reason" required hint="At least 8 characters.">
+            <Field label="Reason" htmlFor="refund-reason" required hint="Required by the server; the request stores it.">
               <Textarea id="refund-reason" value={reason} onChange={(event) => setReason(event.target.value)} rows={2} />
             </Field>
             <div className={styles.actions}>
@@ -448,20 +446,29 @@ function CommerceOrdersContent({
             </ul>
           </Card>
           <Card title="Disputes">
-            <ul className={styles.list}>
-              {data.disputes.map((dispute) => (
-                <li key={dispute.id} className={styles.listItem}>
-                  <div className={styles.listBody}>
-                    <span className={styles.listTitle}>{dispute.orderId}</span>
-                    <span className={styles.listMeta}>{dispute.note}</span>
-                  </div>
-                  <Badge tone={dispute.tone}>{dispute.stateLabel}</Badge>
-                </li>
-              ))}
-            </ul>
+            {data.disputes.length === 0 ? (
+              <EmptyState title="No disputes" description="The commerce API exposes no dispute records." />
+            ) : (
+              <ul className={styles.list}>
+                {data.disputes.map((dispute) => (
+                  <li key={dispute.id} className={styles.listItem}>
+                    <div className={styles.listBody}>
+                      <span className={styles.listTitle}>{dispute.orderId}</span>
+                      <span className={styles.listMeta}>{dispute.note}</span>
+                    </div>
+                    <Badge tone={dispute.tone}>{dispute.stateLabel}</Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Card>
         </div>
       </div>
+      {data.notices.map((notice) => (
+        <Alert key={notice.id} tone={notice.tone} title={notice.title}>
+          {notice.description}
+        </Alert>
+      ))}
     </div>
   );
 }

@@ -6,8 +6,20 @@ import { Badge } from "@/components/ui/controls";
 import { Icon } from "@/components/ui/icons";
 import { Alert } from "@/components/ui/states";
 import { useT } from "@/lib/i18n/provider";
+import { useApp } from "@/lib/api/context";
 import type { NoticeVM, QueueItemVM, TenantScopeVM } from "@/lib/api/types";
 import styles from "./tenant.module.css";
+
+/**
+ * The "Synthetic demo data" badge is only true in the demo runtime. In live
+ * mode the same screen renders server records, so the badge is not shown at all
+ * instead of mislabelling live data.
+ */
+export function DemoDataBadge() {
+  const { isDemo } = useApp();
+  if (!isDemo) return null;
+  return <Badge tone="neutral">Synthetic demo data</Badge>;
+}
 
 export function ScopeBar({ scope }: { scope: TenantScopeVM }) {
   const t = useT();

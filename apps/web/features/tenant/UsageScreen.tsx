@@ -6,7 +6,7 @@ import { Alert, ErrorState, LoadingState } from "@/components/ui/states";
 import { useScreenData } from "@/lib/api/context";
 import { useT } from "@/lib/i18n/provider";
 import type { UsagePayload } from "@/lib/api/types";
-import { ScopeBar, ScopeNotice } from "./shared";
+import { DemoDataBadge, ScopeBar, ScopeNotice } from "./shared";
 import styles from "./tenant.module.css";
 
 export function UsageScreen() {
@@ -35,7 +35,7 @@ function UsageContent({ data }: { data: UsagePayload }) {
           <>
             <span>{t(data.period.label)}</span>
             <span>{t("Resets {date}", { date: data.period.resetAt })}</span>
-            <Badge tone="neutral">Synthetic demo data</Badge>
+            <DemoDataBadge />
           </>
         }
       />

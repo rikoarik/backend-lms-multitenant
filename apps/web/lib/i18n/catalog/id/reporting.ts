@@ -156,4 +156,6 @@ export const reporting: Catalog = {
   "Flag the row for the supervisor dashboard":
     "Tandai baris untuk dasbor supervisor",
   "Create a draft assignment": "Buat draf tugas",
+  "Credential recorded":
+    "Kredensial tercatat",
 };

@@ -478,4 +478,6 @@ export const platform: Catalog = {
   "A successful build is not store approval. Apple and Google review the listing independently and can reject it for reasons outside DexSkill's control.":
     "Build yang berhasil bukanlah persetujuan toko aplikasi. Apple dan Google meninjau daftar secara independen dan dapat menolaknya karena alasan di luar kendali DexSkill.",
   "Check required details": "Periksa detail yang wajib diisi",
+  "No reconciliation source":
+    "Tidak ada sumber rekonsiliasi",
 };

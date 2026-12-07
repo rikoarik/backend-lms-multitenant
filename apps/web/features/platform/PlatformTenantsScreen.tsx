@@ -38,21 +38,36 @@ function TenantsContent({ data, reload }: { data: PlatformTenantsPayload; reload
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<PlatformChangeResult | null>(null);
 
-  const visible = data.tenants.filter((item) => {
-    if (lifecycle !== "all" && item.lifecycle !== lifecycle) return false;
-    if (preset !== "all" && item.preset !== preset) return false;
-    if (query.trim()) {
-      const haystack = `${item.name} ${item.slug} ${item.ownerName}`.toLowerCase();
-      if (!haystack.includes(query.trim().toLowerCase())) return false;
-    }
-    return true;
-  });
+  // The live endpoint returns only id/name/slug, so no PlatformTenantVM can be
+  // built. In that case the server rows are rendered as-is instead of being
+  // filtered away by an empty list.
+  const hasTenantVms = data.tenants.length > 0;
+  const visible = hasTenantVms
+    ? data.tenants.filter((item) => {
+        if (lifecycle !== "all" && item.lifecycle !== lifecycle) return false;
+        if (preset !== "all" && item.preset !== preset) return false;
+        if (query.trim()) {
+          const haystack = `${item.name} ${item.slug} ${item.ownerName}`.toLowerCase();
+          if (!haystack.includes(query.trim().toLowerCase())) return false;
+        }
+        return true;
+      })
+    : [];
   const visibleIds = new Set(visible.map((item) => item.id));
-  const table = {
-    ...data.table,
-    rows: data.table.rows.filter((row) => visibleIds.has(row.id)),
-    total: visible.length,
-  };
+  const needle = query.trim().toLowerCase();
+  const table = hasTenantVms
+    ? {
+        ...data.table,
+        rows: data.table.rows.filter((row) => visibleIds.has(row.id)),
+        total: visible.length,
+      }
+    : {
+        ...data.table,
+        rows: data.table.rows.filter(
+          (row) => !needle || Object.values(row.cells).some((cell) => cell.text.toLowerCase().includes(needle)),
+        ),
+        total: data.table.rows.length,
+      };
 
   const openDetail = (slug: string) => {
     router.replace(`${pathname}?tenant=${slug}`, { scroll: false });

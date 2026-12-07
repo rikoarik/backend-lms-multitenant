@@ -66,4 +66,26 @@ export const ai: Catalog = {
     "Retensi percakapan dibatasi waktu; percakapan yang kedaluwarsa akan dihapus, bukan diarsipkan.",
   "AI study help stays off until consent is recorded. Consent can be withdrawn at any time.":
     "Bantuan belajar AI tetap nonaktif hingga persetujuan tercatat. Persetujuan dapat dicabut kapan saja.",
+  "Consent is managed outside this screen":
+    "Persetujuan dikelola di luar layar ini",
+  "The AI API keeps no readable conversation history, so this thread starts empty. Answers are shown from the response to the question you ask.":
+    "API AI tidak menyimpan riwayat percakapan yang dapat dibaca, jadi utas ini dimulai kosong. Jawaban ditampilkan dari respons atas pertanyaan yang Anda ajukan.",
+  "No sources listed":
+    "Tidak ada sumber terdaftar",
+  "Citations arrive with a grounded answer. The API exposes no source list here, so none are invented.":
+    "Sitasi muncul bersama jawaban yang berdasar. API tidak menyediakan daftar sumber di sini, jadi tidak ada yang dikarang.",
+  "Describe the draft you want.":
+    "Jelaskan draf yang Anda inginkan.",
+  "Quota: {remaining}.":
+    "Kuota: {remaining}.",
+  "The API returns a draft id only, so no preview can be shown here.":
+    "API hanya mengembalikan id draf, jadi pratinjau tidak dapat ditampilkan di sini.",
+  "Queue not exposed by the API":
+    "Antrean tidak disediakan oleh API",
+  "No suggestions to review":
+    "Tidak ada saran untuk ditinjau",
+  "Between 1 and 3650 days.":
+    "Antara 1 dan 3650 hari.",
+  "The AI API exposes no consent endpoint, so consent cannot be read or granted here.":
+    "API AI tidak menyediakan endpoint persetujuan, jadi persetujuan tidak dapat dibaca atau diberikan di sini.",
 };

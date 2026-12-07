@@ -1,5 +1,15 @@
+import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { AppProviders } from "@/lib/api/context";
 import { createDemoRuntime } from "@/mocks/adapter";
+import { buildSession } from "@/mocks/fixtures";
+import {
+  AIAuthoringScreen,
+  AIReviewScreen,
+  AISettingsScreen,
+  AITutorScreen,
+} from "./screens";
 
 const runtime = () => createDemoRuntime();
 
@@ -181,5 +191,29 @@ describe("FE07 exam restriction is server-derived", () => {
     });
     const after = await ports.data.get("AI-01");
     expect(after.restriction).toBe("none");
+  });
+});
+
+describe("FE07 screens render with the shared UI", () => {
+  function mount(ui: ReactNode) {
+    return render(
+      <AppProviders runtime={createDemoRuntime()} initialSession={buildSession()}>
+        {ui}
+      </AppProviders>,
+    );
+  }
+
+  it("renders the tutor, authoring, review and settings screens", async () => {
+    mount(<AITutorScreen />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Contextual tutor" })).toBeInTheDocument();
+
+    mount(<AIAuthoringScreen />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Draft assistant" })).toBeInTheDocument();
+
+    mount(<AIReviewScreen />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Suggestion queue" })).toBeInTheDocument();
+
+    mount(<AISettingsScreen />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Tenant AI configuration" })).toBeInTheDocument();
   });
 });

@@ -715,13 +715,15 @@ function HeGradesContent({ data, reload }: { data: HeGradesPayload; reload: () =
             <Field label="Reason" htmlFor="he-lock-reason" required hint="At least 8 characters." error={reasonError}>
               <Textarea id="he-lock-reason" value={reason} onChange={(event) => setReason(event.target.value)} rows={2} />
             </Field>
-            <p className={styles.muted}>
-              {t("CSV preview: {file} · {rows} rows · {issues} issue(s)", {
-                file: data.csvPreview.fileName,
-                rows: data.csvPreview.rows,
-                issues: data.csvPreview.issues,
-              })}
-            </p>
+            {data.csvPreview.fileName !== "—" ? (
+              <p className={styles.muted}>
+                {t("CSV preview: {file} · {rows} rows · {issues} issue(s)", {
+                  file: data.csvPreview.fileName,
+                  rows: data.csvPreview.rows,
+                  issues: data.csvPreview.issues,
+                })}
+              </p>
+            ) : null}
             <div className={styles.actions}>
               <Button variant="primary" onClick={lock} disabled={pending}>
                 {pending ? "Locking…" : "Lock report"}

@@ -11,7 +11,6 @@ import type {
   AssessmentSummaryVM,
   AttemptQuestionVM,
   AttemptState,
-  BranchVM,
   BrandingPayload,
   BuilderPayload,
   BuilderSectionVM,
@@ -19,7 +18,6 @@ import type {
   CalendarEventVM,
   CalendarPayload,
   ChecklistItemVM,
-  ColumnVM,
   CourseCatalogPayload,
   CourseDetailVM,
   CourseStatus,
@@ -67,9 +65,6 @@ import type {
   LearnerProgressPayload,
   LearnerResultPayload,
   LearnerResultState,
-  LearnerScopeVM,
-  LearningMutationResult,
-  LearningScopeVM,
   LessonBlockKind,
   LessonBlockVM,
   LessonOutlineVM,
@@ -106,13 +101,22 @@ import type {
   SlugCheckResult,
   StatusTone,
   TableVM,
-  TenantLifecycle,
   NotificationVM,
-  TenantScopeVM,
   TimelineEventVM,
-  UserVM,
-  WorkspaceMode,
 } from "./types";
+import {
+  getSession,
+  loadSession,
+  mutationFailure,
+  pickMembership,
+  resolveActiveSlug,
+  scopeFrom,
+  withSession,
+} from "./live/session";
+import { dateOnly, dateTimeLabel, humanize, tableOf, toneFor } from "./live/shared";
+import { mapLearnerScope, mapLearningScope } from "./live/scope";
+import { screenLoaders } from "./live/screens";
+import { actionPorts } from "./live/actions";
 import {
   ApiError,
   clearToken,
@@ -156,7 +160,6 @@ import {
   type LearningOfferingsDTO,
   type LearningScopeDTO,
   type LearningVersionDTO,
-  type MeDTO,
   type NotificationsDTO,
   type PlatformModuleDTO,
   type PlatformPlanDTO,
@@ -166,8 +169,6 @@ import {
   type TenantBrandingDTO,
   type TenantModuleDTO,
   type TenantModulesDTO,
-  type UserDTO,
-  type WorkspaceDTO,
 } from "./live/client";
 
 /**
@@ -185,56 +186,6 @@ function unavailable(method: string): never {
     `${method} is not available: this build has no approved live API connection for that area.`,
     { retryable: false },
   );
-}
-
-function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean).slice(0, 2);
-  return parts.map((part) => part[0]?.toUpperCase() ?? "").join("") || "?";
-}
-
-function mapUser(dto: UserDTO): UserVM {
-  return {
-    id: dto.id,
-    name: dto.displayName,
-    email: dto.email,
-    initials: initialsOf(dto.displayName),
-    // Provisional app defaults; recorded in ADR-003. Not tenant business data.
-    locale: "id",
-    timeZone: "Asia/Jakarta",
-    platformAccess: false,
-  };
-}
-
-function asMode(value: string): WorkspaceMode {
-  return value === "manage" || value === "teach" || value === "learn" ? value : "learn";
-}
-
-function branchStatus(status: string): BranchVM["status"] {
-  return status === "active" ? "active" : "inactive";
-}
-
-function mapMembership(dto: WorkspaceDTO, branches: BranchVM[]): MembershipVM {
-  return {
-    tenantId: dto.tenantId,
-    tenantName: dto.tenantName,
-    slug: dto.slug,
-    preset: dto.preset as PresetKey,
-    lifecycle: dto.lifecycle as TenantLifecycle,
-    roles: [dto.role as RoleKey],
-    modes: dto.modes.map(asMode),
-    branches,
-    // No branding module is implemented yet: no accent is configured and the
-    // shell inherits its default foreground. Initials are derived from the name.
-    brand: {
-      accent: null,
-      accentValid: false,
-      foreground: "",
-      logoInitials: initialsOf(dto.tenantName),
-    },
-    modules: dto.modules ?? [],
-    planName: dto.planName,
-    unreadNotifications: dto.unreadNotifications,
-  };
 }
 
 const TERMINOLOGY_LABELS: Record<string, string> = {
@@ -273,54 +224,6 @@ const MODULE_IMPACT: Record<ModuleState, string[]> = {
     "Activation is dependency-closed; enable the prerequisite first.",
   ],
 };
-
-function humanize(value: string): string {
-  return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function grantsFor(roles: RoleKey[]): TenantScopeVM["grants"] {
-  const owner = roles.includes("owner");
-  const admin = roles.includes("admin");
-  const branchAdmin = roles.includes("branch_admin");
-  const finance = roles.includes("finance");
-  return {
-    organization: owner || admin || branchAdmin,
-    roles: owner || admin,
-    billing: owner || admin || finance,
-    billingWrite: owner || finance,
-    modules: owner || admin,
-    privacy: owner || admin,
-    audit: owner || admin,
-    whiteLabel: owner,
-  };
-}
-
-/** Pick the workspace the screen asked for, else the active one, else a single membership. */
-function pickMembership(session: SessionVM, slug?: string): MembershipVM {
-  const chosen = slug
-    ? session.memberships.find((membership) => membership.slug === slug)
-    : session.memberships.find((membership) => membership.tenantId === session.activeTenantId) ??
-      (session.memberships.length === 1 ? session.memberships[0] : undefined);
-  if (!chosen) {
-    throw new PortError("not_found", "That workspace is not available to this account.", { retryable: false });
-  }
-  return chosen;
-}
-
-function scopeFrom(session: SessionVM, membership: MembershipVM): TenantScopeVM {
-  const branch = membership.branches.find((item) => item.id === session.activeBranchId);
-  return {
-    tenantName: membership.tenantName,
-    slug: membership.slug,
-    preset: membership.preset,
-    lifecycle: membership.lifecycle,
-    planName: membership.planName || "No plan assigned",
-    roleLabel: humanize(membership.roles[0] ?? "member"),
-    branchLabel: branch ? branch.name : "All branches",
-    branchScope: branch ? "single" : "all",
-    grants: grantsFor(membership.roles),
-  };
-}
 
 /** Resolve the platform accent from the design token, never a copied literal. */
 function platformAccent(): string {
@@ -620,45 +523,6 @@ function mapPlatformModules(
 // guess.
 // ---------------------------------------------------------------------------
 
-const LEARNING_TONE: Record<string, StatusTone> = {
-  draft: "neutral",
-  published: "success",
-  archived: "warning",
-  scheduled: "info",
-  active: "success",
-  full: "warning",
-  canceled: "danger",
-  closed: "neutral",
-  superseded: "neutral",
-  invited: "info",
-  waitlisted: "warning",
-  enrolled: "success",
-  withdrawn: "neutral",
-  revoked: "danger",
-  expired: "neutral",
-  ready: "success",
-  processing: "info",
-  missing: "warning",
-  quarantined: "warning",
-  empty: "neutral",
-};
-
-function toneFor(value: string): StatusTone {
-  return LEARNING_TONE[value] ?? "neutral";
-}
-
-function dateOnly(value?: string | null): string {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toISOString().slice(0, 10);
-}
-
-function dateTimeLabel(value?: string | null): string {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
-}
-
 function asLocale(value: string): Locale {
   return value === "id" ? "id" : "en";
 }
@@ -750,72 +614,6 @@ function formatDuration(seconds: number): string {
 function activeBranchLabel(session: SessionVM, membership: MembershipVM): string {
   const branch = membership.branches.find((item) => item.id === session.activeBranchId);
   return branch ? branch.name : "All permitted branches";
-}
-
-function learningGrants(roles: RoleKey[]): LearningScopeVM["grants"] {
-  const owner = roles.includes("owner");
-  const admin = roles.includes("admin");
-  const branchAdmin = roles.includes("branch_admin");
-  const instructor = roles.includes("instructor");
-  const evaluator = roles.includes("evaluator");
-  const full = owner || admin;
-  const teaching = full || branchAdmin || instructor;
-  return {
-    author: teaching,
-    publish: teaching,
-    offerings: teaching,
-    enrollments: teaching,
-    questionBank: teaching,
-    assessments: teaching,
-    assignments: teaching,
-    evaluation: teaching || evaluator,
-    grades: teaching || evaluator,
-    gradesPublish: teaching || evaluator,
-    calendar: teaching,
-    media: teaching,
-    certificates: full,
-    teach: teaching || evaluator,
-  };
-}
-
-function mapLearningScope(
-  dto: LearningScopeDTO,
-  session: SessionVM,
-  membership: MembershipVM,
-): LearningScopeVM {
-  const branch = membership.branches.find((item) => item.id === session.activeBranchId);
-  return {
-    tenantName: dto.tenantName || membership.tenantName,
-    slug: dto.slug || membership.slug,
-    preset: (dto.preset || membership.preset) as PresetKey,
-    lifecycle: (dto.lifecycle || membership.lifecycle) as TenantLifecycle,
-    roleLabel: humanize(dto.role || "member"),
-    branchLabel: branch ? branch.name : "All permitted branches",
-    branchScope: branch ? "single" : "all",
-    scopeNotice: branch
-      ? `Branch scope: ${branch.name} only. Courses, rosters and submissions from other branches are not returned, and the scope never widens your role.`
-      : undefined,
-    grants: learningGrants([dto.role as RoleKey]),
-  };
-}
-
-function mapLearnerScope(
-  dto: LearningScopeDTO,
-  session: SessionVM,
-  membership: MembershipVM,
-): LearnerScopeVM {
-  const branch = membership.branches.find((item) => item.id === session.activeBranchId);
-  return {
-    tenantName: dto.tenantName || membership.tenantName,
-    slug: dto.slug || membership.slug,
-    preset: (dto.preset || membership.preset) as PresetKey,
-    lifecycle: (dto.lifecycle || membership.lifecycle) as TenantLifecycle,
-    roleLabel: humanize(dto.role || "learner"),
-    branchLabel: branch ? branch.name : "All branches",
-    // Provisional app defaults; recorded in ADR-003. Not tenant business data.
-    locale: "id",
-    timeZone: "Asia/Jakarta",
-  };
 }
 
 const LESSON_KIND_LABEL: Record<string, string> = {
@@ -1791,25 +1589,6 @@ function questionTypeOf(kind: string): QuestionType {
 
 function difficultyOf(value: string): QuestionDifficulty {
   return value === "easy" || value === "hard" ? value : "medium";
-}
-
-function tableOf(
-  caption: string,
-  columns: ColumnVM[],
-  rows: RowVM[],
-  emptyTitle: string,
-  emptyDescription: string,
-): TableVM {
-  return {
-    caption,
-    columns,
-    rows,
-    total: rows.length,
-    page: 1,
-    pageSize: Math.max(rows.length, 1),
-    emptyTitle,
-    emptyDescription,
-  };
 }
 
 function mapQuestion(
@@ -3194,85 +2973,9 @@ function mapExportJobs(
   };
 }
 
-async function loadSession(verifiedUser?: MeDTO): Promise<SessionVM> {
-  const [me, workspaces] = await Promise.all([verifiedUser ?? liveApi.me(), liveApi.workspaces()]);
-  const memberships = await Promise.all(
-    workspaces.memberships.map(async (workspace) => {
-      const branches = await liveApi.branches(workspace.slug);
-      return mapMembership(
-        workspace,
-        branches.branches.map((branch) => ({
-          id: branch.id,
-          name: branch.name,
-          code: branch.code,
-          status: branchStatus(branch.status),
-        })),
-      );
-    }),
-  );
-  return {
-    user: mapUser(me.user),
-    memberships,
-    activeTenantId: me.workspace.activeTenantId || null,
-    activeBranchId: me.workspace.activeBranchId || "all",
-    mode: asMode(me.workspace.mode),
-  };
-}
-
-async function getSession(): Promise<SessionVM | null> {
-  const token = readToken();
-  if (!token) return null;
-
-  let me: MeDTO;
-  try {
-    me = await liveApi.me();
-  } catch (error) {
-    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-      if (readToken() === token) clearToken();
-      return null;
-    }
-    throw error;
-  }
-  return loadSession(me);
-}
-
-async function withSession<T>(fn: () => Promise<T>, fallback: string): Promise<T> {
-  try {
-    return await fn();
-  } catch (error) {
-    throw toPortError(error, fallback);
-  }
-}
-
-/** Convert a verified API failure into the action-port vocabulary, or null. */
-function mutationFailure(error: unknown, expiredMessage: string): LearningMutationResult | null {
-  if (error instanceof ApiError) {
-    if (error.status === 400) {
-      return { status: "validation_error", message: error.message, fields: [] };
-    }
-    if (error.status === 403 || error.status === 409) {
-      return { status: "blocked", message: error.message };
-    }
-    if (error.status === 401) {
-      return { status: "blocked", message: expiredMessage };
-    }
-  }
-  return null;
-}
-
 function asRfc3339(value: string): string {
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? value : parsed.toISOString();
-}
-
-/** Resolve the tenant slug for the active workspace, or a single membership. */
-async function resolveActiveSlug(): Promise<string> {
-  const [me, workspaces] = await Promise.all([liveApi.me(), liveApi.workspaces()]);
-  const active = workspaces.memberships.find((item) => item.tenantId === me.workspace.activeTenantId);
-  if (active) return active.slug;
-  const only = workspaces.memberships[0];
-  if (workspaces.memberships.length === 1 && only) return only.slug;
-  throw new PortError("denied", "Select a workspace before inviting members.", { retryable: false });
 }
 
 const livePorts: AppPorts = {
@@ -3303,6 +3006,13 @@ const livePorts: AppPorts = {
   },
   data: {
     get: async <K extends ScreenId>(screen: K, query?: ScreenQuery): Promise<ScreenPayloads[K]> => {
+      // Domain modules register their loaders in `live/screens`. A registered
+      // loader wins over the legacy inline chain below, so teams can ship a
+      // screen without editing this file.
+      const registered = screenLoaders[screen] as
+        | ((q?: ScreenQuery) => Promise<ScreenPayloads[K]>)
+        | undefined;
+      if (registered) return registered(query);
       if (screen === "AU-03") {
         const session = await withSession(loadSession, "Your workspaces could not be loaded.");
         const payload = {
@@ -4592,6 +4302,8 @@ const livePorts: AppPorts = {
       }
     },
     toggleAutomationRule: async () => unavailable("actions.toggleAutomationRule"),
+    // Domain modules registered in `live/actions` override the stubs above.
+    ...actionPorts,
   },
 };
 

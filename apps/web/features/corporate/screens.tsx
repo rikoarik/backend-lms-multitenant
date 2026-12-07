@@ -346,11 +346,7 @@ function CommunityFeedContent({
                   <div className={styles.listBody}>
                     <span className={styles.listTitle}>{post.author}</span>
                     <span className={styles.listMeta}>{t(post.body)}</span>
-                    <span className={styles.listMeta}>
-                      {post.reported
-                        ? t("{at} · {count} reactions · reported", { at: post.at, count: post.reactions })
-                        : t("{at} · {count} reactions", { at: post.at, count: post.reactions })}
-                    </span>
+                    <span className={styles.listMeta}>{post.at}</span>
                   </div>
                   <Badge tone={post.reported ? "warning" : "neutral"}>{post.reported ? "Reported" : "Visible"}</Badge>
                 </li>

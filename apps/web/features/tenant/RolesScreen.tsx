@@ -145,6 +145,11 @@ function RolesContent({ data }: { data: RolesPayload }) {
         title="Permission matrix preview"
         description="Effective grants after role and branch scope intersect. Scoped means the grant is limited to assigned branches or offerings."
       >
+        {data.matrix.areas.length === 0 ? (
+          <Alert tone="info" title="Permission matrix not provided">
+            {data.disclaimer}
+          </Alert>
+        ) : (
         <ScrollableRegion label="Permission matrix, scrollable" className={styles.matrixWrap}>
           <table className={styles.matrix}>
             <caption>{t("Permission area by role")}</caption>
@@ -180,6 +185,7 @@ function RolesContent({ data }: { data: RolesPayload }) {
             </tbody>
           </table>
         </ScrollableRegion>
+        )}
         <div className={styles.legend}>
           {data.matrix.legend.map((item) => (
             <span key={item.level} className={styles.queueMeta}>

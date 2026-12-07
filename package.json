@@ -18,6 +18,8 @@
     "guard:architecture": "node tools/guard-architecture.mjs",
     "guard:routes": "node tools/guard-routes.mjs",
     "guard:backend": "node tools/guard-backend.mjs",
+    "report:integration": "node tools/report-integration.mjs",
+    "guard:integration": "node tools/guard-integration.mjs",
     "dev": "node tools/select-runtime.mjs demo && LMS_DEMO=1 npm run tokens && LMS_DEMO=1 npm --workspace @lms/web run dev",
     "build": "node tools/select-runtime.mjs live && npm run tokens && npm --workspace @lms/web run build && node tools/check-prod-build.mjs",
     "build:demo": "node tools/select-runtime.mjs demo && LMS_DEMO=1 npm run tokens && LMS_DEMO=1 npm --workspace @lms/web run build && node tools/check-prod-build.mjs --demo",

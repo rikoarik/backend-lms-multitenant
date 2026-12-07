@@ -6,17 +6,18 @@ import { Card, PageHeader } from "@/components/ui/layout";
 import { Field, Input, SearchInput, Select, Textarea } from "@/components/ui/forms";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Alert, ErrorState, LoadingState } from "@/components/ui/states";
-import { usePorts, useScreenData } from "@/lib/api/context";
+import { useApp, usePorts, useScreenData } from "@/lib/api/context";
 import { useT } from "@/lib/i18n/provider";
 import type { MemberStatus, MemberVM, MembersPayload, TenantMutationResult } from "@/lib/api/types";
-import { NoticeList, ScopeBar, ScopeNotice, ScrollableRegion } from "./shared";
+import { DemoDataBadge, NoticeList, ScopeBar, ScopeNotice, ScrollableRegion } from "./shared";
 import styles from "./tenant.module.css";
 
-const STATUS_TONE: Record<MemberStatus, "success" | "info" | "warning" | "neutral"> = {
+const STATUS_TONE: Record<MemberStatus, "success" | "info" | "warning" | "neutral" | "danger"> = {
   active: "success",
   invited: "info",
   suspended: "warning",
   expired: "neutral",
+  revoked: "danger",
 };
 
 const STATUS_LABEL: Record<MemberStatus, string> = {
@@ -24,6 +25,7 @@ const STATUS_LABEL: Record<MemberStatus, string> = {
   invited: "Invited",
   suspended: "Suspended",
   expired: "Expired invitation",
+  revoked: "Revoked",
 };
 
 interface InviteForm {
@@ -44,6 +46,7 @@ export function MembersScreen() {
 
 function MembersContent({ data }: { data: MembersPayload }) {
   const t = useT();
+  const { isDemo } = useApp();
   const ports = usePorts();
   const [search, setSearch] = useState("");
   const [role, setRole] = useState("all");
@@ -173,7 +176,7 @@ function MembersContent({ data }: { data: MembersPayload }) {
             <span>{t("{count} active", { count: totals.active })}</span>
             <span>{t("{count} invited", { count: totals.invited })}</span>
             <span>{t("{count} suspended", { count: totals.suspended })}</span>
-            <Badge tone="neutral">Synthetic demo data</Badge>
+            <DemoDataBadge />
           </>
         }
       />
@@ -482,7 +485,11 @@ function MembersContent({ data }: { data: MembersPayload }) {
         {invite ? (
           <div className={styles.dialogForm}>
             <p className={styles.dialogNote}>
-              {t("Invitations require email verification. No email is sent and no membership is created in this demo.")}
+              {isDemo
+                ? t("Invitations require email verification. No email is sent and no membership is created in this demo.")
+                : t(
+                    "The invitation is created by the API and must be accepted by the invited address. Email delivery is not connected, so the API returns the invitation token to the caller.",
+                  )}
             </p>
             <Field label="Email address" htmlFor="invite-email" required error={inviteError("email")}>
               <Input

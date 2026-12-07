@@ -10,7 +10,7 @@ import { Alert, ErrorState, LoadingState } from "@/components/ui/states";
 import { usePorts, useScreenData } from "@/lib/api/context";
 import { useT } from "@/lib/i18n/provider";
 import type { AuditPayload, TenantMutationResult } from "@/lib/api/types";
-import { ScopeBar, ScopeNotice, StageStepper } from "./shared";
+import { DemoDataBadge, ScopeBar, ScopeNotice, StageStepper } from "./shared";
 import styles from "./tenant.module.css";
 
 const FILTER_KEYWORDS: Record<string, string[]> = {
@@ -119,7 +119,7 @@ function AuditContent({ data }: { data: AuditPayload }) {
             <Badge tone={data.supportAccess.current?.active ? "warning" : "neutral"}>
               {data.supportAccess.current?.active ? t("Support access active") : t("No support access")}
             </Badge>
-            <Badge tone="neutral">Synthetic demo data</Badge>
+            <DemoDataBadge />
           </>
         }
       />
@@ -220,7 +220,13 @@ function AuditContent({ data }: { data: AuditPayload }) {
           </Field>
         </div>
         <div className={styles.cardActions}>
-          <Button variant="primary" size="sm" loading={pending} onClick={() => void requestAccess()}>
+          <Button
+            variant="primary"
+            size="sm"
+            loading={pending}
+            disabledReason={data.supportAccess.confirmDisabledReason}
+            onClick={() => void requestAccess()}
+          >
             {t("Request access")}
           </Button>
           <Button

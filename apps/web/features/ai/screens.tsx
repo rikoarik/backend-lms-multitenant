@@ -56,39 +56,6 @@ export function AITutorScreen() {
   return <AITutorContent data={data} reload={reload} />;
 }
 
-function ConsentControl({ reload }: { reload: () => void }) {
-  const t = useT();
-  const ports = usePorts();
-  const [pending, setPending] = useState(false);
-  const [result, setResult] = useState<LearningMutationResult | null>(null);
-  const grant = async () => {
-    setPending(true);
-    setResult(null);
-    try {
-      const response = await ports.actions.updateAIConsent({ granted: true });
-      setResult(response);
-      if (response.status === "saved") reload();
-    } catch {
-      setResult({ status: "blocked", message: "Consent could not be recorded." });
-    } finally {
-      setPending(false);
-    }
-  };
-  return (
-    <div className={styles.stack}>
-      <ResultAlert result={result} />
-      <div className={styles.actions}>
-        <Button variant="primary" onClick={grant} disabled={pending}>
-          {pending ? t("Recording consent…") : t("Grant AI consent")}
-        </Button>
-      </div>
-      <p className={styles.muted}>
-        {t("Consent applies to this workspace only. A guardian can also record it from the workspace settings.")}
-      </p>
-    </div>
-  );
-}
-
 function AITutorContent({ data, reload }: { data: AITutorPayload; reload: () => void }) {
   const t = useT();
   const ports = usePorts();
@@ -102,14 +69,22 @@ function AITutorContent({ data, reload }: { data: AITutorPayload; reload: () => 
     try {
       const response = await ports.actions.sendTutorMessage({ message });
       setResult(response);
-      if (response.status === "recorded") reload();
-      setMessage("");
+      if (response.status === "recorded") {
+        setMessage("");
+        reload();
+      }
     } catch {
       setResult({ status: "blocked", message: "The message could not be recorded." });
     } finally {
       setPending(false);
     }
   };
+
+  // A blocked send means the server refused (no provider, quota, grant). The
+  // composer stays disabled and shows the server's own reason; no answer is
+  // ever rendered from this client.
+  const serverBlockedReason = result?.status === "blocked" ? result.message : undefined;
+  const disabledReason = data.composerDisabledReason ?? serverBlockedReason;
 
   return (
     <div className={styles.page}>
@@ -126,11 +101,19 @@ function AITutorContent({ data, reload }: { data: AITutorPayload; reload: () => 
           {data.restrictionReason}
         </Alert>
       ) : null}
-      {data.restriction === "consent" ? <ConsentControl reload={reload} /> : null}
+      {data.restriction === "consent" ? (
+        <Alert tone="warning" title="Consent is managed outside this screen">
+          {data.restrictionReason ??
+            "This build cannot read or record AI consent: the API exposes no consent endpoint."}
+        </Alert>
+      ) : null}
       <div className={styles.twoCol}>
         <Card title="Conversation" description={data.contextLabel}>
           {data.messages.length === 0 ? (
-            <EmptyState title="No messages yet" description="Ask a question about the lesson you have open." />
+            <EmptyState
+              title="No messages yet"
+              description="The AI API keeps no readable conversation history, so this thread starts empty. Answers are shown from the response to the question you ask."
+            />
           ) : (
             <ul className={styles.list}>
               {data.messages.map((entry) => (
@@ -156,20 +139,16 @@ function AITutorContent({ data, reload }: { data: AITutorPayload; reload: () => 
                   value={message}
                   onChange={(event) => setMessage(event.target.value)}
                   rows={3}
-                  disabled={Boolean(data.composerDisabledReason)}
+                  disabled={Boolean(disabledReason)}
                 />
               </Field>
-              {data.composerDisabledReason ? <Alert tone="warning">{data.composerDisabledReason}</Alert> : null}
+              {disabledReason ? <Alert tone="warning">{disabledReason}</Alert> : null}
               <div className={styles.actions}>
                 <Button
                   variant="primary"
                   onClick={send}
-                  disabled={pending || Boolean(data.composerDisabledReason) || !data.scope.roleLabel.toLowerCase().includes("learner")}
-                  disabledReason={
-                    !data.scope.roleLabel.toLowerCase().includes("learner")
-                      ? "Only a learner can ask the tutor. Staff can preview the panel."
-                      : undefined
-                  }
+                  disabled={pending || Boolean(disabledReason)}
+                  disabledReason={disabledReason}
                 >
                   {pending ? "Sending…" : "Send"}
                 </Button>
@@ -177,16 +156,23 @@ function AITutorContent({ data, reload }: { data: AITutorPayload; reload: () => 
             </div>
           </Card>
           <Card title="Sources" description="Only authorized content may be retrieved.">
-            <ul className={styles.list}>
-              {data.sources.map((source) => (
-                <li key={source.id} className={styles.listItem}>
-                  <div className={styles.listBody}>
-                    <span className={styles.listTitle}>{source.label}</span>
-                    <span className={styles.listMeta}>{source.snippet}</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            {data.sources.length === 0 ? (
+              <EmptyState
+                title="No sources listed"
+                description="Citations arrive with a grounded answer. The API exposes no source list here, so none are invented."
+              />
+            ) : (
+              <ul className={styles.list}>
+                {data.sources.map((source) => (
+                  <li key={source.id} className={styles.listItem}>
+                    <div className={styles.listBody}>
+                      <span className={styles.listTitle}>{source.label}</span>
+                      <span className={styles.listMeta}>{source.snippet}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Card>
         </div>
       </div>
@@ -260,6 +246,11 @@ function AIAuthoringContent({
     }
   };
 
+  // limit === 0 means "this plan publishes no cap" (the usage DTO sends null);
+  // metered authoring fails closed in that state, so the button is disabled.
+  const quotaDisabledReason =
+    data.quota.limit === 0 || data.quota.used >= data.quota.limit ? data.quota.remainingLabel : undefined;
+
   return (
     <div className={styles.page}>
       <PageHeader
@@ -283,32 +274,45 @@ function AIAuthoringContent({
                 </Select>
               </Field>
               <div className={styles.formGridWide}>
-                <Field label="Prompt" htmlFor="authoring-prompt" required hint="At least 8 characters.">
+                <Field label="Prompt" htmlFor="authoring-prompt" required hint="Describe the draft you want.">
                   <Textarea id="authoring-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={3} />
                 </Field>
               </div>
             </div>
             <p className={styles.muted}>
-              {t("Quota: {remaining}. Job progress: {progress}%.", {
+              {t("Quota: {remaining}.", {
                 remaining: t(data.quota.remainingLabel),
-                progress: data.job.progress,
               })}
             </p>
             {data.job.error ? <Alert tone="danger">{data.job.error}</Alert> : null}
             <div className={styles.actions}>
-              <Button variant="primary" onClick={run} disabled={pending}>
+              <Button
+                variant="primary"
+                onClick={run}
+                disabled={pending || Boolean(quotaDisabledReason)}
+                disabledReason={quotaDisabledReason}
+              >
                 {pending ? t("Queuing…") : t("Run draft job")}
               </Button>
             </div>
           </div>
         </Card>
         <Card title="Preview" description={data.preview ? data.preview.title : "No draft yet"}>
-          {data.preview ? <p className={styles.muted}>{data.preview.body}</p> : <p className={styles.muted}>{t("Run a job to see a read-only preview.")}</p>}
+          {data.preview ? (
+            <p className={styles.muted}>{data.preview.body}</p>
+          ) : (
+            <p className={styles.muted}>
+              {t("The API returns a draft id only, so no preview can be shown here.")}
+            </p>
+          )}
         </Card>
       </div>
       <Card title="Drafts" description={data.insertDisabledReason}>
         {data.drafts.length === 0 ? (
-          <EmptyState title="No drafts" description="A completed job produces drafts that a human can insert." />
+          <EmptyState
+            title="No drafts"
+            description={data.insertDisabledReason ?? "A completed job produces drafts that a human can insert."}
+          />
         ) : (
           <ul className={styles.list}>
             {data.drafts.map((draft) => (
@@ -392,31 +396,48 @@ function AIReviewContent({
         eyebrow="AI review"
         title="Suggestion queue"
         description={data.policy}
-        actions={<Badge tone="info">{t("{count} pending", { count: data.counts.pending })}</Badge>}
+        actions={
+          data.suggestions.length === 0 ? (
+            <Badge tone="warning">{t("Queue not exposed by the API")}</Badge>
+          ) : (
+            <Badge tone="info">{t("{count} pending", { count: data.counts.pending })}</Badge>
+          )
+        }
       />
       <ScopeBar scope={data.scope} />
       <ResultAlert result={result} />
       <div className={styles.twoCol}>
         <Card title="Suggestions">
-          <ul className={styles.list}>
-            {data.suggestions.map((suggestion) => (
-              <li key={suggestion.id} className={styles.listItem}>
-                <button
-                  type="button"
-                  className={styles.selectable}
-                  aria-current={suggestion.id === selected ? "true" : undefined}
-                  onClick={() => setSelected(suggestion.id)}
-                >
-                  <div className={styles.listBody}>
-                    <span className={styles.listTitle}>{suggestion.title}</span>
-                    <span className={styles.listMeta}>{suggestion.rationale}</span>
-                    <span className={styles.listMeta}>{suggestion.proposedChange}</span>
-                  </div>
-                  <Badge tone={suggestion.tone}>{suggestion.stateLabel}</Badge>
-                </button>
-              </li>
-            ))}
-          </ul>
+          {data.suggestions.length === 0 ? (
+            <EmptyState
+              icon="search"
+              title="No suggestions to review"
+              description={
+                data.decisionDisabledReason ??
+                "This API exposes no suggestion queue, so nothing is listed rather than a synthetic queue."
+              }
+            />
+          ) : (
+            <ul className={styles.list}>
+              {data.suggestions.map((suggestion) => (
+                <li key={suggestion.id} className={styles.listItem}>
+                  <button
+                    type="button"
+                    className={styles.selectable}
+                    aria-current={suggestion.id === selected ? "true" : undefined}
+                    onClick={() => setSelected(suggestion.id)}
+                  >
+                    <div className={styles.listBody}>
+                      <span className={styles.listTitle}>{suggestion.title}</span>
+                      <span className={styles.listMeta}>{suggestion.rationale}</span>
+                      <span className={styles.listMeta}>{suggestion.proposedChange}</span>
+                    </div>
+                    <Badge tone={suggestion.tone}>{suggestion.stateLabel}</Badge>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
         <Card title="Decision" description={data.decisionDisabledReason}>
           <div className={styles.stack}>
@@ -424,10 +445,20 @@ function AIReviewContent({
               <Textarea id="suggestion-reason" value={reason} onChange={(event) => setReason(event.target.value)} rows={3} />
             </Field>
             <div className={styles.actions}>
-              <Button variant="primary" onClick={() => decide("accept")} disabled={pending || Boolean(data.decisionDisabledReason)}>
+              <Button
+                variant="primary"
+                onClick={() => decide("accept")}
+                disabled={pending || Boolean(data.decisionDisabledReason)}
+                disabledReason={data.decisionDisabledReason}
+              >
                 Accept
               </Button>
-              <Button variant="tertiary" onClick={() => decide("reject")} disabled={pending || Boolean(data.decisionDisabledReason)}>
+              <Button
+                variant="tertiary"
+                onClick={() => decide("reject")}
+                disabled={pending || Boolean(data.decisionDisabledReason)}
+                disabledReason={data.decisionDisabledReason}
+              >
                 Reject
               </Button>
             </div>
@@ -493,7 +524,11 @@ function AISettingsContent({
         eyebrow="AI settings"
         title="Tenant AI configuration"
         description={data.policy}
-        actions={<Badge tone={data.consent.granted ? "success" : "warning"}>{data.consent.granted ? "Consent recorded" : "Consent required"}</Badge>}
+        actions={
+          <Badge tone={data.consent.granted ? "success" : "neutral"}>
+            {data.consent.granted ? "Consent recorded" : "Consent state not exposed"}
+          </Badge>
+        }
       />
       <ScopeBar scope={data.scope} />
       <ResultAlert result={result} />
@@ -516,7 +551,9 @@ function AISettingsContent({
           <Card title="Quota">
             <DefinitionList
               items={[
-                { label: "Used", value: `${data.quota.used} / ${data.quota.limit}` },
+                { label: "Used", value: String(data.quota.used) },
+                // limit === 0 means "no cap published by the plan", never a real cap of zero.
+                { label: "Limit", value: data.quota.limit > 0 ? String(data.quota.limit) : "—" },
                 { label: "Remaining", value: data.quota.remainingLabel },
                 { label: "Resets", value: data.quota.resetsAt },
               ]}
@@ -524,12 +561,12 @@ function AISettingsContent({
           </Card>
           <Card title="Retention and consent">
             <div className={styles.stack}>
-              <Field label="Retention (days)" htmlFor="ai-retention" required>
+              <Field label="Retention (days)" htmlFor="ai-retention" required hint="Between 1 and 3650 days.">
                 <Input
                   id="ai-retention"
                   type="number"
                   min={1}
-                  max={365}
+                  max={3650}
                   value={retention}
                   onChange={(event) => setRetention(Number(event.target.value))}
                 />
@@ -544,6 +581,7 @@ function AISettingsContent({
                   variant="tertiary"
                   onClick={() => save(() => ports.actions.updateAIConsent({ granted: !data.consent.granted }))}
                   disabled={pending}
+                  disabledReason="The AI API exposes no consent endpoint, so consent cannot be read or granted here."
                 >
                   {data.consent.granted ? "Withdraw consent" : "Grant consent"}
                 </Button>

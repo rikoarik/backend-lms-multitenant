@@ -268,7 +268,10 @@ export function IntegrationsScreen() {
               <div className={styles.listBody}>
                 <span className={styles.listTitle}>{t(integration.name)}</span>
                 <span className={styles.listMeta}>
-                  {t(integration.category)} · {integration.credential.masked ?? t("no credential stored")}
+                  {t(integration.category)} ·{" "}
+                  {integration.credential.state === "configured"
+                    ? t("Credential recorded")
+                    : t("no credential stored")}
                 </span>
               </div>
               <div className={styles.inline}>
@@ -378,11 +381,21 @@ export function AutomationRulesScreen() {
     result?.status === "validation_error" && result.fields.includes("reason") ? result.message : undefined;
 
   async function toggle() {
-    const outcome = await ports.actions.toggleAutomationRule({ ruleId: selectedRule, enabled, reason });
-    setResult(outcome);
-    if (outcome.status === "recorded") {
-      setReason("");
-      reload();
+    try {
+      const outcome = await ports.actions.toggleAutomationRule({ ruleId: selectedRule, enabled, reason });
+      setResult(outcome);
+      if (outcome.status === "recorded" || outcome.status === "saved") {
+        setReason("");
+        reload();
+      }
+    } catch (error) {
+      setResult({
+        status: "blocked",
+        message:
+          error instanceof Error && error.message
+            ? error.message
+            : "The rule state could not be saved.",
+      });
     }
   }
 
@@ -412,7 +425,7 @@ export function AutomationRulesScreen() {
                   <option value="paused">Paused</option>
                 </Select>
               </Field>
-              <Field label="Reason" htmlFor="automation-reason" hint="At least 8 characters. Recorded with the change." required error={reasonError}>
+              <Field label="Reason" htmlFor="automation-reason" hint="At least 8 characters." required error={reasonError}>
                 <Textarea id="automation-reason" value={reason} onChange={(event) => setReason(event.target.value)} rows={2} />
               </Field>
               <div className={styles.actions}>

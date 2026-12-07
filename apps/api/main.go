@@ -801,7 +801,11 @@ func main() {
 
 	entSvc := entApp.NewService(entInfra.NewFactory(), pool, clk, dnsResolver{})
 	entHandler := entHttp.NewHandler(entSvc, workspaceAccessor{svc: tenancySvc})
-	platformPolicy := httpauth.NewPlatformPolicy(cfg.PlatformAdminEmails)
+	// Password-only sessions cannot authorize production platform operations.
+	platformPolicy := httpauth.NewPlatformPolicy(nil)
+	if !cfg.IsProduction() {
+		platformPolicy = httpauth.NewPlatformPolicy(cfg.PlatformAdminEmails)
+	}
 
 	// WP03 media: provisional local storage + ffmpeg transcoder (ADR-005).
 	mediaStore, err := mediaStorage.NewLocal(cfg.MediaStorageDir, "")

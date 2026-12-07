@@ -139,3 +139,83 @@ All frontend-owned gaps named in `known-partials.md` were closed and retested in
 
 Every provider, payment, AI, live-media, identity, webhook-delivery, export-worker, certificate-PDF and
 deployment verification. No Go contract is approved; `runtime.live.ts` fails closed.
+
+## Backend→frontend integration (2026-12-07, in progress)
+
+The Go API is implemented through WP16 and verified (see
+`docs/backend/evidence/WAVE2-MERGE.md` and `WP16/README.md`). The web app has not
+caught up: it currently reaches a minority of the contract.
+
+Measured with `npm run report:integration` (Lead-owned, read-only):
+
+| Metric | Baseline | Target |
+| --- | ---: | ---: |
+| Screen families with a live loader | 32 / 96 | 96 (honest PARTIAL/BLOCKED allowed) |
+| `ActionPort` methods that are live | 31 / 62 | 62 |
+| OpenAPI operations referenced by the web client | 73 / 257 | ≥ 200 |
+
+### How the live adapter is now structured
+
+`runtime.live.ts` is the lead-owned composition root. Domain code lives in
+per-team modules so teams never edit the same file:
+
+```
+apps/web/lib/api/live/
+  shared.ts        # pure formatters (humanize, toneFor, tableOf, …)
+  session.ts       # getSession, pickMembership, withSession, mutationFailure
+  scope.ts         # mapLearningScope, mapLearnerScope, learningGrants
+  screens/index.ts # loader registry (merges modules/*)
+  actions/index.ts # action registry  (merges modules/*)
+  modules/
+    tenant.ts        + tenant.client.ts        (TN, PL)
+    sectors.ts       + sectors.client.ts       (SC, HE)
+    corporate.ts     + corporate.client.ts     (CP, CM)
+    commerce.ts      + commerce.client.ts      (CO, LV)
+    ai.ts            + ai.client.ts            (AI)
+    integrations.ts  + integrations.client.ts  (IN, AT)
+```
+
+Each `*.client.ts` owns its DTOs and calls, so `live/client.ts` stays stable.
+`data.get` consults `screenLoaders` before its legacy inline chain; `actions`
+spreads `actionPorts` over the stubs.
+
+### Reference implementation
+
+`SC-01` (school academic) is the template: loader in `modules/sectors.ts`,
+DTOs in `modules/sectors.client.ts`, and four tests in `modules/sectors.test.ts`
+that assert the exact API path, the mapped server values, a missing field
+rendering as `—`, and fail-closed behaviour without a session.
+
+Evidence: `docs/backend/evidence/INTEGRATION/lead/SC-01.md`.
+
+### Still NOT_RUN
+
+- No integration test has run against the real Go API + PostgreSQL from the web
+  client. The adapters are proven against stubbed contract payloads only.
+- Payment, AI provider, RTC, CSV/notification sinks and export workers remain
+  fail-closed by design until their G1 decisions.
+
+### Integration outcome (2026-12-07)
+
+| Metric | Baseline | Now |
+| --- | ---: | ---: |
+| Screen families with a live loader | 32 / 96 | **89 / 96 (93%)** |
+| `ActionPort` methods that are live | 31 / 62 | **55 / 62 (89%)** |
+| OpenAPI operations referenced by the web client | 73 / 257 | **101 / 257** |
+
+Verified with `npm run report:integration`.
+
+The 7 remaining screens and 7 remaining actions are **BLOCKED by missing
+backend endpoints**, not unfinished work:
+
+- ON-01 marketing (public plan catalog), ON-03 assisted onboarding,
+  ON-04 activation checklist
+- TN-11 / PL-08 white-label request+build pipeline
+- PL-07 platform support (tickets are tenant-scoped only)
+- PL-09 platform settings (provider config)
+- Actions: `verifyMfa`, `updatePreferences`, `revokeSession`,
+  `requestAccountDeletion`, `declineInvitation`, `toggleChecklistItem`,
+  `importMembers`
+
+Full merge evidence: `docs/backend/evidence/INTEGRATION/lead/MERGE.md` and
+`docs/backend/evidence/INTEGRATION/lead/SC-01.md`.

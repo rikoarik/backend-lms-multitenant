@@ -6,7 +6,7 @@ import { Alert, ErrorState, LoadingState } from "@/components/ui/states";
 import { useScreenData } from "@/lib/api/context";
 import { useT } from "@/lib/i18n/provider";
 import type { WhiteLabelPayload } from "@/lib/api/types";
-import { ScopeBar, ScopeNotice, ScrollableRegion, StageStepper } from "./shared";
+import { DemoDataBadge, ScopeBar, ScopeNotice, ScrollableRegion, StageStepper } from "./shared";
 import styles from "./tenant.module.css";
 
 export function WhiteLabelScreen() {
@@ -42,7 +42,7 @@ function WhiteLabelContent({ data }: { data: WhiteLabelPayload }) {
           <>
             <Badge tone={released ? "success" : "info"}>{data.request.statusLabel}</Badge>
             <span>{t("Updated {date}", { date: data.request.updatedAt })}</span>
-            <Badge tone="neutral">Synthetic demo data</Badge>
+            <DemoDataBadge />
           </>
         }
       />

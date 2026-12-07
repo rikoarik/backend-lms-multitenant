@@ -208,23 +208,32 @@ func (s *Service) ListCourses(ctx context.Context, actor authn.Actor, access Wor
 	if err := s.ensureLearning(ctx, actor, access); err != nil {
 		return nil, err
 	}
-	var out []CourseView
+	var courses []domain.Course
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
-		courses, err := s.repos.For(exec).Courses().List(ctx, access.TenantID, branchID)
-		if err != nil {
-			return err
-		}
-		out = make([]CourseView, 0, len(courses))
-		for _, c := range courses {
-			view := CourseView{Course: c}
-			if c.OwnerUserID != nil {
-				view.OwnerName = s.displayName(ctx, access.TenantID, *c.OwnerUserID)
-			}
-			out = append(out, view)
-		}
-		return nil
+		var err error
+		courses, err = s.repos.For(exec).Courses().List(ctx, access.TenantID, branchID)
+		return err
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	// The user directory opens its own tenant-scoped transaction.
+	ownerNames := make(map[uuid.UUID]string)
+	views := make([]CourseView, 0, len(courses))
+	for _, course := range courses {
+		view := CourseView{Course: course}
+		if course.OwnerUserID != nil {
+			id := *course.OwnerUserID
+			name, found := ownerNames[id]
+			if !found {
+				name = s.displayName(ctx, access.TenantID, id)
+				ownerNames[id] = name
+			}
+			view.OwnerName = name
+		}
+		views = append(views, view)
+	}
+	return views, nil
 }
 
 // GetCourse returns one course with its working draft.

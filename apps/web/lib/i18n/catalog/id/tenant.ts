@@ -723,4 +723,16 @@ export const tenant: Catalog = {
   "Create class": "Buat kelas",
   "Publishing new content is restricted while billing is past due.":
     "Penerbitan konten baru dibatasi selama tagihan lewat jatuh tempo.",
+  "{used} active branches · plan limit not returned by the API":
+    "{used} cabang aktif · batas paket tidak dikembalikan oleh API",
+  "Branch records come from the workspace API. Capacity and department counts are not part of the branch projection.":
+    "Data cabang berasal dari API ruang kerja. Kapasitas dan jumlah departemen bukan bagian dari proyeksi cabang.",
+  "Not returned by the API":
+    "Tidak dikembalikan oleh API",
+  "The API stores the branch code, name and time zone. Capacity and status are not part of branch creation and are not sent.":
+    "API menyimpan kode, nama, dan zona waktu cabang. Kapasitas dan status bukan bagian dari pembuatan cabang dan tidak dikirim.",
+  "The invitation is created by the API and must be accepted by the invited address. Email delivery is not connected, so the API returns the invitation token to the caller.":
+    "Undangan dibuat oleh API dan harus diterima oleh alamat yang diundang. Pengiriman email belum terhubung, jadi API mengembalikan token undangan kepada pemanggil.",
+  "Permission matrix not provided":
+    "Matriks izin tidak disediakan",
 };

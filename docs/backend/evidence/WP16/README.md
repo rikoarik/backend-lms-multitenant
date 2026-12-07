@@ -8,6 +8,11 @@ an existing provisional module route; nothing was wired in
 `apps/api/main.go`, the OpenAPI contract is untouched, and no migration
 `000019` was needed (no new business tables).
 
+See [production-readiness follow-up](production-readiness-follow-up.md) for later
+checks against a fresh PostgreSQL cluster, recovery and HTTP load measurements,
+the Go security update, and the current production blockers. The results below
+describe the original run.
+
 ## How to rerun (lead)
 
 ```bash

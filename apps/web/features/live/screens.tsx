@@ -152,7 +152,7 @@ function LiveLobbyContent({ data }: { data: LiveLobbyPayload }) {
       <PageHeader eyebrow="Live lobby" title={data.session.title} description={data.session.scheduleLabel} />
       <ScopeBar scope={data.scope} />
       <div className={styles.twoCol}>
-        <Card title="Device and permission check" description="This demo never requests a camera or microphone.">
+        <Card title="Device and permission check" description="This build never requests a camera or microphone.">
           <ul className={styles.list}>
             {data.checks.map((check) => (
               <li key={check.id} className={styles.listItem}>
@@ -198,6 +198,11 @@ function LiveLobbyContent({ data }: { data: LiveLobbyPayload }) {
           ))}
         </ul>
       </Card>
+      {data.notices.map((notice) => (
+        <Alert key={notice.id} tone={notice.tone} title={notice.title}>
+          {notice.description}
+        </Alert>
+      ))}
     </div>
   );
 }
@@ -302,6 +307,11 @@ function LiveRoomContent({ data }: { data: LiveRoomPayload }) {
           </Card>
         </div>
       </div>
+      {data.notices.map((notice) => (
+        <Alert key={notice.id} tone={notice.tone} title={notice.title}>
+          {notice.description}
+        </Alert>
+      ))}
     </div>
   );
 }
@@ -431,6 +441,7 @@ function LiveReviewContent({
       <div className={styles.twoCol}>
         <Card title="Correct attendance" description="The original row stays in history.">
           <div className={styles.stack}>
+            
             <Field label="Participant" htmlFor="attendance-id">
               <Select
                 id="attendance-id"
@@ -484,6 +495,11 @@ function LiveReviewContent({
           </Card>
         </div>
       </div>
+      {data.notices.map((notice) => (
+        <Alert key={notice.id} tone={notice.tone} title={notice.title}>
+          {notice.description}
+        </Alert>
+      ))}
     </div>
   );
 }
@@ -535,6 +551,11 @@ function LiveReplayContent({ data }: { data: LiveReplayPayload }) {
           </ul>
         )}
       </Card>
+      {data.notices.map((notice) => (
+        <Alert key={notice.id} tone={notice.tone} title={notice.title}>
+          {notice.description}
+        </Alert>
+      ))}
     </div>
   );
 }
