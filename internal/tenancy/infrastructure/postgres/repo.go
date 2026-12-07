@@ -29,6 +29,7 @@ func (r *repos) Tenants() tenancyApp.TenantRepo         { return &TenantRepo{exe
 func (r *repos) Memberships() tenancyApp.MembershipRepo { return &MembershipRepo{exec: r.exec} }
 func (r *repos) Invitations() tenancyApp.InvitationRepo { return &InvitationRepo{exec: r.exec} }
 func (r *repos) Branches() tenancyApp.BranchRepo        { return &BranchRepo{exec: r.exec} }
+func (r *repos) WhiteLabel() tenancyApp.WhiteLabelRepo  { return &WhiteLabelRepo{exec: r.exec} }
 func (r *repos) Outbox() tenancyApp.OutboxPublisher     { return &Publisher{exec: r.exec} }
 
 // TenantRepo pgx impl.

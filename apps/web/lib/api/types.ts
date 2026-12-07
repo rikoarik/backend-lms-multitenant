@@ -872,6 +872,7 @@ export interface AuditPayload {
 }
 
 export type WhiteLabelStatus =
+  | "draft"
   | "requested"
   | "review"
   | "quoted"
@@ -2028,10 +2029,23 @@ export interface InviteMemberInput {
   message?: string;
 }
 
+export interface ImportMemberRowInput {
+  name?: string;
+  email: string;
+  role: string;
+  /** CSV branch value. The API rejects it: an invitation carries no branch. */
+  branch?: string;
+}
+
 export interface ImportMembersInput {
   fileName: string;
   validRows: number;
   skippedRows: number;
+  /**
+   * Parsed CSV rows exactly as previewed. Absent when the client has no file to
+   * send yet, in which case the action reports that instead of posting counts.
+   */
+  rows?: ImportMemberRowInput[];
 }
 
 export interface BrandingInput {

@@ -42,6 +42,7 @@ func (f *fakeTenantRepo) Update(context.Context, *tenancyDomain.Tenant) error { 
 
 type fakeMembershipRepo struct {
 	find func(ctx context.Context, tenantID, userID uuid.UUID) (*tenancyDomain.Membership, error)
+	list []tenancyDomain.Member
 }
 
 func (f *fakeMembershipRepo) FindByID(context.Context, uuid.UUID) (*tenancyDomain.Membership, error) {
@@ -58,11 +59,13 @@ func (f *fakeMembershipRepo) ListByUser(context.Context, uuid.UUID) ([]tenancyDo
 	return nil, nil
 }
 func (f *fakeMembershipRepo) ListByTenant(context.Context, uuid.UUID) ([]tenancyDomain.Member, error) {
-	return nil, nil
+	return f.list, nil
 }
 
 type fakeInvitationRepo struct {
-	find func(ctx context.Context, hash string) (*tenancyDomain.Invitation, error)
+	find    func(ctx context.Context, hash string) (*tenancyDomain.Invitation, error)
+	list    []tenancyDomain.Invitation
+	created []*tenancyDomain.Invitation
 }
 
 func (f *fakeInvitationRepo) FindByTokenHash(ctx context.Context, hash string) (*tenancyDomain.Invitation, error) {
@@ -75,9 +78,12 @@ func (f *fakeInvitationRepo) FindByID(context.Context, uuid.UUID) (*tenancyDomai
 	return nil, apperror.New(apperror.CodeNotFound, "invitation not found")
 }
 func (f *fakeInvitationRepo) ListByTenant(context.Context, uuid.UUID) ([]tenancyDomain.Invitation, error) {
-	return nil, nil
+	return f.list, nil
 }
-func (f *fakeInvitationRepo) Create(context.Context, *tenancyDomain.Invitation) error  { return nil }
+func (f *fakeInvitationRepo) Create(_ context.Context, inv *tenancyDomain.Invitation) error {
+	f.created = append(f.created, inv)
+	return nil
+}
 func (f *fakeInvitationRepo) MarkAccepted(context.Context, uuid.UUID, time.Time) error { return nil }
 
 type fakeBranchRepo struct{}
@@ -102,17 +108,41 @@ func (fakeOutbox) PublishMemberJoined(context.Context, uuid.UUID, uuid.UUID, str
 	return nil
 }
 
+type fakeWhiteLabelRepo struct {
+	latest  *tenancyDomain.WhiteLabelRequest
+	created []*tenancyDomain.WhiteLabelRequest
+}
+
+func (f *fakeWhiteLabelRepo) FindLatestByTenant(context.Context, uuid.UUID) (*tenancyDomain.WhiteLabelRequest, error) {
+	if f.latest != nil {
+		return f.latest, nil
+	}
+	return nil, apperror.New(apperror.CodeNotFound, "white-label request not found")
+}
+
+func (f *fakeWhiteLabelRepo) Create(_ context.Context, req *tenancyDomain.WhiteLabelRequest) error {
+	f.created = append(f.created, req)
+	return nil
+}
+
 type fakeRepos struct {
 	tenants     *fakeTenantRepo
 	memberships *fakeMembershipRepo
 	invitations *fakeInvitationRepo
+	whiteLabel  *fakeWhiteLabelRepo
 }
 
 func (f fakeRepos) Tenants() TenantRepo         { return f.tenants }
 func (f fakeRepos) Memberships() MembershipRepo { return f.memberships }
 func (f fakeRepos) Invitations() InvitationRepo { return f.invitations }
 func (f fakeRepos) Branches() BranchRepo        { return fakeBranchRepo{} }
-func (f fakeRepos) Outbox() OutboxPublisher     { return fakeOutbox{} }
+func (f fakeRepos) WhiteLabel() WhiteLabelRepo {
+	if f.whiteLabel != nil {
+		return f.whiteLabel
+	}
+	return &fakeWhiteLabelRepo{}
+}
+func (f fakeRepos) Outbox() OutboxPublisher { return fakeOutbox{} }
 
 type fakeFactory struct{ repos fakeRepos }
 
@@ -123,8 +153,15 @@ type fixedClock struct{ at time.Time }
 func (c fixedClock) Now() time.Time { return c.at }
 
 func newService(tenants *fakeTenantRepo, memberships *fakeMembershipRepo, invitations *fakeInvitationRepo) (*TenantService, *fakeTransactor) {
+	return newServiceWithWhiteLabel(tenants, memberships, invitations, &fakeWhiteLabelRepo{})
+}
+
+func newServiceWithWhiteLabel(
+	tenants *fakeTenantRepo, memberships *fakeMembershipRepo,
+	invitations *fakeInvitationRepo, whiteLabel *fakeWhiteLabelRepo,
+) (*TenantService, *fakeTransactor) {
 	tx := &fakeTransactor{}
-	repos := fakeRepos{tenants: tenants, memberships: memberships, invitations: invitations}
+	repos := fakeRepos{tenants: tenants, memberships: memberships, invitations: invitations, whiteLabel: whiteLabel}
 	return NewTenantService(fakeFactory{repos: repos}, tx, fixedClock{at: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}, nil), tx
 }
 

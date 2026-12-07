@@ -62,6 +62,8 @@ import type {
   TenantMutationResult,
   TenantOverviewPayload,
   UsagePayload,
+  WhiteLabelPayload,
+  WhiteLabelStatus,
 } from "../../types";
 
 const UNKNOWN = "—";
@@ -142,6 +144,58 @@ function branchTableOf(branches: BranchRecordVM[]) {
     "No branches yet",
     "Create the first branch before inviting members.",
   );
+}
+
+// ---------------------------------------------------------------------------
+// TN-11 — white-label request mapping
+// ---------------------------------------------------------------------------
+
+/**
+ * The tenant contract uses `in_review`; the view model keeps its historical
+ * `review` value. An unknown status is a contract break, never a guess.
+ */
+const WHITE_LABEL_STATUS: Record<string, WhiteLabelStatus> = {
+  draft: "draft",
+  requested: "requested",
+  in_review: "review",
+  approved: "approved",
+  rejected: "rejected",
+  withdrawn: "withdrawn",
+};
+
+/** Steps are derived from the recorded status; no build stage is ever implied. */
+function whiteLabelSteps(
+  status: WhiteLabelStatus,
+  decisionNote: string,
+): WhiteLabelPayload["steps"] {
+  const stage = (
+    requested: "done" | "active" | "pending" | "blocked",
+    review: "done" | "active" | "pending" | "blocked",
+    decision: "done" | "active" | "pending" | "blocked",
+  ): WhiteLabelPayload["steps"] => [
+    { id: "requested", label: "Request submitted", state: requested },
+    { id: "review", label: "Platform review", state: review },
+    {
+      id: "decision",
+      label: "Platform decision",
+      state: decision,
+      detail: decisionNote ? decisionNote : undefined,
+    },
+  ];
+  switch (status) {
+    case "draft":
+      return stage("pending", "pending", "pending");
+    case "requested":
+      return stage("done", "active", "pending");
+    case "review":
+      return stage("done", "active", "pending");
+    case "approved":
+      return stage("done", "done", "done");
+    case "rejected":
+      return stage("done", "done", "blocked");
+    default:
+      return stage("pending", "pending", "pending");
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -469,7 +523,7 @@ export const loaders: ScreenLoaderMap = {
           ? undefined
           : "Inviting members requires organization administration.",
         importDisabledReason:
-          "Bulk import has no API endpoint; invite members individually and nothing is uploaded here.",
+          "CSV preview is not wired in this build: no file is parsed in the browser, so the preview is empty and no row is sent. POST /members/import accepts parsed rows and reports each one.",
         suspendDisabledReason: "Suspending a member has no API endpoint yet.",
         note: "Roles and status come from GET /members. The endpoint returns no branch assignment or last-active time, so both are shown as —.",
       };
@@ -858,6 +912,97 @@ export const loaders: ScreenLoaderMap = {
       };
       return payload satisfies ScreenPayloads["TN-10"];
     }, "The audit trail could not be loaded."),
+
+  // -------------------------------------------------------------------------
+  // TN-11 — white-label request (request record only; no build pipeline)
+  // -------------------------------------------------------------------------
+  "TN-11": (query) =>
+    withSession(async () => {
+      const session = await getSession();
+      if (!session) {
+        throw new PortError("unavailable", "Sign in to load the white-label request.", { retryable: false });
+      }
+      const membership = pickMembership(session, query?.tenantSlug);
+      const dto = await tenantApi.whiteLabel(membership.slug);
+      const scope = scopeFrom(session, membership);
+      const request = dto.request;
+      let status: WhiteLabelStatus = "draft";
+      if (request) {
+        const mapped = WHITE_LABEL_STATUS[request.status];
+        if (!mapped) {
+          throw new PortError(
+            "unavailable",
+            `The API returned an unrecognised white-label status (${request.status}); this screen will not guess what it means.`,
+            { retryable: false },
+          );
+        }
+        status = mapped;
+      }
+      const statusLabel = request ? dash(request.statusLabel) : "No request submitted";
+      const steps = whiteLabelSteps(status, request?.decisionNote ?? "");
+
+      const payload: WhiteLabelPayload = {
+        scope,
+        request: {
+          // The API returns null until a submission exists; the screen renders
+          // that as a draft state with no id rather than inventing a record.
+          id: request ? request.id : UNKNOWN,
+          packageName: request ? dash(request.packageName) : UNKNOWN,
+          status,
+          statusLabel,
+          submittedAt: request?.submittedAt ? dateOnly(request.submittedAt) : UNKNOWN,
+          updatedAt: request ? dateOnly(request.updatedAt) : UNKNOWN,
+          owner: request ? dash(request.submittedBy) : UNKNOWN,
+        },
+        steps,
+        config: {
+          appName: request ? dash(request.appName) : UNKNOWN,
+          bundleId: request ? dash(request.bundleId) : UNKNOWN,
+          domain: request?.domain ? request.domain : UNKNOWN,
+          themeAccent: request?.themeAccent ?? null,
+          icon: {
+            label: "App icon",
+            value: request?.iconRef ? request.iconRef : UNKNOWN,
+            status: request?.iconRef ? "received" : "pending",
+            note:
+              "The icon reference is stored with the request. Upload validation and maskable variants need the media pipeline.",
+          },
+          storeMetadata: [
+            {
+              label: "Store metadata",
+              value: "Not collected: this build has no store-metadata endpoint. Store review happens outside Dexotic.",
+              state: "pending",
+            },
+          ],
+          fieldsDisabledReason:
+            "Configuration is read-only: no white-label configuration endpoint exists in this build, so a submitted request keeps the values it was created with.",
+        },
+        // No build, signing or store queue exists; an empty queue is the truth.
+        queue: [],
+        approval: {
+          note: request
+            ? `Recorded request state: ${statusLabel}. Entitlement review and any decision belong to the platform operator.`
+            : "No white-label request has been submitted for this workspace.",
+          disclaimer:
+            "Store approval is not promised. Review timelines, policy decisions and outcomes belong to Apple and Google, not to Dexotic.",
+          storePolicyNote:
+            "Each store validates its own metadata, privacy answers and purchase policy. A successful build is not an approval.",
+        },
+        // The screen has no request form wired to the endpoint, so the button
+        // stays disabled with the server's own reason instead of pretending.
+        requestDisabledReason: dto.submitAllowed
+          ? "Submitting from this screen is not wired in this build. The reviewed API records a request; this form does not send one."
+          : dash(dto.submitBlockedReason) || "A new request cannot be submitted in the current state.",
+        configDisabledReason:
+          "No white-label configuration endpoint exists in this build; values come from the recorded request.",
+        limitations: [
+          "No store credentials, signing service or build pipeline is connected; this screen records a request only.",
+          "No tenant-specific fork is created: eligible screens share one codebase and the same backend contracts.",
+          "Universal web and mobile access remain available if a store rejects a package.",
+        ],
+      };
+      return payload satisfies ScreenPayloads["TN-11"];
+    }, "The white-label request could not be loaded."),
 
   // -------------------------------------------------------------------------
   // PL-01 — platform overview (tenant refs + security incidents only)
@@ -1261,6 +1406,58 @@ export const actions: Partial<ActionPort> = {
       const failure = mutationFailure(error, "Your session expired; sign in again.");
       if (failure) return { status: "error", message: failure.message };
       throw toPortError(error, "The export request could not be created.");
+    }
+  },
+
+  /**
+   * POST /tenants/{slug}/members/import — one invitation per valid CSV row with
+   * a per-row report. The action refuses to post row counts: without parsed rows
+   * the server would record nothing, so that is reported instead of faked.
+   */
+  importMembers: async (input) => {
+    try {
+      const session = await getSession();
+      if (!session) {
+        return { status: "blocked", message: "Your session expired; sign in again." };
+      }
+      const rows = (input.rows ?? []).map((row) => ({
+        name: row.name?.trim() ? row.name.trim() : undefined,
+        email: row.email,
+        role: row.role,
+        branch: row.branch?.trim() ? row.branch.trim() : undefined,
+      }));
+      if (rows.length === 0) {
+        return {
+          status: "validation_error",
+          message:
+            "No CSV rows reached the server: this build does not parse the file, so the preview is empty. Nothing was imported.",
+          fields: ["file"],
+        };
+      }
+      const membership = pickMembership(session);
+      const result = await tenantApi.importMembers(membership.slug, {
+        fileName: input.fileName || "members.csv",
+        rows,
+      });
+      const { created, skipped, failed, total } = result.summary;
+      const detail = result.results
+        .filter((row) => row.status !== "created")
+        .slice(0, 3)
+        .map((row) => `row ${row.row} (${row.email || "no email"}): ${row.message}`)
+        .join("; ");
+      const message =
+        `${created} of ${total} row${total === 1 ? "" : "s"} recorded as pending invitations, ` +
+        `${skipped} skipped, ${failed} failed.` +
+        (detail ? ` ${detail}.` : "") +
+        " No email was sent: the mail provider is not connected.";
+      if (created === 0) {
+        return { status: "validation_error", message, fields: [] };
+      }
+      return { status: "queued", message };
+    } catch (error) {
+      const failure = tenantFailure(error, "Your session expired; sign in again.");
+      if (failure) return failure;
+      throw toPortError(error, "The member import could not be completed.");
     }
   },
 };
