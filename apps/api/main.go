@@ -787,7 +787,7 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	pool, err := db.Connect(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {
 		log.Fatalf("database: %v", err)
 	}
@@ -1017,7 +1017,16 @@ func main() {
 		})
 	})
 
-	srv := &http.Server{Addr: cfg.APIAddr, Handler: r, ReadHeaderTimeout: 10 * time.Second}
+	// ReadHeaderTimeout bounds a slowloris header. IdleTimeout releases
+	// keep-alive connections that a 500-session pilot would otherwise pin open
+	// indefinitely. WriteTimeout is deliberately unset: media endpoints stream
+	// large bodies, and a global write deadline would truncate them.
+	srv := &http.Server{
+		Addr:              cfg.APIAddr,
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
 
 	go func() {
 		log.Printf("api listening addr=%s env=%s version=%s", cfg.APIAddr, cfg.Env, Version)

@@ -94,6 +94,10 @@ type UserRef struct {
 type UserDirectory interface {
 	LookupByEmail(ctx context.Context, tenantID uuid.UUID, email string) (*UserRef, error)
 	LookupByID(ctx context.Context, tenantID, id uuid.UUID) (*UserRef, error)
+	// LookupByIDs resolves many identities in one round trip. Read paths use
+	// it after their own transaction closes so a request never holds one
+	// connection while waiting for another.
+	LookupByIDs(ctx context.Context, tenantID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]UserRef, error)
 }
 
 // ModuleGate answers whether the tenant's effective entitlements include the

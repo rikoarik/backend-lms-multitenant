@@ -134,6 +134,9 @@ function collectClientPaths(content) {
     let value = String(raw);
     // Expand `${helper(...)}` using the helper's own path prefix.
     value = value.replace(/\$\{(\w+)\([^)]*\)\}/g, (whole, name) => prefixes.get(name) ?? whole);
+    // A bare `${query}` / `${x}` interpolation is a query-string tail, not a
+    // path segment — drop it so the path shape still matches the contract.
+    value = value.replace(/\$\{\w+\}/g, "");
     for (const candidate of [value, normalise(value)]) {
       if (candidate.startsWith("/")) resolved.add(candidate);
     }

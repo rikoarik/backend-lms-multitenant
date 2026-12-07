@@ -217,19 +217,17 @@ func (s *Service) ListCourses(ctx context.Context, actor authn.Actor, access Wor
 	if err != nil {
 		return nil, err
 	}
-	// The user directory opens its own tenant-scoped transaction.
-	ownerNames := make(map[uuid.UUID]string)
+	// Resolve every owner in one round trip after the read transaction closed.
+	ownerIDs := make([]*uuid.UUID, 0, len(courses))
+	for i := range courses {
+		ownerIDs = append(ownerIDs, courses[i].OwnerUserID)
+	}
+	ownerNames := s.displayNames(ctx, access.TenantID, distinctIDs(ownerIDs...))
 	views := make([]CourseView, 0, len(courses))
 	for _, course := range courses {
 		view := CourseView{Course: course}
 		if course.OwnerUserID != nil {
-			id := *course.OwnerUserID
-			name, found := ownerNames[id]
-			if !found {
-				name = s.displayName(ctx, access.TenantID, id)
-				ownerNames[id] = name
-			}
-			view.OwnerName = name
+			view.OwnerName = ownerNames[*course.OwnerUserID]
 		}
 		views = append(views, view)
 	}
@@ -242,6 +240,7 @@ func (s *Service) GetCourse(ctx context.Context, actor authn.Actor, access Works
 		return CourseView{}, err
 	}
 	var out CourseView
+	var ownerID *uuid.UUID
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		c, err := s.repos.For(exec).Courses().Get(ctx, access.TenantID, courseID)
 		if err != nil {
@@ -249,12 +248,16 @@ func (s *Service) GetCourse(ctx context.Context, actor authn.Actor, access Works
 		}
 		c.SectionCount, c.LessonCount = domain.CountContent(c.Sections)
 		out = CourseView{Course: *c}
-		if c.OwnerUserID != nil {
-			out.OwnerName = s.displayName(ctx, access.TenantID, *c.OwnerUserID)
-		}
+		ownerID = c.OwnerUserID
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return CourseView{}, err
+	}
+	if ownerID != nil {
+		out.OwnerName = s.displayNames(ctx, access.TenantID, distinctIDs(ownerID))[*ownerID]
+	}
+	return out, nil
 }
 
 // CreateCourse creates an empty draft owned by the author.
@@ -312,6 +315,7 @@ func (s *Service) SaveDraft(ctx context.Context, actor authn.Actor, access Works
 		return CourseView{}, err
 	}
 	var out CourseView
+	var ownerID *uuid.UUID
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
 		c, err := repos.Courses().Get(ctx, access.TenantID, courseID)
@@ -348,12 +352,16 @@ func (s *Service) SaveDraft(ctx context.Context, actor authn.Actor, access Works
 		c.Sections = sections
 		c.SectionCount, c.LessonCount = domain.CountContent(sections)
 		out = CourseView{Course: *c}
-		if c.OwnerUserID != nil {
-			out.OwnerName = s.displayName(ctx, access.TenantID, *c.OwnerUserID)
-		}
+		ownerID = c.OwnerUserID
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return CourseView{}, err
+	}
+	if ownerID != nil {
+		out.OwnerName = s.displayNames(ctx, access.TenantID, distinctIDs(ownerID))[*ownerID]
+	}
+	return out, nil
 }
 
 // Publish freezes the draft into a new immutable version.
@@ -449,6 +457,8 @@ func (s *Service) Versions(ctx context.Context, actor authn.Actor, access Worksp
 	}
 	var course CourseView
 	var versions []VersionView
+	var ownerID *uuid.UUID
+	var authorIDs []*uuid.UUID
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
 		c, err := repos.Courses().Get(ctx, access.TenantID, courseID)
@@ -457,23 +467,32 @@ func (s *Service) Versions(ctx context.Context, actor authn.Actor, access Worksp
 		}
 		c.SectionCount, c.LessonCount = domain.CountContent(c.Sections)
 		course = CourseView{Course: *c}
-		if c.OwnerUserID != nil {
-			course.OwnerName = s.displayName(ctx, access.TenantID, *c.OwnerUserID)
-		}
+		ownerID = c.OwnerUserID
 		list, err := repos.Versions().ListForCourse(ctx, access.TenantID, courseID)
 		if err != nil {
 			return err
 		}
 		for _, v := range list {
-			view := VersionView{Version: v}
-			if v.AuthorUserID != nil {
-				view.AuthorName = s.displayName(ctx, access.TenantID, *v.AuthorUserID)
-			}
-			versions = append(versions, view)
+			versions = append(versions, VersionView{Version: v})
+			authorIDs = append(authorIDs, v.AuthorUserID)
 		}
 		return nil
 	})
-	return course, versions, err
+	if err != nil {
+		return CourseView{}, nil, err
+	}
+	// One batch lookup covers the owner and every version author.
+	allIDs := append([]*uuid.UUID{ownerID}, authorIDs...)
+	names := s.displayNames(ctx, access.TenantID, distinctIDs(allIDs...))
+	if ownerID != nil {
+		course.OwnerName = names[*ownerID]
+	}
+	for i := range versions {
+		if versions[i].Version.AuthorUserID != nil {
+			versions[i].AuthorName = names[*versions[i].Version.AuthorUserID]
+		}
+	}
+	return course, versions, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -625,6 +644,7 @@ func (s *Service) Enrollments(ctx context.Context, actor authn.Actor, access Wor
 	}
 	var offering OfferingView
 	var out []EnrollmentView
+	var learnerIDs []*uuid.UUID
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
 		o, err := repos.Offerings().Get(ctx, access.TenantID, offeringID)
@@ -649,15 +669,22 @@ func (s *Service) Enrollments(ctx context.Context, actor authn.Actor, access Wor
 		}
 		out = make([]EnrollmentView, 0, len(list))
 		for _, e := range list {
-			view := EnrollmentView{Enrollment: e}
-			if e.LearnerUserID != nil {
-				view.LearnerName = s.displayName(ctx, access.TenantID, *e.LearnerUserID)
-			}
-			out = append(out, view)
+			out = append(out, EnrollmentView{Enrollment: e})
+			learnerIDs = append(learnerIDs, e.LearnerUserID)
 		}
 		return nil
 	})
-	return offering, out, err
+	if err != nil {
+		return OfferingView{}, nil, err
+	}
+	// One lookup for the whole roster replaces one transaction per learner.
+	names := s.displayNames(ctx, access.TenantID, distinctIDs(learnerIDs...))
+	for i := range out {
+		if out[i].Enrollment.LearnerUserID != nil {
+			out[i].LearnerName = names[*out[i].Enrollment.LearnerUserID]
+		}
+	}
+	return offering, out, nil
 }
 
 // ApplyEnrollment performs invite, enroll, waitlist, withdraw or revoke.
@@ -781,12 +808,15 @@ func (s *Service) ApplyEnrollment(ctx context.Context, actor authn.Actor, access
 			}
 		}
 		out = EnrollmentView{Enrollment: *existing}
-		if existing.LearnerUserID != nil {
-			out.LearnerName = s.displayName(ctx, access.TenantID, *existing.LearnerUserID)
-		}
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return EnrollmentView{}, err
+	}
+	if out.Enrollment.LearnerUserID != nil {
+		out.LearnerName = s.displayNames(ctx, access.TenantID, distinctIDs(out.Enrollment.LearnerUserID))[*out.Enrollment.LearnerUserID]
+	}
+	return out, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1015,6 +1045,7 @@ func (s *Service) Player(ctx context.Context, actor authn.Actor, access Workspac
 		return PlayerView{}, err
 	}
 	var out PlayerView
+	var ownerID *uuid.UUID
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
 		offering, err := repos.Offerings().Get(ctx, access.TenantID, offeringID)
@@ -1038,10 +1069,7 @@ func (s *Service) Player(ctx context.Context, actor authn.Actor, access Workspac
 		if course.CurrentVersionID == nil {
 			return apperror.New(apperror.CodeConflict, "the course has no published version")
 		}
-		ownerName := ""
-		if course.OwnerUserID != nil {
-			ownerName = s.displayName(ctx, access.TenantID, *course.OwnerUserID)
-		}
+		ownerID = course.OwnerUserID
 		version, err := repos.Versions().Get(ctx, access.TenantID, *course.CurrentVersionID)
 		if err != nil {
 			return err
@@ -1056,7 +1084,7 @@ func (s *Service) Player(ctx context.Context, actor authn.Actor, access Workspac
 				completed[p.LessonID] = true
 			}
 		}
-		out = PlayerView{Offering: *offering, Course: *course, Version: *version, OwnerName: ownerName}
+		out = PlayerView{Offering: *offering, Course: *course, Version: *version}
 		out.Outline = outlineFor(version.Content, completed)
 		out.Progress = progressFor(version.Content, completed)
 		target := lessonID
@@ -1097,7 +1125,13 @@ func (s *Service) Player(ctx context.Context, actor authn.Actor, access Workspac
 		}
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return PlayerView{}, err
+	}
+	if ownerID != nil {
+		out.OwnerName = s.displayNames(ctx, access.TenantID, distinctIDs(ownerID))[*ownerID]
+	}
+	return out, nil
 }
 
 // SaveProgress records lesson progress and returns the recomputed summary.
@@ -1185,15 +1219,42 @@ func (s *Service) SaveProgress(ctx context.Context, actor authn.Actor, access Wo
 // Helpers
 // ---------------------------------------------------------------------------
 
-func (s *Service) displayName(ctx context.Context, tenantID, id uuid.UUID) string {
-	if s.users == nil || id == uuid.Nil {
-		return ""
+// displayNames resolves many display names in one round trip. Callers must use
+// it after their own transaction has committed: the directory opens its own
+// tenant-scoped transaction, and calling it while a transaction is open makes
+// the request hold one pool connection while waiting for a second one.
+// Missing or unresolvable ids map to the empty string, matching displayName.
+func (s *Service) displayNames(ctx context.Context, tenantID uuid.UUID, ids []uuid.UUID) map[uuid.UUID]string {
+	out := make(map[uuid.UUID]string, len(ids))
+	if s.users == nil || len(ids) == 0 {
+		return out
 	}
-	ref, err := s.users.LookupByID(ctx, tenantID, id)
-	if err != nil || ref == nil {
-		return ""
+	refs, err := s.users.LookupByIDs(ctx, tenantID, ids)
+	if err != nil {
+		return out
 	}
-	return ref.DisplayName
+	for id, ref := range refs {
+		out[id] = ref.DisplayName
+	}
+	return out
+}
+
+// distinctIDs returns the non-nil, non-zero ids in first-seen order, so a batch
+// lookup never repeats a parameter or sends uuid.Nil.
+func distinctIDs(ids ...*uuid.UUID) []uuid.UUID {
+	seen := make(map[uuid.UUID]struct{}, len(ids))
+	out := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if id == nil || *id == uuid.Nil {
+			continue
+		}
+		if _, dup := seen[*id]; dup {
+			continue
+		}
+		seen[*id] = struct{}{}
+		out = append(out, *id)
+	}
+	return out
 }
 
 func (s *Service) buildSections(in []SectionInput) []domain.Section {

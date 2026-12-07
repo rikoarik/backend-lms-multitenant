@@ -79,7 +79,7 @@ func codeOf(err error) apperror.Code {
 // cross-tenant order denial.
 func TestCommerceRLSAndLifecycle(t *testing.T) {
 	ctx := context.Background()
-	pool, err := db.Connect(ctx, testDSN())
+	pool, err := db.Connect(ctx, testDSN(), 0)
 	if err != nil {
 		t.Skipf("database unavailable: %v", err)
 	}

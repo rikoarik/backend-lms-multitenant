@@ -25,3 +25,37 @@ func TestIsPlatformAdminFailsClosed(t *testing.T) {
 		t.Fatal("empty allowlist must deny everyone")
 	}
 }
+
+// TestDBMaxConnsPreservesHistoricalDefault guards the pool size: making it
+// configurable must not silently change what a deployment without the env var
+// already gets.
+func TestDBMaxConnsPreservesHistoricalDefault(t *testing.T) {
+	t.Setenv("LMS_DB_MAX_CONNS", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.DBMaxConns != 10 {
+		t.Fatalf("default DBMaxConns = %d, want 10", cfg.DBMaxConns)
+	}
+}
+
+func TestDBMaxConnsRejectsOutOfRange(t *testing.T) {
+	for _, raw := range []string{"0", "-3", "101", "abc"} {
+		t.Setenv("LMS_DB_MAX_CONNS", raw)
+		if _, err := Load(); err == nil {
+			t.Fatalf("Load accepted LMS_DB_MAX_CONNS=%q", raw)
+		}
+	}
+}
+
+func TestDBMaxConnsAcceptsOperatorOverride(t *testing.T) {
+	t.Setenv("LMS_DB_MAX_CONNS", "25")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.DBMaxConns != 25 {
+		t.Fatalf("DBMaxConns = %d, want 25", cfg.DBMaxConns)
+	}
+}

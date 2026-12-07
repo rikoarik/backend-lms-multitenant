@@ -49,7 +49,7 @@ func (m testMembers) ActiveMember(ctx context.Context, tenantID, userID uuid.UUI
 // blocks delete execution end to end.
 func TestPrivacyRLSTenantIsolation(t *testing.T) {
 	ctx := context.Background()
-	pool, err := db.Connect(ctx, testDSN())
+	pool, err := db.Connect(ctx, testDSN(), 0)
 	if err != nil {
 		t.Skipf("database unavailable: %v", err)
 	}
