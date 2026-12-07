@@ -34,6 +34,7 @@ func (r *repos) Tickets() privacyApp.TicketRepo      { return &TicketRepo{exec: 
 func (r *repos) Abuse() privacyApp.AbuseRepo         { return &AbuseRepo{exec: r.exec} }
 func (r *repos) Incidents() privacyApp.IncidentRepo  { return &IncidentRepo{exec: r.exec} }
 func (r *repos) Retention() privacyApp.RetentionRepo { return &RetentionRepo{exec: r.exec} }
+func (r *repos) Audit() privacyApp.AuditRepo         { return &AuditRepo{exec: r.exec} }
 
 // ---------------------------------------------------------------------------
 // Privacy requests
@@ -286,11 +287,12 @@ func (r *HoldRepo) Revoke(ctx context.Context, tenantID, id, by uuid.UUID, reaso
 // TicketRepo persists support tickets.
 type TicketRepo struct{ exec db.Executor }
 
-const ticketCols = `id, tenant_id, requester_id, subject, state, idempotency_key, created_at, updated_at`
+const ticketCols = `id, tenant_id, requester_id, subject, state, severity, assignee_user_id, idempotency_key, created_at, updated_at`
 
 func scanTicket(row pgx.Row) (*privacyDomain.SupportTicket, error) {
 	var t privacyDomain.SupportTicket
-	if err := row.Scan(&t.ID, &t.TenantID, &t.RequesterID, &t.Subject, &t.State, &t.IdempotencyKey, &t.CreatedAt, &t.UpdatedAt); err != nil {
+	if err := row.Scan(&t.ID, &t.TenantID, &t.RequesterID, &t.Subject, &t.State, &t.Severity,
+		&t.AssigneeID, &t.IdempotencyKey, &t.CreatedAt, &t.UpdatedAt); err != nil {
 		return nil, err
 	}
 	return &t, nil
@@ -298,8 +300,8 @@ func scanTicket(row pgx.Row) (*privacyDomain.SupportTicket, error) {
 
 // Create inserts one ticket.
 func (r *TicketRepo) Create(ctx context.Context, t *privacyDomain.SupportTicket) error {
-	_, err := r.exec.Exec(ctx, `INSERT INTO support_tickets (`+ticketCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		t.ID, t.TenantID, t.RequesterID, t.Subject, t.State, t.IdempotencyKey, t.CreatedAt, t.UpdatedAt)
+	_, err := r.exec.Exec(ctx, `INSERT INTO support_tickets (`+ticketCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		t.ID, t.TenantID, t.RequesterID, t.Subject, t.State, t.Severity, t.AssigneeID, t.IdempotencyKey, t.CreatedAt, t.UpdatedAt)
 	return db.MapError(err, "support ticket not found")
 }
 
@@ -399,6 +401,93 @@ func (r *TicketRepo) ListEvents(ctx context.Context, tenantID, ticketID uuid.UUI
 		out = append(out, e)
 	}
 	return out, db.MapError(rows.Err(), "support ticket history")
+}
+
+// ---------------------------------------------------------------------------
+// Platform support case queue (PL-07)
+//
+// These queries run in a platform-scope transaction. They select case metadata
+// and the tenant name/slug only; the platform read policies added in migration
+// 000020 narrow history access to support-authored internal notes.
+// ---------------------------------------------------------------------------
+
+const platformCaseCols = `t.id, t.tenant_id, tn.name, tn.slug::text, t.subject, t.severity,
+	t.state, t.assignee_user_id, COALESCE(u.display_name, ''), t.created_at, t.updated_at`
+
+// platformCaseFrom is shared by the list and single-case reads. It is a scoped
+// platform read projection: tenants and users are global/platform tables, not
+// another module's business rows.
+const platformCaseFrom = ` FROM support_tickets t
+	JOIN tenants tn ON tn.id = t.tenant_id
+	LEFT JOIN users u ON u.id = t.assignee_user_id`
+
+func scanPlatformCase(row pgx.Row) (*privacyDomain.SupportCase, error) {
+	var c privacyDomain.SupportCase
+	if err := row.Scan(&c.TicketID, &c.TenantID, &c.TenantName, &c.TenantSlug, &c.Subject,
+		&c.Severity, &c.State, &c.AssigneeID, &c.AssigneeName, &c.OpenedAt, &c.UpdatedAt); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// ListPlatform returns case metadata newest first, optionally filtered by the
+// tenant state (already mapped from the console status) and severity.
+func (r *TicketRepo) ListPlatform(ctx context.Context, state, severity string, limit int) ([]privacyDomain.SupportCase, error) {
+	query := `SELECT ` + platformCaseCols + platformCaseFrom + ` WHERE true`
+	args := []any{}
+	if state != "" {
+		args = append(args, state)
+		query += ` AND t.state=$` + itoa(len(args))
+	}
+	if severity != "" {
+		args = append(args, severity)
+		query += ` AND t.severity=$` + itoa(len(args))
+	}
+	query += ` ORDER BY t.updated_at DESC, t.created_at DESC`
+	if limit > 0 {
+		args = append(args, limit)
+		query += ` LIMIT $` + itoa(len(args))
+	}
+	rows, err := r.exec.Query(ctx, query, args...)
+	if err != nil {
+		return nil, db.MapError(err, "support cases not found")
+	}
+	defer rows.Close()
+	out := make([]privacyDomain.SupportCase, 0)
+	for rows.Next() {
+		c, err := scanPlatformCase(rows)
+		if err != nil {
+			return nil, db.MapError(err, "support case row")
+		}
+		out = append(out, *c)
+	}
+	return out, db.MapError(rows.Err(), "support cases")
+}
+
+// GetPlatform returns one case by id across tenants.
+func (r *TicketRepo) GetPlatform(ctx context.Context, id uuid.UUID) (*privacyDomain.SupportCase, error) {
+	row := r.exec.QueryRow(ctx, `SELECT `+platformCaseCols+platformCaseFrom+` WHERE t.id=$1`, id)
+	c, err := scanPlatformCase(row)
+	if err != nil {
+		return nil, db.MapError(err, "support case not found")
+	}
+	return c, nil
+}
+
+// LatestInternalNote returns the newest support-authored note for a case. It is
+// empty when no note exists; the console shows an explicit empty summary rather
+// than a fabricated one.
+func (r *TicketRepo) LatestInternalNote(ctx context.Context, ticketID uuid.UUID) (string, error) {
+	var body string
+	err := r.exec.QueryRow(ctx, `SELECT body FROM support_ticket_events
+		WHERE ticket_id=$1 AND kind='internal_note' ORDER BY created_at DESC LIMIT 1`, ticketID).Scan(&body)
+	if err == pgx.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", db.MapError(err, "support case summary unavailable")
+	}
+	return body, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -638,6 +727,42 @@ func (r *RetentionRepo) Upsert(ctx context.Context, p *privacyDomain.RetentionPo
 		DO UPDATE SET retention_days=EXCLUDED.retention_days, updated_by=EXCLUDED.updated_by, updated_at=EXCLUDED.updated_at`,
 		p.TenantID, p.DataCategory, p.RetentionDays, p.UpdatedBy, p.UpdatedAt)
 	return db.MapError(err, "retention policy not found")
+}
+
+// ---------------------------------------------------------------------------
+// Platform audit (read projection)
+// ---------------------------------------------------------------------------
+
+// AuditRepo reads the shared platform audit trail. The table is platform-only
+// under RLS; no tenant scope reaches these rows.
+type AuditRepo struct{ exec db.Executor }
+
+// ListRecent returns newest platform audit rows first.
+func (r *AuditRepo) ListRecent(ctx context.Context, limit int) ([]privacyDomain.PlatformAuditEntry, error) {
+	query := `SELECT a.id, COALESCE(NULLIF(u.display_name, ''), u.email::text, ''),
+		a.action, a.target_id, a.reason, a.tenant_id, a.created_at
+		FROM platform_audit a
+		LEFT JOIN users u ON u.id = a.actor_user_id
+		ORDER BY a.created_at DESC`
+	args := []any{}
+	if limit > 0 {
+		args = append(args, limit)
+		query += ` LIMIT $1`
+	}
+	rows, err := r.exec.Query(ctx, query, args...)
+	if err != nil {
+		return nil, db.MapError(err, "platform audit unavailable")
+	}
+	defer rows.Close()
+	out := make([]privacyDomain.PlatformAuditEntry, 0)
+	for rows.Next() {
+		var e privacyDomain.PlatformAuditEntry
+		if err := rows.Scan(&e.ID, &e.Actor, &e.Action, &e.Target, &e.Reason, &e.TenantID, &e.At); err != nil {
+			return nil, db.MapError(err, "platform audit row")
+		}
+		out = append(out, e)
+	}
+	return out, db.MapError(rows.Err(), "platform audit")
 }
 
 func itoa(n int) string {

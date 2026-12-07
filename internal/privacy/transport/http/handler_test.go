@@ -19,6 +19,7 @@ import (
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
 	"github.com/dexotic/dexotic-lms/internal/shared/authn"
 	"github.com/dexotic/dexotic-lms/internal/shared/db"
+	"github.com/dexotic/dexotic-lms/internal/shared/httpauth"
 )
 
 var (
@@ -87,6 +88,7 @@ type store struct {
 	abuseByDedup map[string]*privacyDomain.AbuseReport
 	incidents    map[uuid.UUID]*privacyDomain.SecurityIncident
 	retention    map[string]*privacyDomain.RetentionPolicy
+	audit        []privacyDomain.PlatformAuditEntry
 }
 
 func newStore() *store {
@@ -119,6 +121,7 @@ func (r memRepos) Incidents() privacyApp.IncidentRepo { return memIncidents{r.s}
 func (r memRepos) Retention() privacyApp.RetentionRepo {
 	return memRetention{r.s}
 }
+func (r memRepos) Audit() privacyApp.AuditRepo { return memAudit{r.s} }
 
 func notFound(what string) error { return apperror.New(apperror.CodeNotFound, what+" not found") }
 
@@ -312,6 +315,61 @@ func (m memTickets) AppendEvent(_ context.Context, e *privacyDomain.SupportTicke
 
 func (m memTickets) ListEvents(_ context.Context, _ uuid.UUID, ticketID uuid.UUID) ([]privacyDomain.SupportTicketEvent, error) {
 	return append([]privacyDomain.SupportTicketEvent{}, m.s.tickEvents[ticketID]...), nil
+}
+
+// projectCase mirrors the postgres projection: tenant name/slug and the
+// assignee display name are joined, case metadata only.
+func (m memTickets) projectCase(t *privacyDomain.SupportTicket) privacyDomain.SupportCase {
+	assignee := ""
+	if t.AssigneeID != nil {
+		assignee = "Dwi (support)"
+	}
+	return privacyDomain.SupportCase{
+		TicketID: t.ID, TenantID: t.TenantID,
+		TenantName: "Sekolah Nusantara", TenantSlug: "sekolah",
+		Subject: t.Subject, Severity: t.Severity, State: t.State,
+		AssigneeID: t.AssigneeID, AssigneeName: assignee,
+		OpenedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt,
+	}
+}
+
+func (m memTickets) ListPlatform(_ context.Context, state, severity string, _ int) ([]privacyDomain.SupportCase, error) {
+	out := []privacyDomain.SupportCase{}
+	for _, t := range m.s.tickets {
+		if state != "" && t.State != state {
+			continue
+		}
+		if severity != "" && t.Severity != severity {
+			continue
+		}
+		out = append(out, m.projectCase(t))
+	}
+	return out, nil
+}
+
+func (m memTickets) GetPlatform(_ context.Context, id uuid.UUID) (*privacyDomain.SupportCase, error) {
+	t, ok := m.s.tickets[id]
+	if !ok {
+		return nil, notFound("support case")
+	}
+	c := m.projectCase(t)
+	return &c, nil
+}
+
+func (m memTickets) LatestInternalNote(_ context.Context, ticketID uuid.UUID) (string, error) {
+	events := m.s.tickEvents[ticketID]
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i].Kind == "internal_note" {
+			return events[i].Body, nil
+		}
+	}
+	return "", nil
+}
+
+type memAudit struct{ s *store }
+
+func (m memAudit) ListRecent(_ context.Context, _ int) ([]privacyDomain.PlatformAuditEntry, error) {
+	return append([]privacyDomain.PlatformAuditEntry{}, m.s.audit...), nil
 }
 
 type memAbuse struct{ s *store }
@@ -766,5 +824,176 @@ func TestUnknownFieldRejected(t *testing.T) {
 	})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown field: want 400 got %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// ---------------------------------------------------------------------------
+// PL-07 platform support case queue
+// ---------------------------------------------------------------------------
+
+// doPlatform mounts only the platform routes behind the real operator policy so
+// the 403 for a non-platform actor is exercised end to end.
+func (h *harness) doPlatform(t *testing.T, email, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	policy := httpauth.NewPlatformPolicy([]string{"operator@example.com"})
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req = req.WithContext(authn.WithActor(req.Context(), authn.Actor{
+		UserID: adminID, Email: email, SessionID: uuid.New(),
+	}))
+	rec := httptest.NewRecorder()
+	r := chi.NewRouter()
+	r.Group(func(p chi.Router) {
+		p.Use(policy.Require)
+		h.h.PlatformRoutes(p)
+	})
+	r.ServeHTTP(rec, req)
+	return rec
+}
+
+func responseData(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode envelope: %v", err)
+	}
+	data, ok := body["data"].(map[string]any)
+	if !ok {
+		t.Fatalf("envelope has no data object: %s", rec.Body.String())
+	}
+	return data
+}
+
+func TestPlatformSupportCasesDenyNonOperator(t *testing.T) {
+	h := newHarness(t, map[uuid.UUID]string{adminID: "admin"}, fakeMembers{})
+	rec := h.doPlatform(t, "admin@example.com", "/platform/support/cases")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-platform actor: want 403 got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "cases") {
+		t.Fatal("a denied response must not carry case data")
+	}
+}
+
+func TestPlatformSupportCasesEmptyQueueIsNotAnError(t *testing.T) {
+	h := newHarness(t, map[uuid.UUID]string{adminID: "admin"}, fakeMembers{})
+	rec := h.doPlatform(t, "operator@example.com", "/platform/support/cases")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("empty queue: want 200 got %d body=%s", rec.Code, rec.Body.String())
+	}
+	data := responseData(t, rec)
+	cases, ok := data["cases"].([]any)
+	if !ok || len(cases) != 0 {
+		t.Fatalf("cases = %#v, want an empty array", data["cases"])
+	}
+	audit, ok := data["audit"].([]any)
+	if !ok || len(audit) != 0 {
+		t.Fatalf("audit = %#v, want an empty array", data["audit"])
+	}
+	access := data["access"].(map[string]any)
+	if access["role"] != "platform_admin" {
+		t.Fatalf("role = %v, want platform_admin", access["role"])
+	}
+	grants := access["grants"].(map[string]any)
+	if grants["supportCaseWrite"] != false || grants["supportApproval"] != false {
+		t.Fatal("the read-only queue must not advertise support-grant write grants")
+	}
+}
+
+func TestPlatformSupportCaseQueueProjectsMetadataOnly(t *testing.T) {
+	h := newHarness(t, map[uuid.UUID]string{adminID: "admin", otherID: "learner"}, fakeMembers{})
+	create := h.doAs(t, otherID, http.MethodPost, "/tenants/school-a/support/tickets", map[string]any{
+		"subject": "Roster CSV rejected", "body": "learner-private row content", "idempotencyKey": "pl07-1",
+	})
+	if create.Code != http.StatusCreated {
+		t.Fatalf("create ticket: want 201 got %d body=%s", create.Code, create.Body.String())
+	}
+	id := responseData(t, create)["id"].(string)
+	note := h.doAs(t, adminID, http.MethodPost, "/tenants/school-a/support/tickets/"+id+"/reply", map[string]any{
+		"body": "Branch column must be re-exported.", "internal": true,
+	})
+	if note.Code != http.StatusOK {
+		t.Fatalf("internal note: want 200 got %d body=%s", note.Code, note.Body.String())
+	}
+
+	list := h.doPlatform(t, "operator@example.com", "/platform/support/cases")
+	if list.Code != http.StatusOK {
+		t.Fatalf("queue: want 200 got %d body=%s", list.Code, list.Body.String())
+	}
+	if strings.Contains(list.Body.String(), "learner-private") {
+		t.Fatal("the platform queue must never carry a tenant message body")
+	}
+	data := responseData(t, list)
+	cases := data["cases"].([]any)
+	if len(cases) != 1 {
+		t.Fatalf("cases = %d, want 1", len(cases))
+	}
+	row := cases[0].(map[string]any)
+	if row["tenantName"] != "Sekolah Nusantara" || row["tenantSlug"] != "sekolah" {
+		t.Fatalf("tenant projection = %v/%v", row["tenantName"], row["tenantSlug"])
+	}
+	if row["status"] != "open" || row["severity"] != "normal" {
+		t.Fatalf("status/severity = %v/%v", row["status"], row["severity"])
+	}
+	if row["assignee"] != "" {
+		t.Fatalf("assignee = %v, want an empty value for an unassigned case", row["assignee"])
+	}
+	if _, present := row["summary"]; present {
+		t.Fatal("the queue must not carry the case summary; only the single-case read does")
+	}
+
+	detail := h.doPlatform(t, "operator@example.com", "/platform/support/cases/"+id)
+	if detail.Code != http.StatusOK {
+		t.Fatalf("detail: want 200 got %d body=%s", detail.Code, detail.Body.String())
+	}
+	if strings.Contains(detail.Body.String(), "learner-private") {
+		t.Fatal("the case detail must not carry a tenant message body")
+	}
+	detailCase := responseData(t, detail)["case"].(map[string]any)
+	if detailCase["summary"] != "Branch column must be re-exported." {
+		t.Fatalf("summary = %v, want the support-authored internal note", detailCase["summary"])
+	}
+}
+
+func TestPlatformSupportCaseDetailRejectsUnknownId(t *testing.T) {
+	h := newHarness(t, map[uuid.UUID]string{adminID: "admin"}, fakeMembers{})
+	rec := h.doPlatform(t, "operator@example.com", "/platform/support/cases/"+uuid.New().String())
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown case: want 404 got %d body=%s", rec.Code, rec.Body.String())
+	}
+	bad := h.doPlatform(t, "operator@example.com", "/platform/support/cases/not-a-uuid")
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid id: want 400 got %d body=%s", bad.Code, bad.Body.String())
+	}
+}
+
+func TestPlatformSupportCaseQueueRejectsUnknownFilter(t *testing.T) {
+	h := newHarness(t, map[uuid.UUID]string{adminID: "admin"}, fakeMembers{})
+	rec := h.doPlatform(t, "operator@example.com", "/platform/support/cases?status=deleted")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown status: want 400 got %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPlatformAuditIsProjected(t *testing.T) {
+	h := newHarness(t, map[uuid.UUID]string{adminID: "admin"}, fakeMembers{})
+	h.store.audit = []privacyDomain.PlatformAuditEntry{{
+		ID: uuid.New(), Actor: "", Action: "white_label.build.requested",
+		Target: "build-1", Reason: "release approved package",
+		At: time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC),
+	}}
+	rec := h.doPlatform(t, "operator@example.com", "/platform/support/cases")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("queue: want 200 got %d body=%s", rec.Code, rec.Body.String())
+	}
+	audit := responseData(t, rec)["audit"].([]any)
+	if len(audit) != 1 {
+		t.Fatalf("audit rows = %d, want 1", len(audit))
+	}
+	row := audit[0].(map[string]any)
+	if row["actor"] != "System" {
+		t.Fatalf("actor = %v, want System when the audit row has no actor label", row["actor"])
+	}
+	if row["action"] != "white_label.build.requested" || row["target"] != "build-1" {
+		t.Fatalf("audit projection = %v", row)
 	}
 }

@@ -71,6 +71,7 @@ type Repos interface {
 	Abuse() AbuseRepo
 	Incidents() IncidentRepo
 	Retention() RetentionRepo
+	Audit() AuditRepo
 }
 
 // RequestRepo persists data-subject requests and their append-only history.
@@ -104,6 +105,16 @@ type TicketRepo interface {
 	SetState(ctx context.Context, tenantID, id uuid.UUID, from, to string, at time.Time) error
 	AppendEvent(ctx context.Context, e *domain.SupportTicketEvent) error
 	ListEvents(ctx context.Context, tenantID, ticketID uuid.UUID) ([]domain.SupportTicketEvent, error)
+
+	// The platform console reads the same tickets in a platform-scope
+	// transaction. Both methods return case metadata only and never tenant
+	// message bodies.
+	ListPlatform(ctx context.Context, state, severity string, limit int) ([]domain.SupportCase, error)
+	GetPlatform(ctx context.Context, id uuid.UUID) (*domain.SupportCase, error)
+	// LatestInternalNote returns the newest support-authored note, used as the
+	// console's case summary. A platform read policy restricts this table to
+	// kind = 'internal_note'.
+	LatestInternalNote(ctx context.Context, ticketID uuid.UUID) (string, error)
 }
 
 // AbuseRepo persists cross-module abuse reports with per-reporter dedupe.
@@ -129,6 +140,12 @@ type RetentionRepo interface {
 	Get(ctx context.Context, tenantID uuid.UUID, category string) (*domain.RetentionPolicy, error)
 	List(ctx context.Context, tenantID uuid.UUID) ([]domain.RetentionPolicy, error)
 	Upsert(ctx context.Context, p *domain.RetentionPolicy) error
+}
+
+// AuditRepo reads the shared append-only platform audit trail for the console.
+// The privacy module never edits or deletes an audit row.
+type AuditRepo interface {
+	ListRecent(ctx context.Context, limit int) ([]domain.PlatformAuditEntry, error)
 }
 
 // ---------------------------------------------------------------------------

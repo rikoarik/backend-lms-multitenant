@@ -5388,6 +5388,190 @@ components:
               type: array
               items: { $ref: '#/components/schemas/AutomationRun' }
         correlationId: { type: string }
+
+    # -------------------------------------------------------------------------
+    # Platform console (PL-07–PL-09)
+    # -------------------------------------------------------------------------
+    PlatformGrants:
+      type: object
+      description: >
+        Capabilities the payload's own endpoints actually enforce. The
+        provisional allowlist has one operator role, so a read-only surface
+        reports every write grant as false instead of guessing a role matrix.
+      properties:
+        tenantLifecycle: { type: boolean }
+        planPublish: { type: boolean }
+        whiteLabelBuild: { type: boolean }
+        providerVerify: { type: boolean }
+        supportCaseWrite: { type: boolean }
+        supportApproval: { type: boolean }
+
+    PlatformAccess:
+      type: object
+      properties:
+        role: { type: string, enum: [platform_admin, support] }
+        grants: { $ref: '#/components/schemas/PlatformGrants' }
+
+    PlatformSupportCase:
+      type: object
+      description: >
+        Case metadata only. Tenant messages, learner rows, media and AI content
+        are never part of this projection.
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        tenantName: { type: string }
+        tenantSlug: { type: string }
+        subject: { type: string }
+        severity: { type: string, enum: [low, normal, high] }
+        status: { type: string, enum: [open, pending, resolved] }
+        assignee:
+          type: string
+          description: The operator display name; empty when the case is unassigned.
+        openedAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        summary:
+          type: string
+          description: >
+            Present on the single-case read only. The newest support-authored
+            internal note, empty when none exists.
+
+    PlatformSupportAuditEntry:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        actor: { type: string }
+        action: { type: string }
+        target: { type: string }
+        reason: { type: string }
+        at: { type: string, format: date-time }
+
+    PlatformSupportCasesData:
+      type: object
+      properties:
+        asOf: { type: string, format: date-time }
+        access: { $ref: '#/components/schemas/PlatformAccess' }
+        cases:
+          type: array
+          items: { $ref: '#/components/schemas/PlatformSupportCase' }
+        audit:
+          type: array
+          items: { $ref: '#/components/schemas/PlatformSupportAuditEntry' }
+
+    PlatformSupportCasesEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/PlatformSupportCasesData' }
+        correlationId: { type: string }
+
+    PlatformSupportCaseData:
+      type: object
+      properties:
+        asOf: { type: string, format: date-time }
+        access: { $ref: '#/components/schemas/PlatformAccess' }
+        case: { $ref: '#/components/schemas/PlatformSupportCase' }
+
+    PlatformSupportCaseEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/PlatformSupportCaseData' }
+        correlationId: { type: string }
+
+    PlatformWhiteLabelBuild:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        tenantName: { type: string }
+        tenantSlug: { type: string }
+        packageName: { type: string }
+        platform: { type: string, enum: [iOS, Android] }
+        status:
+          type: string
+          enum: [requested, building, review, rejected, released, blocked]
+        note: { type: string }
+        submittedAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    PlatformWhiteLabelBuildRequest:
+      type: object
+      required: [tenantId, packageName, platform, reason]
+      properties:
+        tenantId: { type: string, format: uuid }
+        packageName: { type: string, minLength: 2, maxLength: 80 }
+        platform: { type: string, enum: [ios, android, iOS, Android] }
+        reason:
+          type: string
+          minLength: 8
+          maxLength: 500
+          description: Stored with the platform audit entry.
+
+    PlatformWhiteLabelBuildsData:
+      type: object
+      properties:
+        asOf: { type: string, format: date-time }
+        access: { $ref: '#/components/schemas/PlatformAccess' }
+        builds:
+          type: array
+          items: { $ref: '#/components/schemas/PlatformWhiteLabelBuild' }
+
+    PlatformWhiteLabelBuildsEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/PlatformWhiteLabelBuildsData' }
+        correlationId: { type: string }
+
+    PlatformWhiteLabelBuildEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            build: { $ref: '#/components/schemas/PlatformWhiteLabelBuild' }
+        correlationId: { type: string }
+
+    PlatformSettingsSecret:
+      type: object
+      description: >
+        Presence only. No value, prefix, suffix or hash is part of this object,
+        so a settings response cannot leak a credential.
+      properties:
+        configured: { type: boolean }
+
+    PlatformSettingsRow:
+      type: object
+      properties:
+        id: { type: string }
+        owner: { type: string }
+        state: { type: string, enum: [configured, missing, degraded, expired] }
+        lastVerifiedAt: { type: string, format: date-time, nullable: true }
+        secret:
+          allOf:
+            - $ref: '#/components/schemas/PlatformSettingsSecret'
+          nullable: true
+
+    PlatformSettingsGroup:
+      type: object
+      properties:
+        id: { type: string }
+        rows:
+          type: array
+          items: { $ref: '#/components/schemas/PlatformSettingsRow' }
+
+    PlatformSettingsData:
+      type: object
+      properties:
+        asOf: { type: string, format: date-time }
+        access: { $ref: '#/components/schemas/PlatformAccess' }
+        groups:
+          type: array
+          items: { $ref: '#/components/schemas/PlatformSettingsGroup' }
+
+    PlatformSettingsEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/PlatformSettingsData' }
+        correlationId: { type: string }
   responses:
     Error:
       description: Typed error envelope
@@ -11396,6 +11580,127 @@ paths:
               schema: { $ref: '#/components/schemas/SecurityIncidentEnvelope' }
         '400': { $ref: '#/components/responses/Validation' }
         '404': { $ref: '#/components/responses/NotFound' }
+  # ---------------------------------------------------------------------------
+  # Platform console — support case queue, white-label builds, settings (PL-07–09)
+  # ---------------------------------------------------------------------------
+  /platform/support/cases:
+    get:
+      tags: [PlatformSupport]
+      operationId: listPlatformSupportCases
+      summary: Cross-tenant support case queue (case metadata only)
+      description: >
+        Projects the tenant support tickets the support module already owns.
+        Only case metadata and support-authored internal notes are exposed; a
+        tenant message body, learner row, media or AI content is never returned.
+      x-provisional: true
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, pending, resolved] }
+        - name: severity
+          in: query
+          schema: { type: string, enum: [low, normal, high] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: Case queue plus recent platform audit rows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformSupportCasesEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /platform/support/cases/{caseId}:
+    parameters:
+      - name: caseId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [PlatformSupport]
+      operationId: getPlatformSupportCase
+      summary: One support case with its support-authored summary
+      description: >
+        The summary is the newest internal note written by support. When none
+        exists it is an empty string; it is never derived from a tenant message.
+      x-provisional: true
+      responses:
+        '200':
+          description: Case detail.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformSupportCaseEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /platform/white-label/builds:
+    get:
+      tags: [PlatformWhiteLabel]
+      operationId: listPlatformWhiteLabelBuilds
+      summary: White-label build queue (pipeline metadata only)
+      description: >
+        Platform pipeline metadata only. No binary, signing key, store
+        credential or tenant content is stored or returned.
+      x-provisional: true
+      responses:
+        '200':
+          description: Build queue.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformWhiteLabelBuildsEnvelope' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Denied' }
+    post:
+      tags: [PlatformWhiteLabel]
+      operationId: requestPlatformWhiteLabelBuild
+      summary: Queue one white-label build request (audited, idempotent per open request)
+      description: >
+        Queues a request and records the reason in the platform audit trail. It
+        never starts a build and never promises store approval. A second
+        in-flight request for the same tenant, package label and platform is
+        refused with 409.
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlatformWhiteLabelBuildRequest' }
+      responses:
+        '201':
+          description: Queued request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformWhiteLabelBuildEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /platform/settings:
+    get:
+      tags: [PlatformSettings]
+      operationId: getPlatformSettings
+      summary: Provider readiness and platform boundaries (no secret values)
+      description: >
+        Every row reports the configured/missing/degraded state derived from
+        what this process wired. No credential value, prefix, suffix or hash is
+        part of the response, so it cannot leak a secret. Read-only: the build
+        exposes no verified rotation or verification endpoint.
+      x-provisional: true
+      responses:
+        '200':
+          description: Readiness groups.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformSettingsEnvelope' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Denied' }
+
   # ---------------------------------------------------------------------------
   # Credentials (FR-30)
   # ---------------------------------------------------------------------------
