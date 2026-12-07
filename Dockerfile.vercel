@@ -5,11 +5,9 @@
 # adapter at G1.
 #
 # Runtime contract (Vercel container functions):
-# - listen on $PORT (Vercel routes HTTP to port 80 by default; PORT env
-#   overrides it, and the server reads PORT below via LMS_API_ADDR)
-# - stateless: local disk is ephemeral; LMS_MEDIA_STORAGE_DIR must point at
-#   an external object store / persistent volume once the G1 adapter lands.
-#   Until then, uploads only survive on the running instance.
+# - listen on the container runtime's PORT through the Go API configuration.
+# - the provisional file adapter uses writable, ephemeral storage; use an
+#   approved persistent storage adapter before enabling real media uploads.
 # - needs LMS_DATABASE_URL (managed Postgres, e.g. Neon/Supabase) + the
 #   secrets documented in .env.example.
 
@@ -34,9 +32,6 @@ RUN apk add --no-cache ca-certificates ffmpeg tzdata \
 WORKDIR /app
 COPY --from=build /out/api /app/api
 USER appuser
-EXPOSE 80
-
-# Vercel injects PORT; LMS_API_ADDR=":$PORT" makes the server listen there.
-# Default :80 keeps `docker run -p 8080:80` working without extra env.
-ENV LMS_API_ADDR=:80
+EXPOSE 8080
+ENV LMS_MEDIA_STORAGE_DIR=/tmp/dexotic-lms-media
 CMD ["/app/api"]
