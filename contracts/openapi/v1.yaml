@@ -5499,6 +5499,139 @@ components:
               type: array
               items: { $ref: '#/components/schemas/AutomationRun' }
         correlationId: { type: string }
+
+    # ------------------------------------------------------------------
+    # ON-03 assisted onboarding (platform support cases)
+    # ------------------------------------------------------------------
+    OnboardingCsvIssue:
+      type: object
+      required: [row, field, message, severity]
+      properties:
+        row: { type: integer, description: '1-based data row; 0 marks a file-level issue' }
+        field: { type: string }
+        message: { type: string }
+        severity: { type: string, enum: [error, warning] }
+    OnboardingCsvPreview:
+      type: object
+      required: [fileName, columns, rows, issues, summary]
+      properties:
+        fileName: { type: string }
+        columns:
+          type: array
+          items: { type: string }
+        rows:
+          type: array
+          items:
+            type: object
+            additionalProperties: { type: string }
+        issues:
+          type: array
+          items: { $ref: '#/components/schemas/OnboardingCsvIssue' }
+        summary:
+          type: object
+          required: [valid, warnings, errors]
+          properties:
+            valid: { type: integer }
+            warnings: { type: integer }
+            errors: { type: integer }
+    OnboardingProvisioning:
+      type: object
+      required: [id, status, steps]
+      properties:
+        id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed, needs_attention]
+        steps:
+          type: array
+          items:
+            type: object
+            required: [label, state]
+            properties:
+              label: { type: string }
+              state: { type: string, enum: [done, active, pending, failed] }
+              detail: { type: string }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+    OnboardingSupportAccess:
+      type: object
+      description: >
+        Time-limited support grants are not implemented in this release, so every
+        field is empty rather than invented. A future grant system fills them.
+      required: [caseId, scope, expiresAt, approvedBy, reason]
+      properties:
+        caseId: { type: string }
+        scope: { type: string }
+        expiresAt: { type: string }
+        approvedBy: { type: string }
+        reason: { type: string }
+    OnboardingActivity:
+      type: object
+      required: [id, actor, action, at]
+      properties:
+        id: { type: string, format: uuid }
+        actor: { type: string }
+        action: { type: string }
+        target: { type: string }
+        at: { type: string, format: date-time }
+        reason: { type: string }
+        scope: { type: string }
+    OnboardingCase:
+      type: object
+      required: [caseId, customer, targetTenant, preset, assignedTo, status, csvPreview, provisioning, supportAccess, activity, allowedActions]
+      properties:
+        caseId: { type: string, example: SUP-000001 }
+        customer: { type: string }
+        targetTenant: { type: string }
+        preset: { type: string }
+        assignedTo: { type: string }
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed, needs_attention]
+        statusReason: { type: string }
+        csvPreview: { $ref: '#/components/schemas/OnboardingCsvPreview' }
+        provisioning: { $ref: '#/components/schemas/OnboardingProvisioning' }
+        supportAccess: { $ref: '#/components/schemas/OnboardingSupportAccess' }
+        activity:
+          type: array
+          items: { $ref: '#/components/schemas/OnboardingActivity' }
+        allowedActions:
+          type: array
+          items: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    OnboardingCaseSummary:
+      type: object
+      required: [caseId, customer, targetTenant, preset, assignedTo, status, csvFileName, summary]
+      properties:
+        caseId: { type: string }
+        customer: { type: string }
+        targetTenant: { type: string }
+        preset: { type: string }
+        assignedTo: { type: string }
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed, needs_attention]
+        statusReason: { type: string }
+        csvFileName: { type: string }
+        summary:
+          type: object
+          properties:
+            valid: { type: integer }
+            warnings: { type: integer }
+            errors: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    OnboardingCaseEnvelope:
+      type: object
+      required: [data, correlationId]
+      properties:
+        data:
+          type: object
+          required: [case]
+          properties:
+            case: { $ref: '#/components/schemas/OnboardingCase' }
+        correlationId: { type: string }
   responses:
     Error:
       description: Typed error envelope
@@ -6375,6 +6508,138 @@ paths:
                       subscription: { type: object }
                   correlationId: { type: string }
         '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /platform/onboarding/cases:
+    get:
+      summary: List assisted-onboarding cases (platform support)
+      description: >
+        Platform support workflow, not a tenant endpoint. Every case is queued in
+        platform scope; no tenant is created by opening a case. The caller must be
+        a configured platform operator (ADR-004 allowlist); any other authenticated
+        actor receives 403.
+      operationId: platformListOnboardingCases
+      x-provisional: true
+      responses:
+        '200':
+          description: cases
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data:
+                    type: object
+                    required: [cases]
+                    properties:
+                      cases:
+                        type: array
+                        items: { $ref: '#/components/schemas/OnboardingCaseSummary' }
+                  correlationId: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Open an assisted-onboarding case from a real roster CSV
+      description: >
+        Parses and validates the supplied CSV server-side and returns the real
+        per-row preview. The case is created as `queued`; the body never creates a
+        tenant, branch, invitation or domain. An open case for the same target
+        tenant, or an already-provisioned target slug, returns 409.
+      operationId: platformCreateOnboardingCase
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customerName, targetTenant, preset, csvFileName, csv]
+              properties:
+                customerName: { type: string, minLength: 2, maxLength: 200 }
+                targetTenant:
+                  type: string
+                  description: Intended tenant slug; validated but not reserved.
+                preset:
+                  type: string
+                  enum: [school, higher_ed, corporate, training_center, creator, community]
+                assignedTo:
+                  type: string
+                  description: Optional operator label; defaults to the signed-in operator.
+                csvFileName: { type: string, description: 'Plain .csv file name.' }
+                csv:
+                  type: string
+                  description: Raw roster CSV. Required columns name,email; role,branch optional.
+      responses:
+        '201':
+          description: case opened and queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnboardingCaseEnvelope' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /platform/onboarding/cases/{caseId}:
+    get:
+      summary: Read one assisted-onboarding case with its activity log
+      operationId: platformGetOnboardingCase
+      x-provisional: true
+      parameters:
+        - name: caseId
+          in: path
+          required: true
+          schema: { type: string, example: SUP-000001 }
+      responses:
+        '200':
+          description: case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnboardingCaseEnvelope' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /platform/onboarding/cases/{caseId}/provision:
+    post:
+      summary: Record a provisioning request (no worker connected)
+      description: >
+        Records the operator's request in the case activity and returns the case
+        unchanged. This release ships no provisioning worker, so the response is
+        202 with `workerConfigured: false`; it never reports a simulated success.
+      operationId: platformRequestOnboardingProvision
+      x-provisional: true
+      parameters:
+        - name: caseId
+          in: path
+          required: true
+          schema: { type: string, example: SUP-000001 }
+      responses:
+        '202':
+          description: request recorded, nothing executed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data:
+                    type: object
+                    required: [case, execution]
+                    properties:
+                      case: { $ref: '#/components/schemas/OnboardingCase' }
+                      execution:
+                        type: object
+                        required: [status, workerConfigured, message]
+                        properties:
+                          status: { type: string }
+                          workerConfigured: { type: boolean }
+                          message: { type: string }
+                  correlationId: { type: string }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }

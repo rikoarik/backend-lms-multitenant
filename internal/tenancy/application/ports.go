@@ -45,6 +45,17 @@ type BranchRepo interface {
 	Create(ctx context.Context, b *orgDomain.Branch) error
 }
 
+// OnboardingRepo persists assisted-onboarding cases and their case-scoped
+// event log. Both tables are platform-scoped; a tenant role can never read them.
+type OnboardingRepo interface {
+	Create(ctx context.Context, c *tenancyDomain.OnboardingCase) error
+	FindByRef(ctx context.Context, caseRef string) (*tenancyDomain.OnboardingCase, error)
+	FindOpenByTarget(ctx context.Context, targetTenantSlug string) (*tenancyDomain.OnboardingCase, error)
+	List(ctx context.Context, limit int) ([]*tenancyDomain.OnboardingCase, error)
+	AppendEvent(ctx context.Context, e *tenancyDomain.OnboardingEvent) error
+	ListEvents(ctx context.Context, caseID uuid.UUID) ([]tenancyDomain.OnboardingEvent, error)
+}
+
 // OutboxPublisher writes a versioned event inside the caller's transaction.
 type OutboxPublisher interface {
 	PublishTenantProvisioned(ctx context.Context, tenantID uuid.UUID, slug string, actorRef, correlationID string) error
@@ -58,6 +69,7 @@ type Repos interface {
 	Memberships() MembershipRepo
 	Invitations() InvitationRepo
 	Branches() BranchRepo
+	Onboarding() OnboardingRepo
 	Outbox() OutboxPublisher
 }
 

@@ -51,6 +51,14 @@ type Tenant struct {
 	UpdatedAt time.Time
 }
 
+// ValidatePreset rejects a preset the product does not implement.
+func ValidatePreset(preset Preset) error {
+	if !validPresets[preset] {
+		return apperror.New(apperror.CodeValidation, "invalid preset")
+	}
+	return nil
+}
+
 // ValidateTenant performs domain invariants.
 func ValidateTenant(t *Tenant) error {
 	if err := ValidateSlug(t.Slug); err != nil {
