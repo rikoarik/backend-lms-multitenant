@@ -12,6 +12,11 @@ action**. Semua gate hijau: `npm run verify` exit 0 (339 test / 24 file),
 Playwright desktop lulus. Tujuh screen sisa tidak punya endpoint di Go, jadi
 statusnya `BLOCKED` dengan alasan tertulis — bukan fitur yang belum dikerjakan.
 
+Dari 257 operasi kontrak, 168 (65%) dipakai web. Sisa 89 adalah operasi
+administratif tanpa layar padanannya (mis. `POST /school/terms`,
+`POST /corporate/programs`, retry delivery webhook) atau yang menunggu
+provider. Itu celah cakupan, bukan integrasi yang rusak.
+
 ## 2. Metode (perintah nyata + exit code)
 
 | Perintah | Exit | Output ringkas |
@@ -19,7 +24,7 @@ statusnya `BLOCKED` dengan alasan tertulis — bukan fitur yang belum dikerjakan
 | `npm run verify` | **0** | baseline OK, 5 guard OK, typecheck OK, lint OK, **339 test / 24 file** |
 | `node tools/select-runtime.mjs live && npm --workspace @lms/web run typecheck` | **0** | live runtime compile bersih |
 | `npm run guard:integration` | **0** | 10 modul, 57 screen, 24 action, tanpa duplikat, tanpa kebocoran mock |
-| `npm run report:integration` | — | screens 89/96, actions 55/62, contract 101/257 |
+| `npm run report:integration` | — | screens 89/96, actions 55/62, contract **168/257 (65%)** |
 | `go build ./...` | **0** | — |
 | `go vet ./...` | **0** | — |
 | `go test ./...` | **0** | 30 paket ok |

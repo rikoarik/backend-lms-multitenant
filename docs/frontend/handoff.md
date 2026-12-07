@@ -201,9 +201,12 @@ Evidence: `docs/backend/evidence/INTEGRATION/lead/SC-01.md`.
 | --- | ---: | ---: |
 | Screen families with a live loader | 32 / 96 | **89 / 96 (93%)** |
 | `ActionPort` methods that are live | 31 / 62 | **55 / 62 (89%)** |
-| OpenAPI operations referenced by the web client | 73 / 257 | **101 / 257** |
+| OpenAPI operations referenced by the web client | 73 / 257 | **168 / 257 (65%)** |
 
-Verified with `npm run report:integration`.
+Verified with `npm run report:integration`. The 35% of operations not yet referenced
+are administrative create/transition endpoints with no corresponding screen (e.g.
+`POST /school/terms`, `POST /corporate/programs`, webhook delivery retries) or
+provider-gated paths — not broken integrations.
 
 The 7 remaining screens and 7 remaining actions are **BLOCKED by missing
 backend endpoints**, not unfinished work:

@@ -75,6 +75,16 @@ func (r *UserRepo) Update(ctx context.Context, u *identityDomain.User) error {
 	return nil
 }
 
+// SetMFAEnabled changes the authentication factor only. It is separate from
+// Update so a profile write can never reset the MFA requirement.
+func (r *UserRepo) SetMFAEnabled(ctx context.Context, id uuid.UUID, enabled bool, at time.Time) error {
+	_, err := r.exec.Exec(ctx, `UPDATE users SET mfa_enabled=$2, updated_at=$3 WHERE id=$1`, id, enabled, at)
+	if err != nil {
+		return mapErr(err, "failed to update MFA requirement")
+	}
+	return nil
+}
+
 // SessionRepo pgx impl.
 type SessionRepo struct{ exec db.Executor }
 
