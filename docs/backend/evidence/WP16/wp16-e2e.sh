@@ -13,6 +13,8 @@
 #   LMS_DATABASE_URL=... LMS_PLATFORM_ADMIN_EMAILS=<admin> go run ./apps/worker
 # Do NOT self-approve any gate; all results record actual behavior.
 set -uo pipefail
+RESPONSE_FILE=$(mktemp) || exit 1
+trap 'rm -f "$RESPONSE_FILE"' EXIT
 BASE="${WP16_BASE:-http://127.0.0.1:8099/api/v1}"
 SUF="$(date +%s)$RANDOM"
 ADMIN_EMAIL="${WP16_ADMIN_EMAIL:-wp05-admin@example.com}"
@@ -33,20 +35,20 @@ check_eq() { if [ "$2" = "$3" ]; then ok "$1 ($3)"; else bad "$1 (expected $2, g
 check_status_any() { local label="$1" e1="$2" e2="$3" got="$4"; if [ "$got" = "$e1" ] || [ "$got" = "$e2" ]; then ok "$label ($got)"; else bad "$label (expected $e1/$e2, got $got)"; fi; }
 req() {
   local method="$1" path="$2" token="${3:-}" body="${4:-}"
-  local args=(-sS -o /tmp/wp16_body.json -w '%{http_code}' -X "$method" "$BASE$path")
+  local args=(-sS -o "$RESPONSE_FILE" -w '%{http_code}' -X "$method" "$BASE$path")
   [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
   [ -n "$body" ] && args+=(-H 'Content-Type: application/json' -d "$body")
   STATUS="$(curl "${args[@]}")"
-  BODY="$(cat /tmp/wp16_body.json 2>/dev/null || true)"
+  BODY="$(cat "$RESPONSE_FILE")"
 }
 sign_body() { printf '%s' "local-stub|$1" | shasum -a 256 | awk '{print $1}'; }
 webhook() {
   local slug="$1" body="$2"
   local sig; sig="$(sign_body "$body")"
-  STATUS="$(curl -sS -o /tmp/wp16_body.json -w '%{http_code}' -X POST \
+  STATUS="$(curl -sS -o "$RESPONSE_FILE" -w '%{http_code}' -X POST \
     -H 'Content-Type: application/json' -H "x-local-signature: $sig" \
     --data-binary "$body" "$BASE/storefronts/$slug/commerce/webhooks/local-stub")"
-  BODY="$(cat /tmp/wp16_body.json 2>/dev/null || true)"
+  BODY="$(cat "$RESPONSE_FILE")"
 }
 
 echo "=================================================================="
@@ -240,7 +242,7 @@ check_status "J06 paid webhook" 200 "$STATUS"
 webhook "$SLUG" "$PAID_BODY"
 check_status "J06 duplicate webhook" 200 "$STATUS"
 check_eq "J06 duplicate is a no-op" "true" "$(printf '%s' "$BODY" | jq -r '.data.duplicate // empty')"
-STATUS="$(curl -sS -o /tmp/wp16_body.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+STATUS="$(curl -sS -o "$RESPONSE_FILE" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
   -H 'x-local-signature: deadbeef' --data-binary "{\"eventId\":\"wp16-bad-$SUF\",\"eventType\":\"payment.succeeded\",\"intentId\":\"$INTENT_ID\",\"orderId\":\"$ORDER_ID\",\"amountMinor\":$TOTAL,\"currency\":\"IDR\"}" "$BASE/storefronts/$SLUG/commerce/webhooks/local-stub")"
 check_status "J06 unsigned webhook denied" 403 "$STATUS"
 req GET "/tenants/$SLUG/learning/offerings/$PAID_OFFERING/player" "$TOKEN_LEARNER2"
@@ -523,12 +525,12 @@ req GET "/tenants/$SLUG/modules" "$TOKEN_OWNER"
 check_status "J12 tenant modules" 200 "$STATUS"
 CORE_STATE="$(printf '%s' "$BODY" | jq -r '.data.modules[] | select(.key=="learning") | .state')"
 check_eq "J12 core module enabled" enabled "$CORE_STATE"
+req PUT /platform/modules/ai "$TOKEN_ADMIN" '{"name":"AI","category":"ai","description":"AI authoring, tutor and review under tenant policy","status":"enabled","dependencies":["learning"]}'
+if [ "$STATUS" = "200" ] || [ "$STATUS" = "409" ]; then ok "J12 ensure AI module ($STATUS)"; else bad "J12 ensure AI module (expected 200/409, got $STATUS)"; fi
 req POST "/tenants/$SLUG/modules/ai/activate" "$TOKEN_OWNER" '{"reason":"AI trial add-on"}'
 check_status "J12 activate AI as self-service add-on" 200 "$STATUS"
 req GET "/tenants/$SLUG/modules" "$TOKEN_OWNER"
 check_eq "J12 AI enabled" enabled "$(printf '%s' "$BODY" | jq -r '.data.modules[] | select(.key=="ai") | .state')"
-req PUT /platform/modules/ai "$TOKEN_ADMIN" '{"name":"AI","category":"ai","description":"AI authoring, tutor and review under tenant policy","status":"enabled","dependencies":["learning"]}'
-if [ "$STATUS" = "200" ] || [ "$STATUS" = "409" ]; then ok "J12 ensure AI module ($STATUS)"; else bad "J12 ensure AI module (expected 200/409, got $STATUS)"; fi
 req POST /platform/plans "$TOKEN_ADMIN" "{\"planKey\":\"wp16-ai-plan-$SUF\",\"planName\":\"WP16 AI\",\"currency\":\"IDR\",\"priceMonthMinor\":15000000,\"trialDays\":14,\"effectiveAt\":\"$EFFECTIVE\",\"modules\":[\"learning\",\"ai\"],\"limits\":[{\"key\":\"storage_gb\",\"label\":\"Storage\",\"value\":5,\"unit\":\"gb\"},{\"key\":\"ai_messages\",\"label\":\"AI messages\",\"value\":100,\"unit\":\"messages\"}]}"
 check_status "J12 create AI plan" 201 "$STATUS"
 AI_PLAN_ID="$(printf '%s' "$BODY" | jq -r '.data.plan.id // empty')"

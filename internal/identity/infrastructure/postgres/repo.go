@@ -36,19 +36,21 @@ func (r *repos) PasswordResets() identityApp.PasswordResetRepo {
 // UserRepo pgx impl.
 type UserRepo struct{ exec db.Executor }
 
+const userCols = `id,email,email_verified,display_name,password_hash,mfa_enabled,deleted_at,created_at,updated_at`
+
 func (r *UserRepo) FindByID(ctx context.Context, id uuid.UUID) (*identityDomain.User, error) {
-	const q = `SELECT id,email,email_verified,display_name,password_hash,deleted_at,created_at,updated_at FROM users WHERE id=$1`
+	const q = `SELECT ` + userCols + ` FROM users WHERE id=$1`
 	return scanUser(r.exec.QueryRow(ctx, q, id))
 }
 
 func (r *UserRepo) FindByEmail(ctx context.Context, email string) (*identityDomain.User, error) {
-	const q = `SELECT id,email,email_verified,display_name,password_hash,deleted_at,created_at,updated_at FROM users WHERE email=$1 AND deleted_at IS NULL`
+	const q = `SELECT ` + userCols + ` FROM users WHERE email=$1 AND deleted_at IS NULL`
 	return scanUser(r.exec.QueryRow(ctx, q, email))
 }
 
 func scanUser(row pgx.Row) (*identityDomain.User, error) {
 	var u identityDomain.User
-	err := row.Scan(&u.ID, &u.Email, &u.EmailVerified, &u.DisplayName, &u.PasswordHash, &u.DeletedAt, &u.CreatedAt, &u.UpdatedAt)
+	err := row.Scan(&u.ID, &u.Email, &u.EmailVerified, &u.DisplayName, &u.PasswordHash, &u.MFAEnabled, &u.DeletedAt, &u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
 		return nil, mapErr(err, "user not found")
 	}

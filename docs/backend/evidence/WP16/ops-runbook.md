@@ -115,9 +115,19 @@ controlled drill with owner approval.
    restart order §2 applies. 3. Heartbeat dedupe keeps attendance exact
    under reconnect storms (measured). Real RTC capacity (NFR-10) NOT_RUN.
 
-## 7. Backup/restore pointer (OPS-01, NOT_RUN drill)
+## 7. Backup and point-in-time recovery (OPS-01)
 
-18 forward migrations `000001–000018`; `pg_dump` available. Timed
-restore-to-isolated-DB drill with tenant/grade/payment invariant checks is
-required before launch (RPO ≤1h, RTO ≤4h proposed). Media recovery is a
-separate policy per testing-guide §11.
+Run the [local PostgreSQL PITR rehearsal](ops01-pitr.sh) with PostgreSQL 18
+client and server binaries first on `PATH`, plus Go, Bash, Python 3, curl, jq and
+FFmpeg. It builds fresh API and worker binaries, applies all migrations to a
+private cluster, seeds it via the WP16 journeys, verifies a base backup and
+restores archived WAL to a named point. Application and RLS checks run on the
+recovered cluster. For recovery evidence alone, leave `WP16_K6_BIN` unset.
+When k6 is enabled, the command also reports the load test exit status.
+[Run evidence](production-readiness-follow-up.md)
+
+For G3, repeat the timed drill with the staging backup service, authorized
+representative data, the deployed API and worker, and the approved backup
+retention and encryption configuration. Record the last recoverable durable
+event and elapsed time through service verification against RPO ≤1h and RTO
+≤4h. Verify media recovery separately under testing-guide §11.

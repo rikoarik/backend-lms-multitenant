@@ -26,6 +26,7 @@ type User struct {
 	EmailVerified bool
 	DisplayName   string
 	PasswordHash  string // empty for OIDC-only users
+	MFAEnabled    bool
 	DeletedAt     *time.Time
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
