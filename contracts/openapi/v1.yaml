@@ -5467,8 +5467,6 @@ components:
     PlatformSupportCaseData:
       type: object
       properties:
-        asOf: { type: string, format: date-time }
-        access: { $ref: '#/components/schemas/PlatformAccess' }
         case: { $ref: '#/components/schemas/PlatformSupportCase' }
 
     PlatformSupportCaseEnvelope:
@@ -11624,8 +11622,10 @@ paths:
       operationId: getPlatformSupportCase
       summary: One support case with its support-authored summary
       description: >
-        The summary is the newest internal note written by support. When none
-        exists it is an empty string; it is never derived from a tenant message.
+        Reads one case. The access block and as-of stamp come from the queue
+        response, so they are not repeated here. The summary is the newest
+        internal note written by support; when none exists it is an empty
+        string and it is never derived from a tenant message.
       x-provisional: true
       responses:
         '200':

@@ -844,11 +844,7 @@ func (h *Handler) GetPlatformCase(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{
-		"asOf":   timeRFC3339(time.Now().UTC()),
-		"access": platformReadOnlyAccess(),
-		"case":   toPlatformCaseDTO(*row, &summary),
-	})
+	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{"case": toPlatformCaseDTO(*row, &summary)})
 }
 
 // ---------------------------------------------------------------------------

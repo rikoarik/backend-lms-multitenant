@@ -64,8 +64,6 @@ export interface PlatformSupportCasesDTO {
 }
 
 export interface PlatformSupportCaseDetailDTO {
-  asOf: string;
-  access: PlatformAccessDTO;
   case: PlatformSupportCaseDTO;
 }
 

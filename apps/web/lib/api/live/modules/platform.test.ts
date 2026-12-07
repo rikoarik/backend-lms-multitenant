@@ -198,7 +198,7 @@ describe("PL-07 support case queue", () => {
       { match: (p) => p.endsWith("/platform/support/cases"), body: QUEUE },
       {
         match: (p) => p.endsWith(`/platform/support/cases/${CASE_A.id}`),
-        body: { asOf: QUEUE.asOf, access: ACCESS, case: { ...CASE_A, summary: "" } },
+        body: { case: { ...CASE_A, summary: "" } },
       },
     ]);
     const { loaders } = await import("@/lib/api/live/modules/platform");
@@ -233,11 +233,7 @@ describe("PL-07 support case queue", () => {
       { match: (p) => p.endsWith("/platform/support/cases"), body: QUEUE },
       {
         match: (p) => p.endsWith(`/platform/support/cases/${CASE_A.id}`),
-        body: {
-          asOf: QUEUE.asOf,
-          access: ACCESS,
-          case: { ...CASE_A, summary: "Ask the tenant to re-export with branch codes." },
-        },
+        body: { case: { ...CASE_A, summary: "Ask the tenant to re-export with branch codes." } },
       },
     ]);
     const { loaders } = await import("@/lib/api/live/modules/platform");
@@ -254,7 +250,7 @@ describe("PL-07 support case queue", () => {
       { match: (p) => p.endsWith("/platform/support/cases"), body: QUEUE },
       {
         match: (p) => p.endsWith(`/platform/support/cases/${CASE_A.id}`),
-        body: { asOf: QUEUE.asOf, access: ACCESS, case: { ...CASE_A, summary: "" } },
+        body: { case: { ...CASE_A, summary: "" } },
       },
     ]);
     const { loaders } = await import("@/lib/api/live/modules/platform");
