@@ -428,13 +428,26 @@ export function AppShell({ variant, children }: { variant: ShellVariant; childre
     );
   }
 
+  if (!session && sessionStatus === "ready") {
+    return (
+      <main id="main-content" className={styles.boot}>
+        <div className={styles.stateCard}>
+          <h1 className={styles.stateTitle}>{t("Sign in to continue")}</h1>
+          <Link href="/auth/sign-in" className={styles.stateLink}>
+            {t("Sign in")}
+          </Link>
+        </div>
+      </main>
+    );
+  }
+
   if (sessionStatus === "error" || !session) {
     return (
       <main id="main-content" className={styles.boot}>
         <ErrorState
           code={sessionError?.code ?? "error"}
           message={sessionError?.message}
-          onRetry={() => void refreshSession()}
+          onRetry={() => void refreshSession().catch(() => undefined)}
         />
       </main>
     );

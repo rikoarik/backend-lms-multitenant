@@ -1,5 +1,10 @@
 import { LearnerHomeScreen } from "@/features/learner/screens";
+import { WorkspaceLanding } from "@/components/shell/WorkspaceLanding";
 
 export default function Screen() {
-  return <LearnerHomeScreen />;
+  return (
+    <WorkspaceLanding area="learning">
+      <LearnerHomeScreen />
+    </WorkspaceLanding>
+  );
 }

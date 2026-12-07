@@ -17,6 +17,12 @@
   width: 100%;
 }
 
+.splitGrid[data-mode="live"] {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: var(--size-prose-max);
+  margin-inline: auto;
+}
+
 /* Left Side - Crisp White Framed Auth Panel */
 
 .formPane {

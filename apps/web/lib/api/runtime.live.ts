@@ -155,6 +155,7 @@ import {
   type LearningOfferingsDTO,
   type LearningScopeDTO,
   type LearningVersionDTO,
+  type MeDTO,
   type NotificationsDTO,
   type PlatformModuleDTO,
   type PlatformPlanDTO,
@@ -229,9 +230,7 @@ function mapMembership(dto: WorkspaceDTO, branches: BranchVM[]): MembershipVM {
       foreground: "",
       logoInitials: initialsOf(dto.tenantName),
     },
-    // Entitlements (WP02) and notifications are not implemented; the server
-    // reports the truthful current state rather than a fabricated list.
-    modules: dto.modules,
+    modules: dto.modules ?? [],
     planName: dto.planName,
     unreadNotifications: dto.unreadNotifications,
   };
@@ -3194,8 +3193,8 @@ function mapExportJobs(
   };
 }
 
-async function loadSession(): Promise<SessionVM> {
-  const [me, workspaces] = await Promise.all([liveApi.me(), liveApi.workspaces()]);
+async function loadSession(verifiedUser?: MeDTO): Promise<SessionVM> {
+  const [me, workspaces] = await Promise.all([verifiedUser ?? liveApi.me(), liveApi.workspaces()]);
   const memberships = await Promise.all(
     workspaces.memberships.map(async (workspace) => {
       const branches = await liveApi.branches(workspace.slug);
@@ -3217,6 +3216,23 @@ async function loadSession(): Promise<SessionVM> {
     activeBranchId: me.workspace.activeBranchId || "all",
     mode: asMode(me.workspace.mode),
   };
+}
+
+async function getSession(): Promise<SessionVM | null> {
+  const token = readToken();
+  if (!token) return null;
+
+  let me: MeDTO;
+  try {
+    me = await liveApi.me();
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      if (readToken() === token) clearToken();
+      return null;
+    }
+    throw error;
+  }
+  return loadSession(me);
 }
 
 async function withSession<T>(fn: () => Promise<T>, fallback: string): Promise<T> {
@@ -3260,23 +3276,29 @@ async function resolveActiveSlug(): Promise<string> {
 
 const livePorts: AppPorts = {
   session: {
-    get: () => withSession(loadSession, "Your session could not be loaded."),
+    get: () => withSession(getSession, "Your session could not be loaded."),
     switchTenant: (tenantId) =>
       withSession(async () => {
-        await liveApi.setWorkspace({ tenantId });
+        const { memberships } = await liveApi.workspaces();
+        const membership = memberships.find((item) => item.tenantId === tenantId);
+        const mode = membership?.modes[0];
+        if (!mode) throw new PortError("denied", "That workspace is not available to this account.");
+        await liveApi.setWorkspace({ tenantId, mode });
         return loadSession();
       }, "The workspace could not be switched."),
     switchBranch: (branchId) =>
       withSession(async () => {
-        await liveApi.setWorkspace({ branchId });
+        const { workspace } = await liveApi.me();
+        await liveApi.setWorkspace({ tenantId: workspace.activeTenantId, branchId, mode: workspace.mode });
         return loadSession();
       }, "The branch could not be switched."),
     switchMode: (mode) =>
       withSession(async () => {
-        await liveApi.setWorkspace({ mode });
+        const { workspace } = await liveApi.me();
+        await liveApi.setWorkspace({ tenantId: workspace.activeTenantId, branchId: workspace.activeBranchId, mode });
         return loadSession();
       }, "The workspace mode could not be switched."),
-    refresh: () => withSession(loadSession, "Your session could not be refreshed."),
+    refresh: () => withSession(getSession, "Your session could not be refreshed."),
   },
   data: {
     get: async <K extends ScreenId>(screen: K, query?: ScreenQuery): Promise<ScreenPayloads[K]> => {

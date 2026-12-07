@@ -149,7 +149,7 @@ export interface WorkspaceDTO {
   planName: string;
   role: string;
   modes: string[];
-  modules: string[];
+  modules: string[] | null;
   unreadNotifications: number;
   joinedAt: string;
   [key: string]: unknown;

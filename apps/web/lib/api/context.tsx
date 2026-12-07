@@ -10,11 +10,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { isPortError, PortError, portErrorCopy } from "./errors";
+import { isPortError, PortError } from "./errors";
 import type { AppPorts, AppRuntime, ScreenId, ScreenQuery } from "./ports";
 import { createRuntime } from "./runtime";
 import type { Scenario, SessionVM, WorkspaceMode } from "./types";
-import { useT } from "@/lib/i18n/provider";
 
 interface AppContextValue {
   ports: AppPorts;
@@ -22,7 +21,6 @@ interface AppContextValue {
   session: SessionVM | null;
   sessionStatus: "loading" | "ready" | "error";
   sessionError: PortError | null;
-  fatal: PortError | null;
   scopeKey: string;
   busy: boolean;
   scenario: Scenario;
@@ -55,7 +53,6 @@ interface AppProvidersProps {
 }
 
 export function AppProviders({ children, runtime, initialSession }: AppProvidersProps) {
-  const t = useT();
   const [runtimeValue] = useState<AppRuntime>(() => runtime ?? createRuntime());
   const ports = runtimeValue.ports;
   const [session, setSession] = useState<SessionVM | null>(initialSession ?? null);
@@ -63,29 +60,22 @@ export function AppProviders({ children, runtime, initialSession }: AppProviders
     initialSession ? "ready" : "loading",
   );
   const [sessionError, setSessionError] = useState<PortError | null>(null);
-  const [fatal, setFatal] = useState<PortError | null>(null);
   const [scopeVersion, setScopeVersion] = useState(0);
+  const sessionRevision = useRef(0);
   const [busy, setBusy] = useState(false);
   const [scenario, setScenarioState] = useState<Scenario>(() => ports.demo?.getScenario() ?? "success");
-  const mounted = useRef(true);
   const storedIdentity = useRef<string | null>(
     typeof window === "undefined" ? null : window.sessionStorage.getItem("lms.demoIdentity"),
   );
 
   useEffect(() => {
-    mounted.current = true;
-    if (initialSession) return () => {
-      mounted.current = false;
-    };
+    if (initialSession) return;
+    let cancelled = false;
+    const revision = sessionRevision.current;
     const load = async () => {
       if (runtimeValue.demo && ports.demo && storedIdentity.current) {
         try {
-          const next = await ports.demo.switchIdentity(storedIdentity.current);
-          if (mounted.current) {
-            setSession(next);
-            setSessionStatus("ready");
-          }
-          return;
+          return await ports.demo.switchIdentity(storedIdentity.current);
         } catch {
           storedIdentity.current = null;
           window.sessionStorage.removeItem("lms.demoIdentity");
@@ -95,28 +85,28 @@ export function AppProviders({ children, runtime, initialSession }: AppProviders
     };
     load()
       .then((next) => {
-        if (!mounted.current || !next) return;
+        if (cancelled || sessionRevision.current !== revision) return;
         setSession(next);
         setSessionStatus("ready");
       })
       .catch((error: unknown) => {
-        if (!mounted.current) return;
+        if (cancelled || sessionRevision.current !== revision) return;
         const failure =
           isPortError(error)
             ? error
             : new PortError("error", error instanceof Error ? error.message : "Session could not be loaded.");
         setSessionError(failure);
         setSessionStatus("error");
-        if (!runtimeValue.demo) setFatal(failure);
       });
     return () => {
-      mounted.current = false;
+      cancelled = true;
     };
   }, [ports, initialSession, runtimeValue.demo]);
 
-
-  const applySession = useCallback((next: SessionVM) => {
+  const applySession = useCallback((next: SessionVM | null) => {
+    sessionRevision.current += 1;
     setSession(next);
+    setSessionError(null);
     setSessionStatus("ready");
     setScopeVersion((version) => version + 1);
   }, []);
@@ -202,7 +192,6 @@ export function AppProviders({ children, runtime, initialSession }: AppProviders
     session,
     sessionStatus,
     sessionError,
-    fatal,
     scopeKey,
     busy,
     scenario,
@@ -214,19 +203,6 @@ export function AppProviders({ children, runtime, initialSession }: AppProviders
     refreshSession,
     activeMembership,
   };
-
-  if (fatal) {
-    const copy = portErrorCopy[fatal.code] ?? portErrorCopy.error;
-    return (
-      <main className="type-body" style={{ padding: "var(--space-8)", maxWidth: "var(--size-prose-max)" }}>
-        <h1 className="type-h1">{t(copy.title)}</h1>
-        <p style={{ marginTop: "var(--space-3)", color: "var(--color-text-secondary)" }}>{t(copy.description)}</p>
-        <p className="type-meta" style={{ marginTop: "var(--space-4)", color: "var(--color-text-muted)" }}>
-          {t("This build fails closed: synthetic data is never used as a fallback.")}
-        </p>
-      </main>
-    );
-  }
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

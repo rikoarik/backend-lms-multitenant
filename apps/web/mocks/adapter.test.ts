@@ -16,7 +16,7 @@ describe("demo ports: deterministic and fail-visible", () => {
     expect(right.status).toBe("ok");
     if (right.status === "ok") expect(right.redirectTo).toContain("/t/");
     const session = await ports.session.get();
-    expect(session.user.email).toBe("dimas@student.example");
+    expect(session?.user.email).toBe("dimas@student.example");
   });
 
   it("returns generic reset responses and rejects weak passwords", async () => {

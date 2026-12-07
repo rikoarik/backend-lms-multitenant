@@ -14,7 +14,7 @@ import {
   WarningCircle,
 } from "@phosphor-icons/react/dist/ssr";
 import { motion, useReducedMotion } from "motion/react";
-import { usePorts, useScreenData } from "@/lib/api/context";
+import { useApp, useScreenData } from "@/lib/api/context";
 import { actionErrorMessage } from "@/lib/api/action-error";
 import type { AuthPayload, VerifyMfaResult } from "@/lib/api/types";
 import { useT } from "@/lib/i18n/provider";
@@ -102,6 +102,11 @@ function presetForEmail(email: string): PreviewPreset {
 }
 
 export function AuthScreen() {
+  const { isDemo } = useApp();
+  return isDemo ? <DemoAuthScreen /> : <AuthContent />;
+}
+
+function DemoAuthScreen() {
   const { data, status, error, reload } = useScreenData("AU-01");
   if (status === "loading") return <LoadingState label="Loading sign-in" />;
   if (status === "error" || !data) {
@@ -110,31 +115,30 @@ export function AuthScreen() {
   return <AuthContent data={data} />;
 }
 
-function AuthContent({ data }: { data: AuthPayload }) {
+function AuthContent({ data }: { data?: AuthPayload }) {
   const t = useT();
-  const ports = usePorts();
+  const { ports, refreshSession } = useApp();
   const router = useRouter();
   const reducedMotion = useReducedMotion();
 
   const [view, setView] = useState<View>(
-    data.variant === "expired" ? "expired" : data.variant === "reset-confirm" ? "reset-confirm" : "sign-in",
+    data?.variant === "expired" ? "expired" : data?.variant === "reset-confirm" ? "reset-confirm" : "sign-in",
   );
-  const firstDemoAccount = data.demoAccounts[0];
+  const firstDemoAccount = data?.demoAccounts[0];
   const [email, setEmail] = useState(firstDemoAccount?.email ?? "");
   const [password, setPassword] = useState(firstDemoAccount?.password ?? "");
   const [showPassword, setShowPassword] = useState(false);
   const [challengeId, setChallengeId] = useState<string | null>(null);
-  const [mfaHint, setMfaHint] = useState(data.mfaHint ?? "");
+  const [mfaHint, setMfaHint] = useState(data?.mfaHint ?? "");
   const [code, setCode] = useState("");
   const [resetEmail, setResetEmail] = useState("");
-  const [resetToken, setResetToken] = useState(data.demoResetToken);
+  const [resetToken, setResetToken] = useState(data?.demoResetToken ?? "");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [resetError, setResetError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "danger" | "warning" | "success" | "info"; text: string } | null>(null);
-
-  const activePreview = presetForEmail(email);
+  const activePreview = data ? presetForEmail(email) : null;
 
   const submitSignIn = async () => {
     setBusy(true);
@@ -146,7 +150,12 @@ function AuthContent({ data }: { data: AuthPayload }) {
         return;
       }
       if (result.status === "ok") {
-        router.push(result.redirectTo);
+        if (!data) await refreshSession();
+        router.replace(result.redirectTo);
+        return;
+      }
+      if (!data) {
+        setMessage({ tone: "danger", text: t("Multi-factor sign-in is currently unavailable.") });
         return;
       }
       setChallengeId(result.challengeId);
@@ -232,7 +241,7 @@ function AuthContent({ data }: { data: AuthPayload }) {
 
   return (
     <section className={styles.splitShell} aria-label={t("Authentication")}>
-      <div className={styles.splitGrid}>
+      <div className={styles.splitGrid} data-mode={data ? "demo" : "live"}>
         {/* Left Side - Crisp White Framed Form Panel */}
         <div className={styles.formPane}>
           <div className={styles.paneTop}>
@@ -253,52 +262,59 @@ function AuthContent({ data }: { data: AuthPayload }) {
               {view === "sign-in" ? (
                 <>
                   <div className={styles.headingBlock}>
-                    <span className={styles.stepPill}>
-                      <Lock size={13} weight="bold" aria-hidden="true" />
-                      <span>{t("Simulated sign-in · Step 1 of 2")}</span>
-                    </span>
+                    {data ? (
+                      <span className={styles.stepPill}>
+                        <Lock size={13} weight="bold" aria-hidden="true" />
+                        <span>{t("Simulated sign-in · Step 1 of 2")}</span>
+                      </span>
+                    ) : null}
                     <h1 className={styles.title}>{t("Sign in to your account")}</h1>
-                    <p className={styles.sub}>
-                      {t("One global account across organizations. This demo never stores or transmits credentials.")}
-                    </p>
+                    {data ? (
+                      <p className={styles.sub}>
+                        {t("One global account across organizations. This demo never stores or transmits credentials.")}
+                      </p>
+                    ) : null}
                   </div>
 
-                  {/* Quick-fill Demo Identities (replaces fake OAuth buttons with honest DexSkill personas) */}
-                  <div className={styles.demoStrip} role="group" aria-label={t("Demo accounts")}>
-                    {data.demoAccounts.map((account) => {
-                      const selected = email.toLowerCase() === account.email.toLowerCase();
-                      return (
-                        <button
-                          key={account.email}
-                          type="button"
-                          className={styles.demoChip}
-                          data-active={selected ? "true" : "false"}
-                          aria-pressed={selected}
-                          title={`${account.label} (${account.persona}) · ${account.email}`}
-                          onClick={() => {
-                            setEmail(account.email);
-                            setPassword(account.password);
-                            setMessage(null);
-                            setView("sign-in");
-                          }}
-                        >
-                          <span className={styles.demoChipAvatar} aria-hidden="true">
-                            {selected ? <Check size={12} weight="bold" /> : initialsFor(account.label)}
-                          </span>
-                          <span className={styles.demoChipText}>
-                            <span className={styles.demoChipName}>{account.label.split(" ")[0]}</span>
-                            <span className={styles.demoChipRole}>{t(shortRole(account.persona))}</span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {data ? (
+                    <>
+                      <div className={styles.demoStrip} role="group" aria-label={t("Demo accounts")}>
+                        {data.demoAccounts.map((account) => {
+                          const selected = email.toLowerCase() === account.email.toLowerCase();
+                          return (
+                            <button
+                              key={account.email}
+                              type="button"
+                              className={styles.demoChip}
+                              data-active={selected ? "true" : "false"}
+                              aria-pressed={selected}
+                              title={`${account.label} (${account.persona}) · ${account.email}`}
+                              onClick={() => {
+                                setEmail(account.email);
+                                setPassword(account.password);
+                                setMessage(null);
+                                setView("sign-in");
+                              }}
+                            >
+                              <span className={styles.demoChipAvatar} aria-hidden="true">
+                                {selected ? <Check size={12} weight="bold" /> : initialsFor(account.label)}
+                              </span>
+                              <span className={styles.demoChipText}>
+                                <span className={styles.demoChipName}>{account.label.split(" ")[0]}</span>
+                                <span className={styles.demoChipRole}>{t(shortRole(account.persona))}</span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
 
-                  <div className={styles.orDivider} aria-hidden="true">
-                    <span className={styles.orLine} />
-                    <span>{t("or continue with email")}</span>
-                    <span className={styles.orLine} />
-                  </div>
+                      <div className={styles.orDivider} aria-hidden="true">
+                        <span className={styles.orLine} />
+                        <span>{t("or continue with email")}</span>
+                        <span className={styles.orLine} />
+                      </div>
+                    </>
+                  ) : null}
 
                   <form
                     className={styles.stack}
@@ -354,21 +370,23 @@ function AuthContent({ data }: { data: AuthPayload }) {
                       <span>{t("Continue")}</span>
                       <ArrowRight size={16} weight="bold" aria-hidden="true" className={styles.submitArrow} />
                     </Button>
-                    <div className={styles.footerLinks}>
-                      <button
-                        type="button"
-                        className={styles.linkButton}
-                        onClick={() => {
-                          setMessage(null);
-                          setView("reset-request");
-                        }}
-                      >
-                        {t("Forgot password")}
-                      </button>
-                      <Link href="/account/workspaces" className={styles.footerLink}>
-                        {t("Use another workspace")}
-                      </Link>
-                    </div>
+                    {data ? (
+                      <div className={styles.footerLinks}>
+                        <button
+                          type="button"
+                          className={styles.linkButton}
+                          onClick={() => {
+                            setMessage(null);
+                            setView("reset-request");
+                          }}
+                        >
+                          {t("Forgot password")}
+                        </button>
+                        <Link href="/account/workspaces" className={styles.footerLink}>
+                          {t("Use another workspace")}
+                        </Link>
+                      </div>
+                    ) : null}
                   </form>
                 </>
               ) : null}
@@ -534,7 +552,7 @@ function AuthContent({ data }: { data: AuthPayload }) {
                 </div>
               ) : null}
 
-              {view === "reset-confirm" ? (
+              {view === "reset-confirm" && data ? (
                 <>
                   <div className={styles.headingBlock}>
                     <span className={styles.stepPill}>
@@ -668,14 +686,15 @@ function AuthContent({ data }: { data: AuthPayload }) {
             </div>
           </div>
 
-          <p className={styles.paneBottom}>
-            {t("Synthetic identities only. Selecting a demo chip fills the form without signing in.")} ·{" "}
-            <span className={styles.paneBottomMono}>{data.supportEmail}</span>
-          </p>
+          {data ? (
+            <p className={styles.paneBottom}>
+              {t("Synthetic identities only. Selecting a demo chip fills the form without signing in.")} ·{" "}
+              <span className={styles.paneBottomMono}>{data.supportEmail}</span>
+            </p>
+          ) : null}
         </div>
 
-        {/* Right Side - Full-Height FlutedGlass Showcase & Tilted Floating Workspace Mockup */}
-        <aside className={styles.visualPane} aria-label={t("DexSkill workspace preview")}>
+        {activePreview ? <aside className={styles.visualPane} aria-label={t("DexSkill workspace preview")}>
           <div className={styles.flutedLayer} aria-hidden="true">
             <div className={styles.flutedFallback} />
             <FlutedBackdrop className={styles.flutedCanvas} />
@@ -783,7 +802,7 @@ function AuthContent({ data }: { data: AuthPayload }) {
               </motion.div>
             </div>
           </div>
-        </aside>
+        </aside> : null}
       </div>
     </section>
   );

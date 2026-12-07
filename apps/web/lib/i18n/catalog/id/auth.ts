@@ -6,6 +6,8 @@ export const auth: Catalog = {
   "you@example.org": "you@example.org",
   "000000": "000000",
   "Simulated sign-in · Step 1 of 2": "Masuk simulasi · Langkah 1 dari 2",
+  "Multi-factor sign-in is currently unavailable.": "Login dengan autentikasi multifaktor belum tersedia.",
+  "Sign in to continue": "Masuk untuk melanjutkan",
   "One global account across organizations. This demo never stores or transmits credentials.":
     "Satu akun global untuk berbagai organisasi. Demo ini tidak pernah menyimpan atau mengirim kredensial.",
   "or continue with email": "atau lanjutkan dengan email",

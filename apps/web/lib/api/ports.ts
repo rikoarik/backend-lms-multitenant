@@ -272,11 +272,11 @@ export interface ScreenQuery {
 }
 
 export interface SessionPort {
-  get(): Promise<SessionVM>;
+  get(): Promise<SessionVM | null>;
   switchTenant(tenantId: string): Promise<SessionVM>;
   switchBranch(branchId: string | "all"): Promise<SessionVM>;
   switchMode(mode: WorkspaceMode): Promise<SessionVM>;
-  refresh(): Promise<SessionVM>;
+  refresh(): Promise<SessionVM | null>;
 }
 
 export interface ScreenDataPort {

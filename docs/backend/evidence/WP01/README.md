@@ -106,3 +106,33 @@ dev-only delivery, truthful empty modules/notifications, platform-scoped provisi
 - Branding, profile preferences, MFA enrollment and account export/deletion are not
   implemented; the live adapter fails closed for them.
 - No production, security-compliance or deployment claim.
+
+## Web integration regression (2026-12-07)
+
+Chromium exercised a local Next.js live runtime against the Go API and an isolated
+PostgreSQL database. The test verifies that an anonymous user can reach the login
+form, incorrect credentials are rejected, and a workspace owner can sign in,
+open the workspace, see a persisted course, reload, and switch between Manage
+and Learn without losing the tenant context. The fixture creates the tenant and
+course through the Go API and assigns a learning plan through the platform API.
+The browser regression passed against both the development server and a local
+production web build sharing an origin with the Go API. The 169 frontend tests,
+TypeScript, targeted ESLint, and the live build's check for mock modules passed.
+
+The provisional frontend reuses the existing auth, workspace and learning API
+operations. It accepts older workspace responses with `modules: null` as an empty
+module list. The live Manage and Teach home routes open the existing course
+catalogue, and the live Learn home route opens My Learning. Provider-backed MFA
+and password-reset delivery remain outside this verification.
+
+To rerun, use a disposable PostgreSQL database with the repository migrations,
+the Go API in development mode, and a web server with `tools/select-runtime.mjs`
+set to `live`. Set `LMS_PLATFORM_ADMIN_EMAILS` on the API to the fixture admin's
+email. With separate API and web origins, configure `LMS_CORS_ORIGINS` on the API
+and `NEXT_PUBLIC_LMS_API_URL` on the web build. Set `PW_BASE_URL`,
+`PW_API_BASE_URL` (including `/api/v1`), `PW_PLATFORM_ADMIN_EMAIL` and
+`PW_PLATFORM_ADMIN_PASSWORD`. Run the Playwright suite from `apps/web`.
+
+```sh
+npx playwright test -c playwright.live.config.ts
+```
