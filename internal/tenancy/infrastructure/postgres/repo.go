@@ -29,6 +29,7 @@ func (r *repos) Tenants() tenancyApp.TenantRepo         { return &TenantRepo{exe
 func (r *repos) Memberships() tenancyApp.MembershipRepo { return &MembershipRepo{exec: r.exec} }
 func (r *repos) Invitations() tenancyApp.InvitationRepo { return &InvitationRepo{exec: r.exec} }
 func (r *repos) Branches() tenancyApp.BranchRepo        { return &BranchRepo{exec: r.exec} }
+func (r *repos) Onboarding() tenancyApp.OnboardingRepo  { return &OnboardingRepo{exec: r.exec} }
 func (r *repos) Outbox() tenancyApp.OutboxPublisher     { return &Publisher{exec: r.exec} }
 
 // TenantRepo pgx impl.
@@ -302,4 +303,173 @@ func (p *Publisher) PublishMemberJoined(ctx context.Context, tenantID, userID uu
 	tid := tenantID
 	return p.appendEvent(ctx, outbox.New("member.joined", 1, &tid, userID.String(), 1, actorRef, correlationID,
 		map[string]any{"userId": userID.String()}))
+}
+
+// OnboardingRepo pgx impl. Both tables are platform-scoped by RLS; callers must
+// open a platform transaction.
+type OnboardingRepo struct{ exec db.Executor }
+
+const onboardingCaseCols = `id,case_ref,customer_name,target_tenant_slug,preset,assigned_to,assigned_user_id,
+status,status_reason,csv_file_name,csv_columns,csv_rows,csv_issues,csv_summary,provisioning_id,
+provisioning_steps,provisioning_started_at,provisioning_finished_at,created_by,created_at,updated_at`
+
+type onboardingSummaryJSON struct {
+	Valid    int `json:"valid"`
+	Warnings int `json:"warnings"`
+	Errors   int `json:"errors"`
+}
+
+func onboardingRowsJSON(rows []map[string]string) ([]byte, error) {
+	if rows == nil {
+		rows = []map[string]string{}
+	}
+	return json.Marshal(rows)
+}
+
+func onboardingIssuesJSON(issues []tenancyDomain.CsvIssue) ([]byte, error) {
+	if issues == nil {
+		issues = []tenancyDomain.CsvIssue{}
+	}
+	return json.Marshal(issues)
+}
+
+func onboardingStepsJSON(steps []tenancyDomain.ProvisioningStep) ([]byte, error) {
+	if steps == nil {
+		steps = []tenancyDomain.ProvisioningStep{}
+	}
+	return json.Marshal(steps)
+}
+
+func scanOnboardingCase(row interface{ Scan(...any) error }) (*tenancyDomain.OnboardingCase, error) {
+	var c tenancyDomain.OnboardingCase
+	var rowsRaw, issuesRaw, summaryRaw, stepsRaw []byte
+	err := row.Scan(
+		&c.ID, &c.CaseRef, &c.CustomerName, &c.TargetTenantSlug, &c.Preset, &c.AssignedTo,
+		&c.AssignedUserID, &c.Status, &c.StatusReason, &c.CSV.FileName, &c.CSV.Columns,
+		&rowsRaw, &issuesRaw, &summaryRaw, &c.ProvisioningID, &stepsRaw,
+		&c.StartedAt, &c.FinishedAt, &c.CreatedBy, &c.CreatedAt, &c.UpdatedAt,
+	)
+	if err != nil {
+		return nil, db.MapError(err, "onboarding case not found")
+	}
+	if err := json.Unmarshal(rowsRaw, &c.CSV.Rows); err != nil {
+		return nil, db.MapError(err, "failed to read the roster preview")
+	}
+	if err := json.Unmarshal(issuesRaw, &c.CSV.Issues); err != nil {
+		return nil, db.MapError(err, "failed to read roster issues")
+	}
+	var summary onboardingSummaryJSON
+	if err := json.Unmarshal(summaryRaw, &summary); err != nil {
+		return nil, db.MapError(err, "failed to read roster summary")
+	}
+	c.CSV.Valid, c.CSV.Warnings, c.CSV.Errors = summary.Valid, summary.Warnings, summary.Errors
+	if err := json.Unmarshal(stepsRaw, &c.Steps); err != nil {
+		return nil, db.MapError(err, "failed to read provisioning steps")
+	}
+	if c.CSV.Rows == nil {
+		c.CSV.Rows = []map[string]string{}
+	}
+	if c.CSV.Issues == nil {
+		c.CSV.Issues = []tenancyDomain.CsvIssue{}
+	}
+	if c.CSV.Columns == nil {
+		c.CSV.Columns = []string{}
+	}
+	if c.Steps == nil {
+		c.Steps = []tenancyDomain.ProvisioningStep{}
+	}
+	return &c, nil
+}
+
+func (r *OnboardingRepo) Create(ctx context.Context, c *tenancyDomain.OnboardingCase) error {
+	rows, err := onboardingRowsJSON(c.CSV.Rows)
+	if err != nil {
+		return db.MapError(err, "failed to encode the roster preview")
+	}
+	issues, err := onboardingIssuesJSON(c.CSV.Issues)
+	if err != nil {
+		return db.MapError(err, "failed to encode roster issues")
+	}
+	summary, err := json.Marshal(onboardingSummaryJSON{Valid: c.CSV.Valid, Warnings: c.CSV.Warnings, Errors: c.CSV.Errors})
+	if err != nil {
+		return db.MapError(err, "failed to encode the roster summary")
+	}
+	steps, err := onboardingStepsJSON(c.Steps)
+	if err != nil {
+		return db.MapError(err, "failed to encode provisioning steps")
+	}
+	err = r.exec.QueryRow(ctx, `INSERT INTO onboarding_cases(
+		id,customer_name,target_tenant_slug,preset,assigned_to,assigned_user_id,status,status_reason,
+		csv_file_name,csv_columns,csv_rows,csv_issues,csv_summary,provisioning_id,provisioning_steps,
+		provisioning_started_at,provisioning_finished_at,created_by,created_at,updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+		RETURNING case_ref`,
+		c.ID, c.CustomerName, c.TargetTenantSlug, c.Preset, c.AssignedTo, c.AssignedUserID, c.Status,
+		c.StatusReason, c.CSV.FileName, c.CSV.Columns, rows, issues, summary, c.ProvisioningID, steps,
+		c.StartedAt, c.FinishedAt, c.CreatedBy, c.CreatedAt, c.UpdatedAt,
+	).Scan(&c.CaseRef)
+	if err != nil {
+		return db.MapError(err, "failed to create the onboarding case")
+	}
+	return nil
+}
+
+func (r *OnboardingRepo) FindByRef(ctx context.Context, caseRef string) (*tenancyDomain.OnboardingCase, error) {
+	return scanOnboardingCase(r.exec.QueryRow(ctx,
+		`SELECT `+onboardingCaseCols+` FROM onboarding_cases WHERE case_ref=$1`, caseRef))
+}
+
+func (r *OnboardingRepo) FindOpenByTarget(ctx context.Context, targetTenantSlug string) (*tenancyDomain.OnboardingCase, error) {
+	return scanOnboardingCase(r.exec.QueryRow(ctx,
+		`SELECT `+onboardingCaseCols+` FROM onboarding_cases
+		 WHERE target_tenant_slug=$1 AND status IN ('queued','running','needs_attention')
+		 LIMIT 1`, targetTenantSlug))
+}
+
+func (r *OnboardingRepo) List(ctx context.Context, limit int) ([]*tenancyDomain.OnboardingCase, error) {
+	rows, err := r.exec.Query(ctx,
+		`SELECT `+onboardingCaseCols+` FROM onboarding_cases ORDER BY created_at DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, db.MapError(err, "failed to list onboarding cases")
+	}
+	defer rows.Close()
+	out := []*tenancyDomain.OnboardingCase{}
+	for rows.Next() {
+		c, serr := scanOnboardingCase(rows)
+		if serr != nil {
+			return nil, serr
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (r *OnboardingRepo) AppendEvent(ctx context.Context, e *tenancyDomain.OnboardingEvent) error {
+	_, err := r.exec.Exec(ctx, `INSERT INTO onboarding_case_events(
+		id,case_id,actor_user_id,actor_label,action,target,reason,scope,created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		e.ID, e.CaseID, e.ActorUserID, e.ActorLabel, e.Action, e.Target, e.Reason, e.Scope, e.CreatedAt)
+	if err != nil {
+		return db.MapError(err, "failed to append the onboarding case event")
+	}
+	return nil
+}
+
+func (r *OnboardingRepo) ListEvents(ctx context.Context, caseID uuid.UUID) ([]tenancyDomain.OnboardingEvent, error) {
+	rows, err := r.exec.Query(ctx, `SELECT id,case_id,actor_user_id,actor_label,action,target,reason,scope,created_at
+		FROM onboarding_case_events WHERE case_id=$1 ORDER BY created_at`, caseID)
+	if err != nil {
+		return nil, db.MapError(err, "failed to list onboarding case events")
+	}
+	defer rows.Close()
+	out := []tenancyDomain.OnboardingEvent{}
+	for rows.Next() {
+		var e tenancyDomain.OnboardingEvent
+		if err := rows.Scan(&e.ID, &e.CaseID, &e.ActorUserID, &e.ActorLabel, &e.Action, &e.Target,
+			&e.Reason, &e.Scope, &e.CreatedAt); err != nil {
+			return nil, db.MapError(err, "failed to read the onboarding case event")
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }

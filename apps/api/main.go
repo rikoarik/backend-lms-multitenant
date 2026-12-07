@@ -798,6 +798,10 @@ func main() {
 	// Tenancy is constructed first: it satisfies the identity TenantAccess port.
 	tenancySvc := tenancyApp.NewTenantService(tenancyInfra.NewFactory(), pool, clk, nil)
 	tenancyHandler := tenancyHttp.NewHandler(tenancySvc)
+	// Assisted onboarding (ON-03) is a platform-support workflow: cases live in
+	// platform scope and the routes are mounted behind the operator policy.
+	onboardingSvc := tenancyApp.NewOnboardingService(tenancyInfra.NewFactory(), pool, clk)
+	onboardingHandler := tenancyHttp.NewOnboardingHandler(onboardingSvc)
 
 	entSvc := entApp.NewService(entInfra.NewFactory(), pool, clk, dnsResolver{})
 	entHandler := entHttp.NewHandler(entSvc, workspaceAccessor{svc: tenancySvc})
@@ -1011,6 +1015,7 @@ func main() {
 				pp.Use(platformPolicy.Require)
 				entHandler.PlatformRoutes(pp)
 				privacyHandler.PlatformRoutes(pp)
+				onboardingHandler.PlatformRoutes(pp)
 			})
 		})
 	})

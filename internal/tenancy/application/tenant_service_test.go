@@ -106,13 +106,20 @@ type fakeRepos struct {
 	tenants     *fakeTenantRepo
 	memberships *fakeMembershipRepo
 	invitations *fakeInvitationRepo
+	onboarding  *fakeOnboardingRepo
 }
 
 func (f fakeRepos) Tenants() TenantRepo         { return f.tenants }
 func (f fakeRepos) Memberships() MembershipRepo { return f.memberships }
 func (f fakeRepos) Invitations() InvitationRepo { return f.invitations }
 func (f fakeRepos) Branches() BranchRepo        { return fakeBranchRepo{} }
-func (f fakeRepos) Outbox() OutboxPublisher     { return fakeOutbox{} }
+func (f fakeRepos) Onboarding() OnboardingRepo {
+	if f.onboarding != nil {
+		return f.onboarding
+	}
+	return &fakeOnboardingRepo{}
+}
+func (f fakeRepos) Outbox() OutboxPublisher { return fakeOutbox{} }
 
 type fakeFactory struct{ repos fakeRepos }
 
