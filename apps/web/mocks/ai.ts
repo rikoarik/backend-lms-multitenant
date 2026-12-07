@@ -131,9 +131,10 @@ function quota(ctx: AIContextInput, used: number, limit: number) {
 }
 
 /**
- * The only restriction this module owns is consent. Exam and live suppression are owned by the
- * FE06/FE08 integration boundary (a learner in an attempt or a live room must not open the tutor);
- * this package does not fake that state. See docs/frontend/known-partials.md.
+ * Exam and live suppression are derived from the learner's session state (`activeAttempts` /
+ * `activeRooms` in the demo adapter), not from a client flag. The FE shell only mirrors the
+ * resulting restriction; the authoritative gate (including the live-room and exam state) is
+ * owned by the server.
  */
 function restrictionFor(
   ctx: AIContextInput,
