@@ -38,6 +38,12 @@ func (h *Handler) ProtectedRoutes(r chi.Router) {
 	r.Post("/auth/sign-out", h.SignOut)
 	r.Get("/auth/me", h.Me)
 	r.Patch("/account/workspace", h.SetWorkspace)
+	r.Get("/account/preferences", h.GetPreferences)
+	r.Put("/account/preferences", h.UpdatePreferences)
+	r.Get("/account/sessions", h.ListSessions)
+	r.Delete("/account/sessions/{sessionId}", h.RevokeSession)
+	r.Get("/account/deletion-request", h.GetDeletionRequest)
+	r.Post("/account/deletion-request", h.RequestDeletion)
 }
 
 type userDTO struct {

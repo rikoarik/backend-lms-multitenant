@@ -17,37 +17,49 @@ import styles from "./account.module.css";
 
 export function ProfileScreen() {
   const { data, status, error, reload } = useScreenData("AU-02");
+  // Owned above the content so a reload after a mutation cannot unmount the
+  // confirmation the user just earned.
+  const [notice, setNotice] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
   if (status === "loading") return <LoadingState label="Loading account" />;
   if (status === "error" || !data) {
     return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
   }
-  return <ProfileContent data={data} reload={reload} />;
+  return <ProfileContent data={data} reload={reload} notice={notice} setNotice={setNotice} />;
 }
 
-function ProfileContent({ data, reload }: { data: AccountProfilePayload; reload: () => void }) {
+function ProfileContent({
+  data,
+  reload,
+  notice,
+  setNotice,
+}: {
+  data: AccountProfilePayload;
+  reload: () => void;
+  notice: { tone: "success" | "danger"; text: string } | null;
+  setNotice: (notice: { tone: "success" | "danger"; text: string } | null) => void;
+}) {
   const ports = usePorts();
   const { t, locale, setLocale } = useI18n();
   const [preferences, setPreferences] = useState(data.preferences);
-  const [saveState, setSaveState] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
+  const [baseline, setBaseline] = useState(data.preferences);
   const [saving, setSaving] = useState(false);
   const [sessionToRevoke, setSessionToRevoke] = useState<SessionDeviceVM | null>(null);
   const [revoking, setRevoking] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState("");
-  const [deleteState, setDeleteState] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const [exportState, setExportState] = useState<string | null>(null);
 
   const savePreferences = async () => {
     setSaving(true);
-    setSaveState(null);
+    setNotice(null);
     try {
       const result = await ports.actions.updatePreferences(preferences);
-      setSaveState({ tone: result.status === "saved" ? "success" : "danger", text: result.message });
-      reload();
+      setNotice({ tone: result.status === "saved" ? "success" : "danger", text: result.message });
+      if (result.status === "saved") setBaseline(preferences);
     } catch (error) {
-      setSaveState({ tone: "danger", text: actionErrorMessage(error, "Preferences could not be saved.") });
+      setNotice({ tone: "danger", text: actionErrorMessage(error, "Preferences could not be saved.") });
     } finally {
       setSaving(false);
     }
@@ -60,7 +72,7 @@ function ProfileContent({ data, reload }: { data: AccountProfilePayload; reload:
     try {
       const result = await ports.actions.revokeSession({ sessionId: sessionToRevoke.id });
       if (result.status === "revoked") {
-        setSaveState({ tone: "success", text: result.message });
+        setNotice({ tone: "success", text: result.message });
         setSessionToRevoke(null);
         reload();
       } else {
@@ -89,8 +101,8 @@ function ProfileContent({ data, reload }: { data: AccountProfilePayload; reload:
     setDeleteError(null);
     try {
       const result = await ports.actions.requestAccountDeletion({ confirmation: deleteConfirm });
-      if (result.status === "scheduled") {
-        setDeleteState(result.message);
+      if (result.status === "scheduled" || result.status === "recorded") {
+        setNotice({ tone: "success", text: result.message });
         setDeleteOpen(false);
         setDeleteConfirm("");
         reload();
@@ -118,7 +130,7 @@ function ProfileContent({ data, reload }: { data: AccountProfilePayload; reload:
           </>
         }
       />
-      {saveState ? <Alert tone={saveState.tone}>{saveState.text}</Alert> : null}
+      {notice ? <Alert tone={notice.tone}>{notice.text}</Alert> : null}
 
       <div className={styles.grid}>
         <div className={styles.stack}>
@@ -179,7 +191,7 @@ function ProfileContent({ data, reload }: { data: AccountProfilePayload; reload:
               <Button variant="primary" loading={saving} onClick={() => void savePreferences()}>
                 Save preferences
               </Button>
-              <Button variant="tertiary" onClick={() => setPreferences(data.preferences)} disabled={saving}>
+              <Button variant="tertiary" onClick={() => setPreferences(baseline)} disabled={saving}>
                 Reset to last saved
               </Button>
             </div>
@@ -239,7 +251,7 @@ function ProfileContent({ data, reload }: { data: AccountProfilePayload; reload:
             )}
           </Card>
 
-          <Card title="Data & privacy" description="Requests are recorded with a status; no production job runs in this demo.">
+          <Card title="Data & privacy" description="Requests are recorded with a server status. Deletion is not executed by this build.">
             <div className={styles.dataBlock}>
               <div>
                 <p className={styles.dataTitle}>{t("Export account data")}</p>
@@ -271,7 +283,7 @@ function ProfileContent({ data, reload }: { data: AccountProfilePayload; reload:
                 <p className={styles.dataTitle}>{t("Delete account")}</p>
                 <p className={styles.dataText}>
                   {t(
-                    "Deletion is blocked while you are the sole owner of a workspace. This demo only records a request; nothing is deleted.",
+                    "Deletion is blocked while you are the sole owner of a workspace. This build only records a request; nothing is deleted.",
                   )}
                 </p>
               </div>
@@ -290,7 +302,6 @@ function ProfileContent({ data, reload }: { data: AccountProfilePayload; reload:
                 )}
               </Alert>
             ) : null}
-            {deleteState ? <p className={styles.dataText}>{t(deleteState)}</p> : null}
           </Card>
         </div>
 
@@ -299,8 +310,8 @@ function ProfileContent({ data, reload }: { data: AccountProfilePayload; reload:
             <DefinitionList
               items={[
                 { label: "Workspaces", value: "Managed from Workspaces" },
-                { label: "Security", value: "MFA simulated" },
-                { label: "Data region", value: "Demo only" },
+                { label: "Security", value: "MFA not enabled (A13 pending)" },
+                { label: "Data region", value: "Not configured" },
               ]}
             />
             <div className={styles.actions}>
@@ -309,9 +320,9 @@ function ProfileContent({ data, reload }: { data: AccountProfilePayload; reload:
               </ButtonLink>
             </div>
           </Card>
-          <Alert tone="info" title="Demo behavior">
-            Session revocation, export and deletion are deterministic mock responses. They are not real security
-            operations and do not prove account deletion.
+          <Alert tone="info" title="What is real here">
+            Revoking a session invalidates that token on the server. Account export has no endpoint yet. Deleting an
+            account only records a request; nothing is deleted until the retention and verification flow is approved.
           </Alert>
           <Card title="Need help?">
             <p className={styles.dataText}>
@@ -341,7 +352,7 @@ function ProfileContent({ data, reload }: { data: AccountProfilePayload; reload:
         {sessionToRevoke ? (
           <>
             <p>
-              {t("{device} in {location} will be signed out. In production the session token is invalidated server-side.", {
+              {t("{device} in {location} will be signed out. The session token is invalidated server-side.", {
                 device: sessionToRevoke.device,
                 location: sessionToRevoke.location,
               })}
@@ -364,7 +375,7 @@ function ProfileContent({ data, reload }: { data: AccountProfilePayload; reload:
         destructive
       >
         <p>
-          {t("This demo records a request only. Type")} <strong>DELETE</strong> {t("to confirm the acknowledgement.")}
+          {t("This records a request only. Type")} <strong>DELETE</strong> {t("to confirm the acknowledgement.")}
         </p>
         {deleteError ? (
           <div style={{ marginTop: "var(--space-3)" }}>

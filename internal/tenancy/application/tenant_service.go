@@ -364,6 +364,9 @@ func (s *TenantService) AcceptInvitation(ctx context.Context, in AcceptInput) (*
 		if inv.IsAccepted() {
 			return apperror.New(apperror.CodeConflict, "invitation already accepted")
 		}
+		if inv.IsDeclined() {
+			return apperror.New(apperror.CodeConflict, "invitation was declined")
+		}
 		if inv.IsExpired(now) {
 			return apperror.New(apperror.CodeValidation, "invitation expired")
 		}

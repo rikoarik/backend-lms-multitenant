@@ -157,8 +157,75 @@ export interface WorkspaceDTO {
 
 export interface WorkspacesDTO {
   memberships: WorkspaceDTO[];
-  invitations: unknown[];
+  invitations: AccountInvitationDTO[];
   canCreate: boolean;
+  [key: string]: unknown;
+}
+
+export interface AccountPreferencesDTO {
+  locale: string;
+  timeZone: string;
+  emailNotifications: boolean;
+  productUpdates: boolean;
+  updatedAt: string;
+  stored: boolean;
+  [key: string]: unknown;
+}
+
+export interface AccountPreferencesDataDTO {
+  preferences: AccountPreferencesDTO;
+  [key: string]: unknown;
+}
+
+export interface AccountSessionDTO {
+  id: string;
+  device: string;
+  browser: string;
+  location: string;
+  current: boolean;
+  lastActiveAt: string;
+  createdAt: string;
+  expiresAt: string;
+  [key: string]: unknown;
+}
+
+export interface AccountSessionsDataDTO {
+  sessions: AccountSessionDTO[];
+  [key: string]: unknown;
+}
+
+export interface AccountDeletionRequestDTO {
+  id: string;
+  status: "pending_verification" | "scheduled";
+  requestedAt: string;
+  [key: string]: unknown;
+}
+
+export interface AccountDeletionRequestDataDTO {
+  request: AccountDeletionRequestDTO | null;
+  [key: string]: unknown;
+}
+
+export interface AccountInvitationDTO {
+  id: string;
+  tenantName: string;
+  slug: string;
+  preset: string;
+  role: string;
+  invitedBy: string;
+  expiresAt: string;
+  status: "pending" | "expired";
+  [key: string]: unknown;
+}
+
+export interface AccountInvitationsDataDTO {
+  invitations: AccountInvitationDTO[];
+  [key: string]: unknown;
+}
+
+export interface DeclineInvitationDTO {
+  status: string;
+  invitationId: string;
   [key: string]: unknown;
 }
 
@@ -1059,6 +1126,21 @@ export const liveApi = {
     api.post<InviteDTO>(`/tenants/${encodeURIComponent(slug)}/invites`, input),
   acceptInvitation: (invitationId: string) =>
     api.post<AcceptDTO>("/tenant-invitations/accept", { invitationId }),
+  declineInvitation: (invitationId: string) =>
+    api.post<DeclineInvitationDTO>(`/tenant-invitations/${encodeURIComponent(invitationId)}/decline`, {}),
+  accountInvitations: () => api.get<AccountInvitationsDataDTO>("/account/invitations"),
+  accountPreferences: () => api.get<AccountPreferencesDataDTO>("/account/preferences"),
+  updateAccountPreferences: (input: {
+    locale: string;
+    timeZone: string;
+    emailNotifications: boolean;
+    productUpdates: boolean;
+  }) => api.put<AccountPreferencesDataDTO>("/account/preferences", input),
+  accountSessions: () => api.get<AccountSessionsDataDTO>("/account/sessions"),
+  revokeAccountSession: (sessionId: string) => api.del<void>(`/account/sessions/${encodeURIComponent(sessionId)}`),
+  accountDeletionRequest: () => api.get<AccountDeletionRequestDataDTO>("/account/deletion-request"),
+  requestAccountDeletion: (confirmation: string) =>
+    api.post<AccountDeletionRequestDataDTO>("/account/deletion-request", { confirmation }),
   setWorkspace: (input: { tenantId?: string; branchId?: string; mode?: string }) =>
     api.patch<StatusDTO>("/account/workspace", input),
   tenantModules: (slug: string) => api.get<TenantModulesDTO>(`/tenants/${encodeURIComponent(slug)}/modules`),

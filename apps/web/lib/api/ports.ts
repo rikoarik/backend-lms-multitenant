@@ -314,7 +314,10 @@ export interface ActionPort {
   }): Promise<{ status: "saved" | "error"; message: string }>;
   revokeSession(input: { sessionId: string }): Promise<{ status: "revoked" | "error"; message: string }>;
   requestAccountExport(): Promise<{ status: "queued" | "error"; message: string }>;
-  requestAccountDeletion(input: { confirmation: string }): Promise<{ status: "scheduled" | "error"; message: string }>;
+  requestAccountDeletion(input: { confirmation: string }): Promise<{
+    status: "scheduled" | "recorded" | "error";
+    message: string;
+  }>;
   acceptInvitation(invitationId: string): Promise<InvitationResult>;
   declineInvitation(invitationId: string): Promise<InvitationResult>;
   checkSlug(slug: string): Promise<SlugCheckResult>;

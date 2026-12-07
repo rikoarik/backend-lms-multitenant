@@ -26,9 +26,13 @@ func (f *fakeTransactor) Do(_ context.Context, _ db.Scope, fn func(db.Executor) 
 
 type fakeTenantRepo struct {
 	findBySlug func(ctx context.Context, slug string) (*tenancyDomain.Tenant, error)
+	findByID   func(ctx context.Context, id uuid.UUID) (*tenancyDomain.Tenant, error)
 }
 
-func (f *fakeTenantRepo) FindByID(context.Context, uuid.UUID) (*tenancyDomain.Tenant, error) {
+func (f *fakeTenantRepo) FindByID(ctx context.Context, id uuid.UUID) (*tenancyDomain.Tenant, error) {
+	if f.findByID != nil {
+		return f.findByID(ctx, id)
+	}
 	return nil, apperror.New(apperror.CodeNotFound, "tenant not found")
 }
 func (f *fakeTenantRepo) FindBySlug(ctx context.Context, slug string) (*tenancyDomain.Tenant, error) {
@@ -62,7 +66,10 @@ func (f *fakeMembershipRepo) ListByTenant(context.Context, uuid.UUID) ([]tenancy
 }
 
 type fakeInvitationRepo struct {
-	find func(ctx context.Context, hash string) (*tenancyDomain.Invitation, error)
+	find        func(ctx context.Context, hash string) (*tenancyDomain.Invitation, error)
+	findByID    func(ctx context.Context, id uuid.UUID) (*tenancyDomain.Invitation, error)
+	listByEmail func(ctx context.Context, email string) ([]tenancyDomain.Invitation, error)
+	declined    []uuid.UUID
 }
 
 func (f *fakeInvitationRepo) FindByTokenHash(ctx context.Context, hash string) (*tenancyDomain.Invitation, error) {
@@ -71,14 +78,27 @@ func (f *fakeInvitationRepo) FindByTokenHash(ctx context.Context, hash string) (
 	}
 	return nil, apperror.New(apperror.CodeNotFound, "invitation not found")
 }
-func (f *fakeInvitationRepo) FindByID(context.Context, uuid.UUID) (*tenancyDomain.Invitation, error) {
+func (f *fakeInvitationRepo) FindByID(ctx context.Context, id uuid.UUID) (*tenancyDomain.Invitation, error) {
+	if f.findByID != nil {
+		return f.findByID(ctx, id)
+	}
 	return nil, apperror.New(apperror.CodeNotFound, "invitation not found")
 }
 func (f *fakeInvitationRepo) ListByTenant(context.Context, uuid.UUID) ([]tenancyDomain.Invitation, error) {
 	return nil, nil
 }
+func (f *fakeInvitationRepo) ListByEmail(ctx context.Context, email string) ([]tenancyDomain.Invitation, error) {
+	if f.listByEmail != nil {
+		return f.listByEmail(ctx, email)
+	}
+	return nil, nil
+}
 func (f *fakeInvitationRepo) Create(context.Context, *tenancyDomain.Invitation) error  { return nil }
 func (f *fakeInvitationRepo) MarkAccepted(context.Context, uuid.UUID, time.Time) error { return nil }
+func (f *fakeInvitationRepo) MarkDeclined(_ context.Context, id uuid.UUID, _ time.Time) error {
+	f.declined = append(f.declined, id)
+	return nil
+}
 
 type fakeBranchRepo struct{}
 

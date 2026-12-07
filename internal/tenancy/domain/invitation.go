@@ -16,6 +16,7 @@ type Invitation struct {
 	TokenHash  string // hashed invite token; never return raw token
 	ExpiresAt  time.Time
 	AcceptedAt *time.Time
+	DeclinedAt *time.Time
 	CreatedBy  *uuid.UUID
 	CreatedAt  time.Time
 }
@@ -45,6 +46,17 @@ func (inv *Invitation) IsExpired(now time.Time) bool {
 
 func (inv *Invitation) IsAccepted() bool {
 	return inv.AcceptedAt != nil
+}
+
+// IsDeclined reports an invitation the recipient explicitly refused. Accepted
+// and declined are mutually exclusive.
+func (inv *Invitation) IsDeclined() bool {
+	return inv.DeclinedAt != nil
+}
+
+// IsPending reports an invitation that can still be answered at now.
+func (inv *Invitation) IsPending(now time.Time) bool {
+	return !inv.IsAccepted() && !inv.IsDeclined() && !inv.IsExpired(now)
 }
 
 // InvitationRepository port.

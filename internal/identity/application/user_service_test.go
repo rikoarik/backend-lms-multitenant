@@ -115,6 +115,16 @@ func (f *fakeSessionRepo) FindByTokenHash(_ context.Context, hash string) (*iden
 	return nil, apperror.New(apperror.CodeNotFound, "session not found")
 }
 
+func (f *fakeSessionRepo) ListByUser(_ context.Context, userID uuid.UUID) ([]*identityDomain.Session, error) {
+	out := make([]*identityDomain.Session, 0, len(f.byID))
+	for _, s := range f.byID {
+		if s.UserID == userID {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
 func (f *fakeSessionRepo) Revoke(_ context.Context, id uuid.UUID, at time.Time) error {
 	f.revoked = append(f.revoked, id)
 	if s, ok := f.byID[id]; ok {
@@ -177,15 +187,62 @@ func (f *fakeResetRepo) MarkUsed(_ context.Context, id uuid.UUID, at time.Time) 
 	return nil
 }
 
-type fakeRepos struct {
-	users   *fakeUserRepo
-	session *fakeSessionRepo
-	reset   *fakeResetRepo
+type fakePreferenceRepo struct {
+	byUser map[uuid.UUID]*identityDomain.Preferences
 }
 
-func (f fakeRepos) Users() UserRepo                   { return f.users }
-func (f fakeRepos) Sessions() SessionRepo             { return f.session }
-func (f fakeRepos) PasswordResets() PasswordResetRepo { return f.reset }
+func newFakePreferenceRepo() *fakePreferenceRepo {
+	return &fakePreferenceRepo{byUser: map[uuid.UUID]*identityDomain.Preferences{}}
+}
+
+func (f *fakePreferenceRepo) Get(_ context.Context, userID uuid.UUID) (*identityDomain.Preferences, error) {
+	if p, ok := f.byUser[userID]; ok {
+		return p, nil
+	}
+	return nil, apperror.New(apperror.CodeNotFound, "preferences not set")
+}
+
+func (f *fakePreferenceRepo) Upsert(_ context.Context, p *identityDomain.Preferences) error {
+	f.byUser[p.UserID] = p
+	return nil
+}
+
+type fakeDeletionRepo struct {
+	rows []*identityDomain.DeletionRequest
+}
+
+func (f *fakeDeletionRepo) Create(_ context.Context, r *identityDomain.DeletionRequest) error {
+	for _, existing := range f.rows {
+		if existing.UserID == r.UserID && (existing.Status == "pending_verification" || existing.Status == "scheduled") {
+			return apperror.New(apperror.CodeConflict, "record already exists")
+		}
+	}
+	f.rows = append(f.rows, r)
+	return nil
+}
+
+func (f *fakeDeletionRepo) LatestByUser(_ context.Context, userID uuid.UUID) (*identityDomain.DeletionRequest, error) {
+	for i := len(f.rows) - 1; i >= 0; i-- {
+		if f.rows[i].UserID == userID {
+			return f.rows[i], nil
+		}
+	}
+	return nil, apperror.New(apperror.CodeNotFound, "no deletion request")
+}
+
+type fakeRepos struct {
+	users    *fakeUserRepo
+	session  *fakeSessionRepo
+	reset    *fakeResetRepo
+	prefs    *fakePreferenceRepo
+	deletion *fakeDeletionRepo
+}
+
+func (f fakeRepos) Users() UserRepo                       { return f.users }
+func (f fakeRepos) Sessions() SessionRepo                 { return f.session }
+func (f fakeRepos) PasswordResets() PasswordResetRepo     { return f.reset }
+func (f fakeRepos) Preferences() PreferenceRepo           { return f.prefs }
+func (f fakeRepos) DeletionRequests() DeletionRequestRepo { return f.deletion }
 
 type fakeFactory struct{ repos fakeRepos }
 
@@ -209,6 +266,8 @@ type harness struct {
 	users    *fakeUserRepo
 	sessions *fakeSessionRepo
 	resets   *fakeResetRepo
+	prefs    *fakePreferenceRepo
+	deletion *fakeDeletionRepo
 	tenants  *fakeTenantAccess
 	tx       *fakeTransactor
 	svc      *UserService
@@ -219,10 +278,12 @@ func newHarness() *harness {
 		users:    newFakeUserRepo(),
 		sessions: newFakeSessionRepo(),
 		resets:   newFakeResetRepo(),
+		prefs:    newFakePreferenceRepo(),
+		deletion: &fakeDeletionRepo{},
 		tenants:  &fakeTenantAccess{},
 		tx:       &fakeTransactor{},
 	}
-	repos := fakeRepos{users: h.users, session: h.sessions, reset: h.resets}
+	repos := fakeRepos{users: h.users, session: h.sessions, reset: h.resets, prefs: h.prefs, deletion: h.deletion}
 	h.svc = NewUserService(fakeFactory{repos: repos}, h.tx, h.tenants,
 		fixedClock{at: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)})
 	return h

@@ -369,11 +369,122 @@ components:
           items: { $ref: '#/components/schemas/Workspace' }
         invitations:
           type: array
-          description: Pending invitations. Empty until the notifications module lists them.
-          items:
-            type: object
-            additionalProperties: true
+          description: Invitations addressed to the actor's verified email.
+          items: { $ref: '#/components/schemas/AccountInvitation' }
         canCreate: { type: boolean }
+    Preferences:
+      type: object
+      required: [locale, timeZone, emailNotifications, productUpdates, updatedAt, stored]
+      properties:
+        locale: { type: string, enum: [id, en] }
+        timeZone:
+          type: string
+          description: IANA timezone name validated by the server.
+        emailNotifications: { type: boolean }
+        productUpdates: { type: boolean }
+        updatedAt:
+          type: string
+          description: RFC 3339 timestamp, empty when the values are unsaved defaults.
+        stored:
+          type: boolean
+          description: False when the payload is the documented provisional default.
+    PreferencesData:
+      type: object
+      required: [preferences]
+      properties:
+        preferences: { $ref: '#/components/schemas/Preferences' }
+    PreferencesUpdate:
+      type: object
+      additionalProperties: false
+      required: [locale, timeZone, emailNotifications, productUpdates]
+      properties:
+        locale: { type: string, enum: [id, en] }
+        timeZone: { type: string }
+        emailNotifications: { type: boolean }
+        productUpdates: { type: boolean }
+    SessionDevice:
+      type: object
+      required: [id, device, browser, location, current, lastActiveAt, createdAt, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        device:
+          type: string
+          description: Captured device label; empty when the client sent none.
+        browser:
+          type: string
+          description: Empty — this build does not record a parsed user agent.
+        location:
+          type: string
+          description: Empty — no geolocation provider is connected; the IP is not guessed.
+        current: { type: boolean }
+        lastActiveAt:
+          type: string
+          description: RFC 3339 last-used time, empty when never touched.
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+    SessionsData:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items: { $ref: '#/components/schemas/SessionDevice' }
+    DeletionRequest:
+      type: object
+      required: [id, status, requestedAt]
+      properties:
+        id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [pending_verification, scheduled]
+          description: >
+            pending_verification is the only status recorded today; scheduled is
+            reserved for an approved retention/verification decision (A14/G1).
+        requestedAt: { type: string, format: date-time }
+    DeletionRequestData:
+      type: object
+      required: [request]
+      properties:
+        request:
+          oneOf:
+            - $ref: '#/components/schemas/DeletionRequest'
+            - type: 'null'
+    DeletionRequestCreate:
+      type: object
+      additionalProperties: false
+      required: [confirmation]
+      properties:
+        confirmation:
+          type: string
+          enum: [DELETE]
+          description: Explicit acknowledgement; no data is deleted by recording it.
+    AccountInvitation:
+      type: object
+      required: [id, tenantName, slug, preset, role, invitedBy, expiresAt, status]
+      properties:
+        id: { type: string, format: uuid }
+        tenantName: { type: string }
+        slug: { type: string }
+        preset: { type: string, enum: [school, higher_ed, corporate, training_center, creator, community] }
+        role: { type: string }
+        invitedBy:
+          type: string
+          description: Empty — the inviter's profile is not readable by a non-member.
+        expiresAt: { type: string, format: date-time }
+        status: { type: string, enum: [pending, expired] }
+    AccountInvitationsData:
+      type: object
+      required: [invitations]
+      properties:
+        invitations:
+          type: array
+          items: { $ref: '#/components/schemas/AccountInvitation' }
+    DeclineInvitationData:
+      type: object
+      required: [status, invitationId]
+      properties:
+        status: { type: string, enum: [declined] }
+        invitationId: { type: string, format: uuid }
     Member:
       type: object
       required: [id, userId, email, displayName, role, status, createdAt]
@@ -5672,6 +5783,154 @@ paths:
                   correlationId: { type: string }
         '401': { $ref: '#/components/responses/Error' }
 
+  /account/preferences:
+    get:
+      summary: Account-wide display and notification preferences
+      description: >
+        Returns the saved preferences, or the documented provisional defaults
+        with stored=false when the account has not saved any yet.
+      operationId: accountGetPreferences
+      x-provisional: true
+      responses:
+        '200':
+          description: preferences
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/PreferencesData' }
+                  correlationId: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+    put:
+      summary: Save account-wide display and notification preferences
+      operationId: accountUpdatePreferences
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PreferencesUpdate' }
+      responses:
+        '200':
+          description: saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/PreferencesData' }
+                  correlationId: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /account/sessions:
+    get:
+      summary: Active sessions issued to the actor
+      description: >
+        Revoked and expired sessions are excluded. The raw bearer token and its
+        hash are never returned.
+      operationId: accountListSessions
+      x-provisional: true
+      responses:
+        '200':
+          description: sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/SessionsData' }
+                  correlationId: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /account/sessions/{sessionId}:
+    delete:
+      summary: Revoke one of the actor's other sessions
+      description: >
+        The current session is refused (use POST /auth/sign-out). A session
+        belonging to another account is never reachable.
+      operationId: accountRevokeSession
+      x-provisional: true
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: revoked }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /account/deletion-request:
+    get:
+      summary: The recorded account deletion request, or null
+      operationId: accountGetDeletionRequest
+      x-provisional: true
+      responses:
+        '200':
+          description: request or null
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/DeletionRequestData' }
+                  correlationId: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Record an account deletion request (does not delete the account)
+      description: >
+        Stores the acknowledged intent with status pending_verification. The
+        retention window, legal hold and re-authentication flow are pending
+        A14/G1, so this endpoint never claims the account was deleted. A second
+        request returns the row already on record.
+      operationId: accountRequestDeletion
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeletionRequestCreate' }
+      responses:
+        '201':
+          description: recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/DeletionRequestData' }
+                  correlationId: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+
+  /account/invitations:
+    get:
+      summary: Invitations addressed to the actor's verified email
+      operationId: accountListInvitations
+      x-provisional: true
+      responses:
+        '200':
+          description: invitations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/AccountInvitationsData' }
+                  correlationId: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+
+
   /tenants/check-slug:
     get:
       summary: Check slug availability
@@ -5822,6 +6081,36 @@ paths:
                 required: [data, correlationId]
                 properties:
                   data: { $ref: '#/components/schemas/AcceptData' }
+                  correlationId: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /tenant-invitations/{invitationId}/decline:
+    post:
+      summary: Decline an invitation addressed to the actor
+      description: >
+        Only the recipient can decline. An accepted, already declined or
+        expired invitation is refused; the row is kept for the audit trail.
+      operationId: tenantsDeclineInvitation
+      x-provisional: true
+      parameters:
+        - name: invitationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: declined
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/DeclineInvitationData' }
                   correlationId: { type: string }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }

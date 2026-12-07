@@ -40,6 +40,8 @@ func (h *Handler) ProtectedRoutes(r chi.Router) {
 	r.Get("/tenants/{tenantSlug}/members", h.ListMembers)
 	r.Post("/tenants/{tenantSlug}/invites", h.Invite)
 	r.Post("/tenant-invitations/accept", h.AcceptInvitation)
+	r.Post("/tenant-invitations/{invitationId}/decline", h.DeclineInvitation)
+	r.Get("/account/invitations", h.ListInvitations)
 	r.Get("/tenants/{tenantSlug}/branches", h.ListBranches)
 	r.Post("/tenants/{tenantSlug}/branches", h.CreateBranch)
 }
@@ -202,6 +204,14 @@ func (h *Handler) Workspaces(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, err)
 		return
 	}
+	// The invitations field used to be hardcoded to []. It now carries the
+	// actor's real pending invitations so a client cannot read "none" when one
+	// exists. A failure here must not silently report an empty inbox.
+	pending, err := h.tenantSvc.ListInvitations(r.Context(), actor)
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
 	items := make([]workspaceDTO, 0, len(workspaces))
 	for _, ws := range workspaces {
 		items = append(items, workspaceDTO{
@@ -212,9 +222,13 @@ func (h *Handler) Workspaces(w http.ResponseWriter, r *http.Request) {
 			JoinedAt: ws.JoinedAt.Format(time.RFC3339),
 		})
 	}
+	invitationItems := make([]invitationDTO, 0, len(pending))
+	for _, item := range pending {
+		invitationItems = append(invitationItems, toInvitationDTO(item))
+	}
 	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{
 		"memberships": items,
-		"invitations": []any{},
+		"invitations": invitationItems,
 		"canCreate":   true,
 	})
 }
@@ -344,6 +358,78 @@ func (h *Handler) AcceptInvitation(w http.ResponseWriter, r *http.Request) {
 		"tenantSlug": out.Tenant.Slug,
 		"tenantName": out.Tenant.Name,
 		"role":       out.Membership.Role,
+	})
+}
+
+type invitationDTO struct {
+	ID         string `json:"id"`
+	TenantName string `json:"tenantName"`
+	Slug       string `json:"slug"`
+	Preset     string `json:"preset"`
+	Role       string `json:"role"`
+	// InvitedBy is empty: the inviter's profile is not readable by a
+	// non-member, and the API never guesses an identity from a UUID.
+	InvitedBy string `json:"invitedBy"`
+	ExpiresAt string `json:"expiresAt"`
+	Status    string `json:"status"`
+}
+
+func toInvitationDTO(item tenancyApp.PendingInvitation) invitationDTO {
+	status := "pending"
+	if item.Expired {
+		status = "expired"
+	}
+	name, slug, preset := "", "", ""
+	if item.Tenant != nil {
+		name, slug, preset = item.Tenant.Name, item.Tenant.Slug, string(item.Tenant.Preset)
+	}
+	return invitationDTO{
+		ID: item.Invitation.ID.String(), TenantName: name, Slug: slug, Preset: preset,
+		Role: item.Invitation.Role, InvitedBy: "",
+		ExpiresAt: item.Invitation.ExpiresAt.UTC().Format(time.RFC3339), Status: status,
+	}
+}
+
+// ListInvitations returns invitations addressed to the signed-in account.
+func (h *Handler) ListInvitations(w http.ResponseWriter, r *http.Request) {
+	actor, err := authn.RequireActor(r.Context())
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	invitations, err := h.tenantSvc.ListInvitations(r.Context(), actor)
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	items := make([]invitationDTO, 0, len(invitations))
+	for _, item := range invitations {
+		items = append(items, toInvitationDTO(item))
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{"invitations": items})
+}
+
+// DeclineInvitation records the recipient's refusal. It does not delete the
+// invitation row: the response is kept for the workspace audit trail.
+func (h *Handler) DeclineInvitation(w http.ResponseWriter, r *http.Request) {
+	actor, err := authn.RequireActor(r.Context())
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	id, perr := uuid.Parse(chi.URLParam(r, "invitationId"))
+	if perr != nil {
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "invalid invitationId"))
+		return
+	}
+	inv, err := h.tenantSvc.DeclineInvitation(r.Context(), actor, id)
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{
+		"status":       "declined",
+		"invitationId": inv.ID.String(),
 	})
 }
 
