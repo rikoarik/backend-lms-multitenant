@@ -56,6 +56,7 @@ func (stubRepos) Memberships() tenancyApp.MembershipRepo { return nil }
 func (stubRepos) Invitations() tenancyApp.InvitationRepo { return nil }
 func (stubRepos) Branches() tenancyApp.BranchRepo        { return nil }
 func (stubRepos) Onboarding() tenancyApp.OnboardingRepo  { return stubOnboardingRepo{} }
+func (stubRepos) WhiteLabel() tenancyApp.WhiteLabelRepo  { return nil }
 func (stubRepos) Outbox() tenancyApp.OutboxPublisher     { return nil }
 
 type stubFactory struct{}
