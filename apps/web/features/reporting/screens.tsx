@@ -77,7 +77,7 @@ export function ReportCatalogScreen() {
   const [selectedId, setSelectedId] = useState("");
   const [savedViewId, setSavedViewId] = useState("");
   if (status === "loading") return <LoadingState label="Loading reports" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   const selected = data.definitions.find((definition) => definition.id === selectedId) ?? data.definitions[0] ?? null;
   const selectedView = data.savedViews.find((view) => view.id === savedViewId) ?? null;
   return (
@@ -182,7 +182,7 @@ export function ReportExportsScreen() {
   const [definitionId, setDefinitionId] = useState("");
   const [format, setFormat] = useState<"csv" | "xlsx">("csv");
   if (status === "loading") return <LoadingState label="Loading export jobs" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   const selectedDefinition = definitionId || data.options[0]?.value || "";
 
   async function request() {
@@ -199,30 +199,39 @@ export function ReportExportsScreen() {
     <Page eyebrow="Reporting" title="Exports" description="Export jobs stay queued without a worker." scope={data.scope}>
       <ResultAlert result={result} />
       <Card title="Request an export" description={data.worker.note}>
-        <div className={styles.formRow}>
-          <Field label="Report" htmlFor="export-report" hint="Only reports in your scope can be exported.">
-            <Select id="export-report" value={selectedDefinition} onChange={(event) => setDefinitionId(event.target.value)}>
-              {data.options.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Format" htmlFor="export-format" hint={data.formats.find((entry) => entry.value === format)?.note}>
-            <Select id="export-format" value={format} onChange={(event) => setFormat(event.target.value === "xlsx" ? "xlsx" : "csv")}>
-              {data.formats.map((entry) => (
-                <option key={entry.value} value={entry.value}>
-                  {entry.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <div className={styles.actions}>
-            <Button variant="primary" onClick={request}>{t("Queue export")}</Button>
-          </div>
-        </div>
-        <p className={styles.muted}>{t(data.expiryPolicy)}</p>
+        {data.options.length === 0 ? (
+          <EmptyState
+            title="No reports configured"
+            description="A report appears once its definition and period are configured."
+          />
+        ) : (
+          <>
+            <div className={styles.formRow}>
+              <Field label="Report" htmlFor="export-report" hint="Only reports in your scope can be exported.">
+                <Select id="export-report" value={selectedDefinition} onChange={(event) => setDefinitionId(event.target.value)}>
+                  {data.options.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Format" htmlFor="export-format" hint={data.formats.find((entry) => entry.value === format)?.note}>
+                <Select id="export-format" value={format} onChange={(event) => setFormat(event.target.value === "xlsx" ? "xlsx" : "csv")}>
+                  {data.formats.map((entry) => (
+                    <option key={entry.value} value={entry.value}>
+                      {entry.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <div className={styles.actions}>
+                <Button variant="primary" onClick={request}>{t("Queue export")}</Button>
+              </div>
+            </div>
+            <p className={styles.muted}>{t(data.expiryPolicy)}</p>
+          </>
+        )}
       </Card>
       <Card title="Export jobs" description="A queued job has no file. Nothing here can be downloaded.">
         <DataTable table={data.table} />
@@ -258,7 +267,7 @@ export function IntegrationsScreen() {
   const t = useT();
   const { data, status, error, reload } = useScreenData("IN-01");
   if (status === "loading") return <LoadingState label="Loading integrations" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return (
     <Page eyebrow="Integrations" title="Connected services" description={data.credentialPolicy} scope={data.scope}>
       <Card title="Integrations">
@@ -312,7 +321,7 @@ export function IntegrationsScreen() {
 export function ImportMappingScreen() {
   const { data, status, error, reload } = useScreenData("IN-02");
   if (status === "loading") return <LoadingState label="Loading import mapping" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <ImportMappingContent data={data} />;
 }
 
@@ -373,7 +382,7 @@ export function AutomationRulesScreen() {
   const [reason, setReason] = useState("");
   const [templateId, setTemplateId] = useState("");
   if (status === "loading") return <LoadingState label="Loading automation" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
 
   const selectedRule = ruleId || data.rules[0]?.id || "";
   const selectedTemplate = data.templates.find((template) => template.id === templateId) ?? null;
@@ -482,7 +491,7 @@ export function AutomationRunsScreen() {
   const t = useT();
   const { data, status, error, reload } = useScreenData("AT-02");
   if (status === "loading") return <LoadingState label="Loading run history" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return (
     <Page eyebrow="Automation" title="Run history" description={data.worker.note} scope={data.scope}>
       <div className={styles.metrics}>

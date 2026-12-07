@@ -76,7 +76,7 @@ export function CorporateGroupsScreen() {
   const t = useT();
   const { data, status, error, reload } = useScreenData("CP-01");
   if (status === "loading") return <LoadingState label="Loading groups" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return (
     <Page eyebrow="Corporate" title="Groups & onboarding" description={data.policy} scope={data.scope}>
       <div className={styles.twoCol}>
@@ -107,7 +107,7 @@ export function CorporateAssignmentsScreen() {
   const t = useT();
   const { data, status, error, reload } = useScreenData("CP-02");
   if (status === "loading") return <LoadingState label="Loading assignments" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return (
     <Page eyebrow="Corporate" title="Training assignments" description={data.policy} scope={data.scope}>
       <Card title="Assignments">
@@ -139,7 +139,7 @@ export function CorporateCompetenciesScreen() {
       </div>
     );
   }
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return (
     <CorporateCompetenciesContent
       data={data}
@@ -238,7 +238,7 @@ export function SupervisorTeamScreen() {
   const t = useT();
   const { data, status, error, reload } = useScreenData("CP-04");
   if (status === "loading") return <LoadingState label="Loading team" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return (
     <Page eyebrow="Supervisor" title="My team" description={data.policy} scope={data.scope}>
       <div className={styles.metrics}>
@@ -272,7 +272,7 @@ export function CommunityFeedScreen() {
       </div>
     );
   }
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return (
     <CommunityFeedContent
       data={data}
@@ -389,7 +389,7 @@ function CommunityFeedContent({
 export function CommunityGroupsScreen() {
   const { data, status, error, reload } = useScreenData("CM-02");
   if (status === "loading") return <LoadingState label="Loading groups" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return (
     <Page eyebrow="Community" title="Groups" description={data.policy} scope={data.scope}>
       <Card title="Available groups">
@@ -402,7 +402,7 @@ export function CommunityGroupsScreen() {
 export function CommunityAchievementsScreen() {
   const { data, status, error, reload } = useScreenData("CM-03");
   if (status === "loading") return <LoadingState label="Loading achievements" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <CommunityAchievementsContent data={data} />;
 }
 
@@ -466,7 +466,7 @@ export function CommunityModerationScreen() {
       </div>
     );
   }
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return (
     <CommunityModerationContent
       data={data}

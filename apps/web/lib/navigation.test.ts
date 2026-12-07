@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildMembership, TENANTS } from "@/mocks/fixtures";
+import { buildMembership, PRESETS, TENANTS } from "@/mocks/fixtures";
 import {
   accountGroups,
   crumbs,
@@ -64,6 +64,28 @@ describe("navigation derives from entitlement, role and mode", () => {
     expect(TERMS.school.course).toBe("Subject");
     expect(TERMS.higher_ed.course).toBe("Course");
     expect(TERMS.corporate.learner).toBe("Employee");
+  });
+
+  it("preset terminology and navigation terms never drift apart", () => {
+    // `PRESETS` (onboarding/marketing) and `TERMS` (navigation) are two hand-maintained copies.
+    // This guard fails the moment they disagree, instead of shipping one vocabulary on the
+    // marketing page and another inside the workspace.
+    const byKey = new Map(PRESETS.map((preset) => [preset.key, preset.terminology]));
+    const fields = ["learner", "instructor", "course", "group", "organization"] as const;
+    const drift: string[] = [];
+    for (const [key, terms] of Object.entries(TERMS)) {
+      const preset = byKey.get(key as keyof typeof TERMS);
+      if (!preset) {
+        drift.push(`${key}: missing from PRESETS`);
+        continue;
+      }
+      for (const field of fields) {
+        if (preset[field] !== terms[field]) {
+          drift.push(`${key}.${field}: PRESETS="${preset[field]}" TERMS="${terms[field]}"`);
+        }
+      }
+    }
+    expect(drift, `Terminology drift:\n${drift.join("\n")}`).toEqual([]);
   });
 
   it("breadcrumbs cap depth and never repeat the tenant slug", () => {

@@ -118,11 +118,44 @@ const normalise = (raw) =>
     .replace(/\{slug\}/, "{tenantSlug}")
     .replace(/\{classId\}/, "{classId}");
 
+/**
+ * Module client files build paths through a local helper, e.g.
+ * `const base = (slug) => \`/tenants/${...}/school\`` then `` `${base(slug)}/academic` ``.
+ * Resolve those helpers so coverage reflects real reach, not regex luck.
+ */
+function collectClientPaths(content) {
+  const prefixes = new Map();
+  for (const match of content.matchAll(/const\s+(\w+)\s*=\s*\([^)]*\)\s*=>\s*[`"](\/[^`"]+)[`"]/g)) {
+    prefixes.set(match[1], match[2]);
+  }
+
+  const resolved = new Set();
+  const add = (raw) => {
+    let value = String(raw);
+    // Expand `${helper(...)}` using the helper's own path prefix.
+    value = value.replace(/\$\{(\w+)\([^)]*\)\}/g, (whole, name) => prefixes.get(name) ?? whole);
+    for (const candidate of [value, normalise(value)]) {
+      if (candidate.startsWith("/")) resolved.add(candidate);
+    }
+  };
+
+  for (const match of content.matchAll(/[`"](\/(?:tenants|platform|auth|account|storefronts|media|certificates|healthz|openapi)[^`"]*)[`"]/g)) {
+    add(match[1]);
+  }
+  for (const match of content.matchAll(/[`"](\$\{\w+\([^)]*\)\}[^`"]*)[`"]/g)) {
+    add(match[1]);
+  }
+  // Also expand the helper declarations themselves (they describe real prefixes).
+  for (const prefix of prefixes.values()) add(prefix);
+  return resolved;
+}
+
 const calledPaths = new Set();
 for (const file of callFiles) {
   const content = await readFile(file, "utf8");
-  for (const match of content.matchAll(/[`"](\/(?:tenants|platform|auth|account|storefronts|media|certificates|healthz|openapi)[^`"]*)[`"]/g)) {
-    const normalised = normalise(match[1]);
+  for (const found of collectClientPaths(content)) {
+    calledPaths.add(found);
+    const normalised = normalise(found);
     if (normalised) calledPaths.add(normalised);
   }
 }

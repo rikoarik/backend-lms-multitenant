@@ -217,3 +217,28 @@ describe("FE07 screens render with the shared UI", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Tenant AI configuration" })).toBeInTheDocument();
   });
 });
+
+describe("FE07 live restriction is server-derived", () => {
+  it("restricts the tutor while the learner is in a live room and restores it on the way out", async () => {
+    const ports = await asLearner();
+    await ports.actions.updateAIConsent({ granted: true });
+    expect((await ports.data.get("AI-01")).restriction).toBe("none");
+
+    // Opening the room is the demo's server-side "learner is in a live session" signal.
+    await ports.data.get("LV-03", { id: "lv_algebra_01" });
+    const during = await ports.data.get("AI-01");
+    expect(during.restriction).toBe("live");
+    expect(during.restrictionReason).toMatch(/live session/i);
+    expect(during.composerDisabledReason).toMatch(/live session/i);
+
+    // Returning to the lobby clears the presence signal.
+    await ports.data.get("LV-02", { id: "lv_algebra_01" });
+    expect((await ports.data.get("AI-01")).restriction).toBe("none");
+  });
+
+  it("does not lock the tutor when staff preview a room", async () => {
+    const ports = await asInstructor();
+    await ports.data.get("LV-03", { id: "lv_algebra_01" });
+    expect((await ports.data.get("AI-01")).restriction).toBe("none");
+  });
+});

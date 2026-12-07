@@ -74,7 +74,10 @@ for (const base of roots) {
     if (!allowedExtensions.has(extension)) continue;
     if (/\.test\.(ts|tsx)$/.test(relPath)) continue;
     const content = await readFile(file, "utf8");
-    const lines = content.split("\n");
+    // Block comments are prose, not declarations: replace each `/* … */` span with spaces so the
+    // line numbers stay accurate and a comment mentioning a value cannot trip a rule.
+    const code = content.replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, " "));
+    const lines = code.split("\n");
 
     lines.forEach((line, index) => {
       const at = `${relPath}:${index + 1}`;
