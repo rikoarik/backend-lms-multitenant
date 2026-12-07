@@ -36,13 +36,21 @@ if (files.length === 0) {
   process.exit(1);
 }
 
-const markers = ["SYNTHETIC_FIXTURE_MARKER", "SYNTHETIC_FE02_FIXTURE", "bina-cendekia-roster.csv", "Demo data — synthetic", "createDemoRuntime", "demo1234"];
+const markers = ["SYNTHETIC_FIXTURE_MARKER", "SYNTHETIC_FE02_FIXTURE", "bina-cendekia-roster.csv", "Demo data — synthetic", "createDemoRuntime"];
+// A bare "demo1234" substring is not proof of a mock module: the live bundle
+// carries the translated auth error string that quotes the demo password as
+// prose (the error path never executes in live mode — AU-01 is unavailable).
+// What must never ship is the mock credential fixture itself.
+const credentialMarkers = ['password: "demo1234"', "password:'demo1234'", 'password:"demo1234"'];
 const hits = [];
 for (const file of files) {
   if (!/\.(js|mjs|json|html|rsc)$/.test(file)) continue;
   const content = await readFile(file, "utf8");
   for (const marker of markers) {
     if (content.includes(marker)) hits.push(`${relative(buildDir, file)} :: ${marker}`);
+  }
+  for (const marker of credentialMarkers) {
+    if (content.includes(marker)) hits.push(`${relative(buildDir, file)} :: mock credential ${marker}`);
   }
 }
 

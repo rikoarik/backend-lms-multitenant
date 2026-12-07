@@ -30,10 +30,25 @@ type Config struct {
 // Load reads and validates configuration. Local .env loading is done by the
 // caller (apps/api, apps/worker) via godotenv when present; this package never
 // imports provider SDKs or touches the network.
+//
+// PORT (Vercel/container runtimes): when LMS_API_ADDR still holds the default
+// value, a PORT env var overrides just the port — e.g. PORT=80 with the
+// default :8080 yields :80. An explicit LMS_API_ADDR always wins.
 func Load() (Config, error) {
+	addr := envOr("LMS_API_ADDR", ":8080")
+	const defaultAddr = ":8080"
+	if addr == defaultAddr {
+		if port := strings.TrimSpace(os.Getenv("PORT")); port != "" {
+			if strings.HasPrefix(port, ":") {
+				addr = port
+			} else {
+				addr = ":" + strings.TrimLeft(port, ":")
+			}
+		}
+	}
 	cfg := Config{
 		Env:                 envOr("LMS_ENV", "development"),
-		APIAddr:             envOr("LMS_API_ADDR", ":8080"),
+		APIAddr:             addr,
 		DatabaseURL:         strings.TrimSpace(os.Getenv("LMS_DATABASE_URL")),
 		TestDatabaseURL:     strings.TrimSpace(os.Getenv("LMS_TEST_DATABASE_URL")),
 		LogLevel:            envOr("LMS_LOG_LEVEL", "info"),

@@ -1,0 +1,42 @@
+# Dexotic Universal LMS — Go API on Vercel (container service)
+#
+# Build: multi-stage, static binary + ffmpeg for the provisional WP03
+# transcoder adapter (ADR-005). A managed transcoding service replaces this
+# adapter at G1.
+#
+# Runtime contract (Vercel container functions):
+# - listen on $PORT (Vercel routes HTTP to port 80 by default; PORT env
+#   overrides it, and the server reads PORT below via LMS_API_ADDR)
+# - stateless: local disk is ephemeral; LMS_MEDIA_STORAGE_DIR must point at
+#   an external object store / persistent volume once the G1 adapter lands.
+#   Until then, uploads only survive on the running instance.
+# - needs LMS_DATABASE_URL (managed Postgres, e.g. Neon/Supabase) + the
+#   secrets documented in .env.example.
+
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+
+# Dependencies first for layer caching.
+COPY go.mod go.sum ./
+RUN go mod download
+
+# Source needed for the API binary.
+COPY apps ./apps
+COPY internal ./internal
+COPY contracts ./contracts
+
+# Static binary for the container runtime.
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags '-s -w' -o /out/api ./apps/api
+
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates ffmpeg tzdata \
+  && adduser -D -H -u 10001 appuser
+WORKDIR /app
+COPY --from=build /out/api /app/api
+USER appuser
+EXPOSE 80
+
+# Vercel injects PORT; LMS_API_ADDR=":$PORT" makes the server listen there.
+# Default :80 keeps `docker run -p 8080:80` working without extra env.
+ENV LMS_API_ADDR=:80
+CMD ["/app/api"]
