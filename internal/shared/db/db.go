@@ -27,6 +27,13 @@ import (
 // defaultRuntimeRole is the unprivileged role used for request transactions.
 const defaultRuntimeRole = "dexotic_app"
 
+// defaultMaxConns is the pool size the project shipped with before it was
+// configurable. Raising the production value is a measured operator decision.
+const (
+	defaultMaxConns = 10
+	maxAllowedConns = 100
+)
+
 var roleNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
 // Executor is satisfied by *pgxpool.Pool and pgx.Tx. Repositories take an
@@ -55,12 +62,24 @@ type Pool struct {
 }
 
 // Connect opens a pool. databaseURL comes from typed config/secret store only.
-func Connect(ctx context.Context, databaseURL string) (*Pool, error) {
+// maxConns caps this process's pool; pass 0 for the historical default of 10.
+// Each request runs several short transactions, so this ceiling decides how
+// much concurrency the API can actually serve (see NFR-04).
+func Connect(ctx context.Context, databaseURL string, maxConns int) (*Pool, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
-	cfg.MaxConns = 10
+	if maxConns == 0 {
+		maxConns = defaultMaxConns
+	}
+	if maxConns < 1 {
+		return nil, fmt.Errorf("max connections must be at least 1, got %d", maxConns)
+	}
+	if maxConns > maxAllowedConns {
+		return nil, fmt.Errorf("max connections must not exceed %d, got %d", maxAllowedConns, maxConns)
+	}
+	cfg.MaxConns = int32(maxConns)
 	cfg.MinConns = 1
 	cfg.MaxConnLifetime = 30 * time.Minute
 	cfg.MaxConnIdleTime = 5 * time.Minute

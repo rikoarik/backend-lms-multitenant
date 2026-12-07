@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -25,6 +26,11 @@ type Config struct {
 	// uploads and derived variants (ADR-005). A remote object store replaces
 	// this adapter at G1.
 	MediaStorageDir string
+	// DBMaxConns caps the PostgreSQL connection pool per process. It defaults
+	// to the historical value of 10 so behaviour only changes when an operator
+	// sets LMS_DB_MAX_CONNS deliberately. Size it against NFR-04: each read
+	// request uses several short transactions, so the ceiling binds hard.
+	DBMaxConns int
 }
 
 // Load reads and validates configuration. Local .env loading is done by the
@@ -57,6 +63,10 @@ func Load() (Config, error) {
 		// Provisional local media root (ADR-005). Production must point this at
 		// a persistent volume when no object-store adapter is approved yet.
 		MediaStorageDir: envOr("LMS_MEDIA_STORAGE_DIR", "./.data/media"),
+		DBMaxConns:      envInt("LMS_DB_MAX_CONNS", defaultDBMaxConns),
+	}
+	if cfg.DBMaxConns < 1 || cfg.DBMaxConns > maxDBMaxConns {
+		return Config{}, fmt.Errorf("LMS_DB_MAX_CONNS must be between 1 and %d, got %d", maxDBMaxConns, cfg.DBMaxConns)
 	}
 	if cfg.DatabaseURL == "" {
 		// Local provisional default over the Postgres.app unix socket.
@@ -117,6 +127,28 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// defaultDBMaxConns preserves the pre-existing pool size. Raising it is an
+// operator decision backed by a load measurement, never a silent default.
+const (
+	defaultDBMaxConns = 10
+	maxDBMaxConns     = 100
+)
+
+// envInt parses a positive integer override, falling back on empty or invalid
+// input. Invalid values are reported by the caller's range check, not silently
+// coerced into a pool size.
+func envInt(key string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // splitCSV normalizes a comma-separated allowlist. Empty entries are dropped
