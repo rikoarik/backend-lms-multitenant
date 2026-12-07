@@ -2,6 +2,7 @@ node_modules
 .next
 .next-live
 .next-final
+.next-*/
 out
 dist
 *.tsbuildinfo

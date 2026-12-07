@@ -12,7 +12,10 @@ async function walk(dir) {
   try {
     const entries = await readdir(dir, { withFileTypes: true });
     for (const e of entries) {
-      if (["node_modules", ".next", ".next-final", ".next-live", "test-results", "playwright-report", "dist"].includes(e.name)) continue;
+      // Build output never counts as authored source. Match any `.next*` directory so a
+      // custom NEXT_DIST_DIR (`.next-final2`, `.next-live`, …) cannot trip the guard.
+      if (e.name.startsWith(".next")) continue;
+      if (["node_modules", "test-results", "playwright-report", "dist"].includes(e.name)) continue;
       const full = join(dir, e.name);
       if (e.isDirectory()) out.push(...(await walk(full)));
       else out.push(full);
