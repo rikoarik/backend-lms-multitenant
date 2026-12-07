@@ -1,1 +1,67 @@
-{"api_version":"v0.0.15-wp14-wp15-provisional","contract":"contracts/openapi/v1.yaml (untouched, lead-owned)","db":"dexotic_lms_dev on /tmp socket, 140 tables, 21 MB","environment":"macOS arm64, API :8099 (go run ./apps/api, PID 9699), worker (go run ./apps/worker, PID 13130), localhost","generated_at":"2026-12-07T09:05:00+07:00","migrations":"db/migrations 000001-000018 applied; no WP16 migration (none needed)","run_id":"wp16-2026-12-07","scripts":{"cost_model":{"sha256":"TBD-on-freeze","status":"structure only, no prices invented"},"nfr_nfr01_nfr07":{"path":"docs/backend/evidence/WP16/nfr-nfr01-nfr07.sh","sha256":"c436fb5d5409bf4ade1efa353b954e01f51ef7cf909d5125df416e8434ea4d3e","status":"27/27 PASS"},"nfr_nfr03":{"path":"docs/backend/evidence/WP16/nfr-nfr03.sh","sha256":"40557dc4d1d1ee1fdd7679a72dd81c367deabfbdcb4c2f49e8ac8403c7ded909","status":"8 endpoints x30 samples, raw CSV kept"},"ops_runbook":{"path":"docs/backend/evidence/WP16/ops-runbook.md","status":"draft, tabletops T1-T4 documented"},"regression":{"path":"docs/backend/evidence/WP16/wp16-e2e.sh","raw_log":"/tmp/wp16_run4.log","sha256":"f5ca5fe399adcedcb8366eabeba186f14b7d18ce0fa63ad15db0ce692b1caf92","status":"220/220 PASS (4 consecutive green runs)"}},"scope_notes":["No new business tables; no migration 000019 needed.","No new API endpoints; nothing wired in apps/api/main.go.","No new dependencies; synthetic fixtures only (wp16- prefix).","G2-G5, legal compliance (EXT-01-04), store/vendor approvals: NOT claimed."]}
+{
+  "api_version": "v0.0.15-wp14-wp15-provisional",
+  "contract": "contracts/openapi/v1.yaml (untouched, lead-owned)",
+  "db": "dexotic_lms_dev on /tmp socket, 140 tables, 21 MB",
+  "environment": "macOS arm64, API :8099 (go run ./apps/api, PID 9699), worker (go run ./apps/worker, PID 13130), localhost",
+  "generated_at": "2026-12-07T09:05:00+07:00",
+  "index_updated_at": "2026-12-07T12:00:00+07:00",
+  "run_id": "wp16-2026-12-07",
+  "index_note": "The original run metadata above is preserved. Script hashes below were re-pinned to the working tree after the WP16 follow-up edits; the pre-edit commit hash for the regression script is kept in sha256_head. Run check-evidence.sh to detect drift.",
+  "scripts": {
+    "cost_model": {
+      "path": "docs/backend/evidence/WP16/cost-model.md",
+      "sha256": "cd11dd3f4b589bfa140853bde91bcf4fca7f41ba204563d31b88113262fae753",
+      "status": "structure only, no prices invented"
+    },
+    "nfr_nfr01_nfr07": {
+      "path": "docs/backend/evidence/WP16/nfr-nfr01-nfr07.sh",
+      "sha256": "eeda69d7a36c6a8a79c955f9e7d20288b0d98a794271b167ebf5ba0f65263f9a",
+      "status": "27/27 PASS (original run); response file now mktemp-based"
+    },
+    "nfr_nfr03": {
+      "path": "docs/backend/evidence/WP16/nfr-nfr03.sh",
+      "sha256": "16a659649b20c53fe0d43803421ba80474bc3157ea72bb7dbea42e46873acc83",
+      "status": "8 endpoints x30 samples; response file now mktemp-based"
+    },
+    "ops_runbook": {
+      "path": "docs/backend/evidence/WP16/ops-runbook.md",
+      "sha256": "94b383e783d091f85ae709a50683303b65357ed2de17f0ba2f2dc2c49d48465c",
+      "status": "draft for ops-reviewer approval (G3); tabletops T1-T4 and drill limits documented"
+    },
+    "ops01_pitr": {
+      "path": "docs/backend/evidence/WP16/ops01-pitr.sh",
+      "sha256": "23c22f4bd0138b49e56a3426a5be7527407770cd63756a75b42ca52f7a8c864d",
+      "status": "local PITR rehearsal; NOT executed during this audit (no cluster created)"
+    },
+    "regression": {
+      "path": "docs/backend/evidence/WP16/wp16-e2e.sh",
+      "sha256": "7c1fce5ce4a7b4fb43fcce53a58e147dfe3010e3e8da858b5f5aabbb01cb8a45",
+      "sha256_head": "f5ca5fe399adcedcb8366eabeba186f14b7d18ce0fa63ad15db0ce692b1caf92",
+      "raw_log": "/tmp/wp16_run4.log",
+      "status": "220/220 PASS on HEAD 0b7398b; the working-tree script differs, rerun required"
+    },
+    "http_load": {
+      "path": "docs/backend/evidence/WP16/http-load.js",
+      "sha256": "19f1f4f10f3a0412407aa5ba7a357acdd8292ed57c6867b06744b94788c895dc",
+      "status": "k6 load script; summary default moved out of the repo"
+    }
+  },
+  "followup": {
+    "production_readiness": {
+      "path": "docs/backend/evidence/WP16/production-readiness-follow-up.md",
+      "sha256": "8e05d4ffcac98d1099cb1b49f76568afd5a172522cb5da802d40b0dd3e0d43bc",
+      "status": "deployment + recovery follow-up; see its sections on what is NOT proven"
+    },
+    "http_load_results": {
+      "path": "docs/backend/evidence/WP16/nfr/http-load-results.json",
+      "sha256": "082e8905b1be690ac6768ac9874db29d9d4b080f1b92139b90c9cac71d173e72",
+      "status": "four k6 runs; p95 reads exceeded the 500ms threshold"
+    }
+  },
+  "scope_notes": [
+    "No new business tables; no migration 000019 needed.",
+    "No new API endpoints and no new dependencies; synthetic fixtures only (wp16- prefix).",
+    "apps/api/main.go IS modified in the working tree (production platform policy) - the original run note claiming otherwise was stale.",
+    "G2-G5, legal compliance (EXT-01-04), store/vendor approvals: NOT claimed."
+  ]
+}
