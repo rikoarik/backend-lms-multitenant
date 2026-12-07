@@ -33,6 +33,7 @@ interface PublicPlanDTO {
   priceMonthMinor: number | null;
   priceYearMinor: number | null;
   trialDays: number | null;
+  publishedAt: string | null;
   modules: string[];
   limits: { key: string; label: string; value: number; unit: string }[];
 }
@@ -117,18 +118,26 @@ function toPlanCard(plan: PublicPlanDTO, index: number, total: number): PlanCard
   };
 }
 
-/** Published plans, newest catalogue first, de-duplicated by plan name. */
+/**
+ * The three tiers to show on the landing page.
+ *
+ * Rule: the most recently published plans win, because that is the catalogue an
+ * operator is currently offering; older snapshots may still be published for
+ * tenants who are on them. The chosen tiers are then ordered by price so the
+ * page reads as a ladder. De-duplicated by plan name.
+ */
 function pickPlans(plans: PublicPlanDTO[]): PublicPlanDTO[] {
   const byName = new Map<string, PublicPlanDTO>();
   for (const plan of plans) {
     const current = byName.get(plan.planName);
     if (!current || plan.version > current.version) byName.set(plan.planName, plan);
   }
-  const distinct = [...byName.values()].sort(
-    (a, b) => (a.priceMonthMinor ?? Number.MAX_SAFE_INTEGER) - (b.priceMonthMinor ?? Number.MAX_SAFE_INTEGER),
-  );
-  // A landing page compares a few tiers, not an operator's whole catalogue.
-  return distinct.slice(0, 3);
+  const recency = (plan: PublicPlanDTO) => (plan.publishedAt ? Date.parse(plan.publishedAt) : 0);
+  const newest = [...byName.values()]
+    .sort((a, b) => recency(b) - recency(a))
+    .slice(0, 3)
+    .sort((a, b) => (a.priceMonthMinor ?? Number.MAX_SAFE_INTEGER) - (b.priceMonthMinor ?? Number.MAX_SAFE_INTEGER));
+  return newest;
 }
 
 export const loaders: ScreenLoaderMap = {
