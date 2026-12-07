@@ -5454,6 +5454,33 @@ paths:
         '200':
           description: YAML contract
 
+  /public/plans:
+    get:
+      summary: Published plans for the public pricing page
+      description: >
+        Unauthenticated. Returns the newest published version of every plan and
+        never a draft or superseded snapshot. Used by the marketing site root;
+        no tenant scope is involved.
+      operationId: listPublicPlans
+      security: []
+      responses:
+        '200':
+          description: Published plan catalog
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data:
+                    type: object
+                    required: [plans]
+                    properties:
+                      plans:
+                        type: array
+                        items: { $ref: '#/components/schemas/PlanVersion' }
+                  correlationId: { type: string }
+
   /auth/register:
     post:
       summary: Create a global account

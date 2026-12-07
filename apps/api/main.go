@@ -987,6 +987,7 @@ func main() {
 		mediaHandler.PublicRoutes(v)
 		engagementHandler.PublicRoutes(v)
 		commerceHandler.PublicRoutes(v)
+		entHandler.PublicRoutes(v)
 
 		v.Group(func(p chi.Router) {
 			p.Use(authMiddleware.Authenticate)

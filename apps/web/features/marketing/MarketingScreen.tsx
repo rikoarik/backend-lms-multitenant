@@ -83,7 +83,7 @@ function MarketingContent({ data }: { data: MarketingPayload }) {
               <div className={styles.heroCopyCol}>
                 <p className={styles.heroSub}>{t(data.subhead)}</p>
                 <p className={styles.heroNote}>
-                  {t("No card, email or real tenant is created. Every organization, user and price in this demo is synthetic.")}
+                  {t("Start a trial workspace in a few steps. Plans and prices come from the published plan catalogue.")}
                 </p>
               </div>
 
@@ -91,7 +91,7 @@ function MarketingContent({ data }: { data: MarketingPayload }) {
                 <Link href="/onboarding/setup" className={styles.primaryAction}>
                   <span className={styles.actionFill} aria-hidden="true" />
                   <span className={styles.actionInner}>
-                    <span>{t("Start a {days}-day demo trial", { days: trialDays })}</span>
+                    <span>{t("Start a {days}-day trial", { days: trialDays })}</span>
                     <Icon name="arrow-right" size={20} className={styles.actionArrow} />
                   </span>
                 </Link>
@@ -124,7 +124,7 @@ function MarketingContent({ data }: { data: MarketingPayload }) {
                   <span className={styles.stageOrgName}>{preview.orgName}</span>
                 </div>
                 <span className={styles.stageDomain}>{preview.domainLabel}</span>
-                <span className={styles.stageBadge}>{t("Illustrative · synthetic")}</span>
+                <span className={styles.stageBadge}>{t("Product preview")}</span>
               </div>
 
               <div key={activeSector} className={styles.stageBody}>
@@ -476,11 +476,11 @@ function MarketingContent({ data }: { data: MarketingPayload }) {
           <div className={styles.faqGrid}>
             <div className={styles.faqAside} data-reveal-item>
               <h2 id="faq-title" className={styles.statementTitle}>
-                {t("What this demonstration does, and does not, do.")}
+                {t("What this product does, and does not, do.")}
               </h2>
               <p className={styles.faqLead}>
                 {t(
-                  "Every screen runs on deterministic synthetic data so teams can verify roles, workflows and system states before provisioning backend services.",
+                  "Plans, workspaces, members and learning data are read from the Go API. Modules whose provider contract is still pending are shown disabled instead of faking a result.",
                 )}
               </p>
               <p className={styles.faqInlineLinks}>
@@ -517,11 +517,11 @@ function MarketingContent({ data }: { data: MarketingPayload }) {
           <div className={styles.finaleCard} data-reveal-item>
             <div className={styles.finaleCopy}>
               <h2 id="closing-title" className={styles.finaleTitle}>
-                {t("Walk through workspace setup locally.")}
+                {t("Set up a workspace in a few steps.")}
               </h2>
               <p className={styles.finaleDesc}>
                 {t(
-                  "Choose a sector preset, configure branches and review trial terms in the interactive setup flow, or sign in with a seeded demo persona.",
+                  "Pick a sector template, name the first branch and review the trial terms, or sign in to a workspace you already belong to.",
                 )}
               </p>
             </div>
@@ -529,14 +529,14 @@ function MarketingContent({ data }: { data: MarketingPayload }) {
               <Link href="/onboarding/setup" className={styles.primaryAction}>
                 <span className={styles.actionFill} aria-hidden="true" />
                 <span className={styles.actionInner}>
-                  <span>{t("Start a {days}-day demo trial", { days: trialDays })}</span>
+                  <span>{t("Start a {days}-day trial", { days: trialDays })}</span>
                   <Icon name="arrow-right" size={20} className={styles.actionArrow} />
                 </span>
               </Link>
               <Link href="/auth/sign-in" className={styles.secondaryAction}>
                 <span className={styles.rollText}>
-                  <span>{t("Sign in with demo persona")}</span>
-                  <span aria-hidden="true">{t("Sign in with demo persona")}</span>
+                  <span>{t("Sign in to a workspace")}</span>
+                  <span aria-hidden="true">{t("Sign in to a workspace")}</span>
                 </span>
               </Link>
             </div>

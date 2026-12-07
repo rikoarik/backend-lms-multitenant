@@ -220,6 +220,8 @@ export const shell: Catalog = {
   "DexSkill · Universal LMS": "DexSkill · Universal LMS",
   "Synthetic frontend demonstration. No production service, payment or identity provider is connected.":
     "Demonstrasi frontend sintetis. Tidak ada layanan produksi, pembayaran, atau penyedia identitas yang terhubung.",
+  "One multi-tenant learning platform across six institutional sectors.":
+    "Satu platform pembelajaran multi-tenant untuk enam sektor institusi.",
   "Setup wizard": "Wizard penyiapan",
   "Demo sign in": "Masuk demo",
   "Access states": "Status akses",

@@ -34,12 +34,12 @@ export function PublicShell({
             <div className={styles.publicFooterMeta}>
               <span className={styles.publicFooterBrand}>{t("DexSkill · Universal LMS")}</span>
               <span>
-                {t("Synthetic frontend demonstration. No production service, payment or identity provider is connected.")}
+                {t("One multi-tenant learning platform across six institutional sectors.")}
               </span>
             </div>
             <nav className={styles.publicFooterLinks} aria-label={t("Footer navigation")}>
               <Link href="/onboarding/setup">{t("Setup wizard")}</Link>
-              <Link href="/auth/sign-in">{t("Demo sign in")}</Link>
+              <Link href="/auth/sign-in">{t("Sign in")}</Link>
               <Link href="/status/access">{t("Access states")}</Link>
               <Link href="/status/recovery">{t("System states")}</Link>
               <Link href="/account/workspaces">{t("Workspaces")}</Link>

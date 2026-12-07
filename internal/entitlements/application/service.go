@@ -719,6 +719,41 @@ func (s *Service) ListPlans(ctx context.Context, actorID uuid.UUID) ([]entDomain
 	return out, err
 }
 
+// PublicPlans returns the latest published version of every plan, for the
+// unauthenticated public pricing page. It exposes only snapshots that a
+// platform operator has published: drafts and superseded versions never leave
+// the platform console. No actor is required, so the query runs in platform
+// scope to read the catalog and is read-only.
+func (s *Service) PublicPlans(ctx context.Context) ([]entDomain.PlanVersion, error) {
+	var all []entDomain.PlanVersion
+	err := s.tx.Do(ctx, db.Scope{Platform: true}, func(exec db.Executor) error {
+		var err error
+		all, err = s.repos.For(exec).Plans().List(ctx)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Keep the highest published version per plan key. `List` returns every
+	// version, including drafts, so this filter is what makes the endpoint safe.
+	latest := make(map[string]entDomain.PlanVersion, len(all))
+	for _, plan := range all {
+		if plan.Status != entDomain.PlanStatusPublished {
+			continue
+		}
+		if current, ok := latest[plan.PlanKey]; ok && current.Version >= plan.Version {
+			continue
+		}
+		latest[plan.PlanKey] = plan
+	}
+	out := make([]entDomain.PlanVersion, 0, len(latest))
+	for _, plan := range latest {
+		out = append(out, plan)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].PlanKey < out[j].PlanKey })
+	return out, nil
+}
+
 // CreatePlanVersion creates a draft snapshot. Version 0 means "next version".
 func (s *Service) CreatePlanVersion(ctx context.Context, actor authn.Actor, in PlanInput) (entDomain.PlanVersion, error) {
 	now := s.clock.Now()

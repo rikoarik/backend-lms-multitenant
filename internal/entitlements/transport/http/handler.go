@@ -27,6 +27,13 @@ func NewHandler(svc *entApp.Service, workspaces entApp.WorkspaceAccessor) *Handl
 	return &Handler{svc: svc, workspaces: workspaces}
 }
 
+// PublicRoutes mounts unauthenticated routes. Only catalog data that a
+// platform operator has explicitly published is exposed here: the public
+// pricing page needs plan names, prices, limits and modules, nothing else.
+func (h *Handler) PublicRoutes(r chi.Router) {
+	r.Get("/public/plans", h.PublicPlans)
+}
+
 // PlatformRoutes mounts platform-console routes. The caller must apply the
 // platform operator policy; this handler additionally requires an actor.
 func (h *Handler) PlatformRoutes(r chi.Router) {
@@ -277,6 +284,21 @@ func (h *Handler) ListPlans(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	plans, err := h.svc.ListPlans(r.Context(), actor.UserID)
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	items := make([]planDTO, 0, len(plans))
+	for _, p := range plans {
+		items = append(items, toPlanDTO(p))
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{"plans": items})
+}
+
+// PublicPlans serves the unauthenticated pricing page. It returns the latest
+// published version of every plan and nothing that is still a draft.
+func (h *Handler) PublicPlans(w http.ResponseWriter, r *http.Request) {
+	plans, err := h.svc.PublicPlans(r.Context())
 	if err != nil {
 		httpapi.WriteError(w, r, err)
 		return

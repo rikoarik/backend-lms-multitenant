@@ -1,0 +1,187 @@
+/**
+ * ON-01 — public SaaS marketing page (the site root).
+ *
+ * Owner: Lead. This is the only screen an anonymous visitor can reach, so it
+ * must work without a session. Plan data comes from the public catalog
+ * endpoint (`GET /public/plans`, which serves only published plan versions);
+ * everything else is product copy that carries no tenant data.
+ *
+ * Honest limits:
+ * - the backend exposes no public endpoint for proof points, FAQs or sector
+ *   cards, so those are authored copy in this module, not fetched values;
+ * - prices are formatted from the server's integer minor units and never
+ *   recalculated; the note under them says commercial pricing is not final.
+ */
+import { PRESET_LABELS, TERMS } from "@/lib/navigation";
+import { formatMoneyMinor } from "@/lib/platform";
+import type { PresetKey, PlanCardVM, TemplateCardVM } from "../../types";
+import { api, toPortError } from "../client";
+import type { ScreenLoaderMap } from "../screens";
+import type { ScreenPayloads } from "../../ports";
+
+/** A published plan version as returned by `GET /public/plans`. */
+interface PublicPlanDTO {
+  id: string;
+  planKey: string;
+  planName: string;
+  version: number;
+  status: string;
+  currency: string;
+  priceMonthMinor: number | null;
+  priceYearMinor: number | null;
+  trialDays: number | null;
+  modules: string[];
+  limits: { key: string; label: string; value: number; unit: string }[];
+}
+
+const MODULE_LABELS: Record<string, string> = {
+  learning: "Course authoring and delivery",
+  assessment: "Question banks, attempts and grading",
+  ai: "Contextual AI tutor and authoring",
+  live: "Live classes and recordings",
+  commerce: "Course commerce and orders",
+  community: "Community feed and groups",
+  media: "Media library",
+};
+
+const TEMPLATE_COPY: Record<PresetKey, { description: string; bestFor: string; modules: string[] }> = {
+  school: {
+    description: "Terms, classes and guardian flows for a school.",
+    bestFor: "Schools and K-12 groups",
+    modules: ["learning", "assessment"],
+  },
+  higher_ed: {
+    description: "Semesters, credit hours and faculties.",
+    bestFor: "Universities and colleges",
+    modules: ["learning", "assessment", "live"],
+  },
+  training_center: {
+    description: "Batches, trainers and certificates.",
+    bestFor: "Training providers",
+    modules: ["learning", "assessment"],
+  },
+  corporate: {
+    description: "Teams, compliance paths and competency matrices.",
+    bestFor: "Company L&D teams",
+    modules: ["learning", "assessment"],
+  },
+  creator: {
+    description: "Cohorts, storefront and customer access.",
+    bestFor: "Independent creators",
+    modules: ["learning", "commerce"],
+  },
+  community: {
+    description: "Membership, feed and group events.",
+    bestFor: "Communities and associations",
+    modules: ["community", "learning"],
+  },
+};
+
+function templates(): TemplateCardVM[] {
+  return (Object.keys(PRESET_LABELS) as PresetKey[]).map((key) => ({
+    key,
+    label: PRESET_LABELS[key],
+    description: TEMPLATE_COPY[key].description,
+    bestFor: TEMPLATE_COPY[key].bestFor,
+    defaultModules: TEMPLATE_COPY[key].modules,
+    terminology: { ...TERMS[key] },
+  }));
+}
+
+function priceLabel(plan: PublicPlanDTO): string {
+  if (plan.priceMonthMinor === null) return "Contact sales";
+  if (plan.currency !== "IDR") {
+    // Never relabel a currency the server did not price in.
+    return `${plan.currency} ${plan.priceMonthMinor} minor units / month`;
+  }
+  return `${formatMoneyMinor(plan.priceMonthMinor, "IDR")} / month`;
+}
+
+function toPlanCard(plan: PublicPlanDTO, index: number, total: number): PlanCardVM {
+  const features = plan.modules.map((key) => MODULE_LABELS[key] ?? `Includes the ${key} module`);
+  return {
+    id: plan.planKey,
+    name: plan.planName,
+    audience: plan.modules.length ? `Includes ${plan.modules.join(", ")}` : "Core platform access",
+    priceLabel: priceLabel(plan),
+    priceNote: plan.priceYearMinor === null ? "Billed monthly" : "Monthly price shown; yearly available",
+    features,
+    limits: plan.limits.map((limit) => `${limit.label}: ${limit.value} ${limit.unit}`),
+    ctaLabel: plan.trialDays ? `Start a ${plan.trialDays}-day trial` : "Talk to sales",
+    // Highlight the middle card when there are three or more, else the first.
+    highlighted: total >= 3 ? index === 1 : index === 0,
+    trialDays: plan.trialDays ?? 0,
+  };
+}
+
+/** Published plans, newest catalogue first, de-duplicated by plan name. */
+function pickPlans(plans: PublicPlanDTO[]): PublicPlanDTO[] {
+  const byName = new Map<string, PublicPlanDTO>();
+  for (const plan of plans) {
+    const current = byName.get(plan.planName);
+    if (!current || plan.version > current.version) byName.set(plan.planName, plan);
+  }
+  const distinct = [...byName.values()].sort(
+    (a, b) => (a.priceMonthMinor ?? Number.MAX_SAFE_INTEGER) - (b.priceMonthMinor ?? Number.MAX_SAFE_INTEGER),
+  );
+  // A landing page compares a few tiers, not an operator's whole catalogue.
+  return distinct.slice(0, 3);
+}
+
+export const loaders: ScreenLoaderMap = {
+  "ON-01": async (): Promise<ScreenPayloads["ON-01"]> => {
+    let plans: PublicPlanDTO[];
+    try {
+      const data = await api.get<{ plans: PublicPlanDTO[] }>("/public/plans", false);
+      plans = data.plans ?? [];
+    } catch (error) {
+      throw toPortError(error, "Could not load the published plans.");
+    }
+    const visible = pickPlans(plans);
+    return {
+      headline: "One learning platform for every kind of organization.",
+      subhead:
+        "Schools, universities, training centers, companies and communities run on one learning engine, with separate workspaces, roles and branding.",
+      proofPoints: [
+        {
+          title: "Separate tenant workspaces",
+          detail: "Branches, roles and data stay scoped; switching never leaks context.",
+        },
+        {
+          title: "Learning that fits the sector",
+          detail: "Terminology and defaults follow a template without forking the product.",
+        },
+        {
+          title: "Evidence you can review",
+          detail: "Completion, assessment and compliance states are explicit, not inferred from clicks.",
+        },
+      ],
+      plans: visible.map((plan, index) => toPlanCard(plan, index, visible.length)),
+      templates: templates(),
+      faqs: [
+        {
+          question: "Is the price shown final?",
+          answer:
+            "No. The figures come from the published plan catalogue, but commercial pricing and taxes are pending approval.",
+        },
+        {
+          question: "Can one person belong to several organizations?",
+          answer: "Yes. A global account can hold multiple memberships and switch between verified workspaces.",
+        },
+        {
+          question: "Does a template change the data model?",
+          answer:
+            "No. Templates change defaults, terminology and default modules; canonical IDs and permissions stay the same.",
+        },
+        {
+          question: "Are AI, payments and live classes connected here?",
+          answer:
+            "AI and live modules are listed when a plan includes them, but provider actions stay disabled until their contracts are approved.",
+        },
+      ],
+      pricingNote: visible.length
+        ? "Prices are read from the published plan catalogue; commercial terms are not final."
+        : "No plans have been published yet. Contact sales for a quote.",
+    };
+  },
+};

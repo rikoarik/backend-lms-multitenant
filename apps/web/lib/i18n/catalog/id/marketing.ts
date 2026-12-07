@@ -5,6 +5,17 @@ export const marketing: Catalog = {
   "No card, email or real tenant is created. Every organization, user and price in this demo is synthetic.":
     "Tidak ada kartu, email, atau tenant asli yang dibuat. Semua organisasi, pengguna, dan harga di demo ini bersifat sintetis.",
   "Start a {days}-day demo trial": "Mulai uji coba demo {days} hari",
+  "Product preview": "Pratinjau produk",
+  "Start a {days}-day trial": "Mulai uji coba {days} hari",
+  "Start a trial workspace in a few steps. Plans and prices come from the published plan catalogue.":
+    "Buat workspace uji coba dalam beberapa langkah. Paket dan harga diambil dari katalog paket yang diterbitkan.",
+  "What this product does, and does not, do.":
+    "Apa yang dilakukan dan tidak dilakukan oleh produk ini.",
+  "Plans, workspaces, members and learning data are read from the Go API. Modules whose provider contract is still pending are shown disabled instead of faking a result.":
+    "Paket, workspace, anggota, dan data pembelajaran dibaca dari Go API. Modul yang kontrak penyedianya belum disetujui ditampilkan nonaktif, bukan dibuat-buat.",
+  "Set up a workspace in a few steps.": "Siapkan workspace dalam beberapa langkah.",
+  "Pick a sector template, name the first branch and review the trial terms, or sign in to a workspace you already belong to.":
+    "Pilih template sektor, beri nama cabang pertama dan tinjau ketentuan uji coba, atau masuk ke workspace yang sudah Anda ikuti.",
   "Coming soon": "Segera hadir",
   "One learning platform, coming soon.": "Satu platform pembelajaran, segera hadir.",
   "One learning platform, six ways to run it":

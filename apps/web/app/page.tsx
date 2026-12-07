@@ -1,10 +1,10 @@
 import { PublicShell } from "@/components/shell/PublicShell";
-import { ComingSoonScreen } from "@/features/marketing/ComingSoonScreen";
+import { MarketingScreen } from "@/features/marketing/MarketingScreen";
 
 export default function HomePage() {
   return (
     <PublicShell fullBleed hideSectionLinks>
-      <ComingSoonScreen />
+      <MarketingScreen />
     </PublicShell>
   );
 }
