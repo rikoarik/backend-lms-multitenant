@@ -19,6 +19,18 @@ const SessionTTL = 7 * 24 * time.Hour
 // PasswordResetTTL is the provisional reset token lifetime.
 const PasswordResetTTL = 60 * time.Minute
 
+// dummyPasswordHash is compared when no account matches the submitted email so
+// a rejected sign-in costs the same bcrypt work whether or not the account
+// exists. Without it the response time (microseconds vs ~60ms) reveals which
+// emails are registered.
+const dummyPasswordHash = "$2a$10$YFeoDSyGz2n7N8nLiOElf.ssvJaS5L8UKnCjztTfVfzchUK846KAW"
+
+// equalizePasswordCost runs one bcrypt comparison against a fixed hash. The
+// result is intentionally ignored; only the elapsed work matters.
+func equalizePasswordCost(raw string) {
+	_ = domain.ComparePassword(dummyPasswordHash, raw)
+}
+
 // UserService implements registration, authentication and session lifecycle.
 type UserService struct {
 	repos   RepoFactory
@@ -115,9 +127,11 @@ func (s *UserService) SignIn(ctx context.Context, in SignInInput) (*SignInOutput
 		repos := s.repos.For(exec)
 		u, ferr := repos.Users().FindByEmail(ctx, email)
 		if ferr != nil || u == nil {
+			equalizePasswordCost(in.Password)
 			return apperror.New(apperror.CodeValidation, "invalid credentials")
 		}
 		if u.DeletedAt != nil {
+			equalizePasswordCost(in.Password)
 			return apperror.New(apperror.CodeValidation, "invalid credentials")
 		}
 		if cerr := domain.ComparePassword(u.PasswordHash, in.Password); cerr != nil {
@@ -291,6 +305,12 @@ func (s *UserService) RequestPasswordReset(ctx context.Context, email string, ex
 			// Generic success to avoid account enumeration.
 			return nil
 		}
+		// MFA-enabled accounts have no approved recovery path yet (A13/G1).
+		// Issuing a reset token would rotate a credential that cannot sign in
+		// and revoke live sessions without unlocking the account.
+		if u.MFAEnabled {
+			return nil
+		}
 		pr := &domain.PasswordReset{
 			ID:        uuid.New(),
 			UserID:    u.ID,
@@ -346,6 +366,13 @@ func (s *UserService) CompletePasswordReset(ctx context.Context, in CompletePass
 		if uerr != nil || u == nil {
 			return apperror.New(apperror.CodeValidation, "invalid or expired reset token")
 		}
+		// Refuse before rotating the password or revoking sessions: a
+		// password-only reset must never become a way around the MFA gate, and
+		// silently "succeeding" would leave the account locked and the operator
+		// believing recovery worked.
+		if u.MFAEnabled {
+			return apperror.New(apperror.CodeDenied, "password reset is unavailable for MFA-enabled accounts")
+		}
 		u.PasswordHash = newHash
 		u.UpdatedAt = now
 		if uerr := repos.Users().Update(ctx, u); uerr != nil {
@@ -355,6 +382,28 @@ func (s *UserService) CompletePasswordReset(ctx context.Context, in CompletePass
 			return merr
 		}
 		return repos.Sessions().RevokeByUser(ctx, u.ID, now)
+	})
+}
+
+// SetMFAEnabled flips the MFA requirement for the actor's own account. Enabling
+// revokes every existing session in the same transaction so a password-only
+// session created before enrolment can never become valid again if the flag is
+// later cleared. There is deliberately no HTTP route yet: A13/G1 must approve
+// the provider-backed enrolment and recovery flow first.
+func (s *UserService) SetMFAEnabled(ctx context.Context, actor authn.Actor, enabled bool) error {
+	if actor.UserID == uuid.Nil {
+		return apperror.New(apperror.CodeDenied, "authentication required")
+	}
+	now := s.clock.Now()
+	return s.tx.Do(ctx, db.Scope{Platform: true, ActorID: actor.UserID, ActorEmail: actor.Email}, func(exec db.Executor) error {
+		repos := s.repos.For(exec)
+		if err := repos.Users().SetMFAEnabled(ctx, actor.UserID, enabled, now); err != nil {
+			return err
+		}
+		if !enabled {
+			return nil
+		}
+		return repos.Sessions().RevokeByUser(ctx, actor.UserID, now)
 	})
 }
 

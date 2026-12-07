@@ -71,6 +71,16 @@ func (f *fakeUserRepo) Update(_ context.Context, u *identityDomain.User) error {
 	return nil
 }
 
+func (f *fakeUserRepo) SetMFAEnabled(_ context.Context, id uuid.UUID, enabled bool, at time.Time) error {
+	u, ok := f.byID[id]
+	if !ok {
+		return apperror.New(apperror.CodeNotFound, "user not found")
+	}
+	u.MFAEnabled = enabled
+	u.UpdatedAt = at
+	return nil
+}
+
 type fakeSessionRepo struct {
 	sessions  map[string]*identityDomain.Session
 	byID      map[uuid.UUID]*identityDomain.Session
@@ -490,5 +500,118 @@ func TestCompletePasswordResetRejectsReuseAndMismatch(t *testing.T) {
 		Token: reset.DevToken, Password: "otherpass1word", Confirm: "otherpass1word",
 	}); err == nil {
 		t.Fatal("CompletePasswordReset accepted a token twice")
+	}
+}
+
+// --- WP16 audit regressions -------------------------------------------------
+
+func TestSignInUnknownAccountPaysPasswordCompareCost(t *testing.T) {
+	h := newHarness()
+	ctx := context.Background()
+	h.registeredUser(t, "owner@example.com", "correct1horse")
+
+	// A wrong password for a known account always pays the bcrypt cost. An
+	// unknown account must not answer in microseconds, otherwise response time
+	// reveals which emails are registered.
+	start := time.Now()
+	_, _ = h.svc.SignIn(ctx, SignInInput{Email: "nobody@example.com", Password: "wrong1horse"})
+	elapsed := time.Since(start)
+	if elapsed < 5*time.Millisecond {
+		t.Fatalf("unknown-account sign-in returned in %v; bcrypt work was skipped", elapsed)
+	}
+}
+
+func TestPasswordResetRefusesMFAAccount(t *testing.T) {
+	h := newHarness()
+	ctx := context.Background()
+	in := SignInInput{Email: "owner@example.com", Password: "correct1horse"}
+	u := h.registeredUser(t, in.Email, in.Password)
+	out, err := h.svc.SignIn(ctx, in)
+	if err != nil {
+		t.Fatalf("SignIn: %v", err)
+	}
+	// A token requested just before enrolment must not become a way around the
+	// MFA gate afterwards.
+	reset, err := h.svc.RequestPasswordReset(ctx, in.Email, true)
+	if err != nil || reset.DevToken == "" {
+		t.Fatalf("RequestPasswordReset: %v token=%q", err, reset.DevToken)
+	}
+	hashBefore := u.PasswordHash
+	session := h.sessions.sessions[identityDomain.HashToken(out.Token)]
+	u.MFAEnabled = true
+
+	again, err := h.svc.RequestPasswordReset(ctx, in.Email, true)
+	if err != nil {
+		t.Fatalf("RequestPasswordReset (MFA): %v", err)
+	}
+	if again.DevToken != "" || len(h.resets.byHash) != 1 {
+		t.Fatal("reset token issued for an MFA-enabled account")
+	}
+
+	err = h.svc.CompletePasswordReset(ctx, CompletePasswordResetInput{
+		Token: reset.DevToken, Password: "brandnew1pass", Confirm: "brandnew1pass",
+	})
+	if err == nil {
+		t.Fatal("CompletePasswordReset succeeded for an MFA-enabled account")
+	}
+	if ae, ok := apperror.As(err); !ok || ae.Code != apperror.CodeDenied {
+		t.Fatalf("CompletePasswordReset error = %v, want denied", err)
+	}
+	if u.PasswordHash != hashBefore {
+		t.Fatal("password rotated despite the refused reset")
+	}
+	if session.RevokedAt != nil {
+		t.Fatal("refused reset still revoked the existing session")
+	}
+}
+
+func TestSetMFAEnabledRevokesExistingSessions(t *testing.T) {
+	h := newHarness()
+	ctx := context.Background()
+	in := SignInInput{Email: "owner@example.com", Password: "correct1horse"}
+	u := h.registeredUser(t, in.Email, in.Password)
+	out, err := h.svc.SignIn(ctx, in)
+	if err != nil {
+		t.Fatalf("SignIn: %v", err)
+	}
+	actor := authn.Actor{UserID: u.ID, Email: u.Email}
+	if err := h.svc.SetMFAEnabled(ctx, actor, true); err != nil {
+		t.Fatalf("SetMFAEnabled(enable): %v", err)
+	}
+	if !u.MFAEnabled {
+		t.Fatal("MFA flag was not persisted")
+	}
+	session := h.sessions.sessions[identityDomain.HashToken(out.Token)]
+	if session.RevokedAt == nil {
+		t.Fatal("pre-enrolment session was not revoked on enable")
+	}
+	if err := h.svc.SetMFAEnabled(ctx, actor, false); err != nil {
+		t.Fatalf("SetMFAEnabled(disable): %v", err)
+	}
+	if _, err := h.svc.ResolveSession(ctx, out.Token); err == nil {
+		t.Fatal("revoked session came back after MFA was disabled")
+	}
+}
+
+func TestSetMFAEnabledRequiresActor(t *testing.T) {
+	h := newHarness()
+	if err := h.svc.SetMFAEnabled(context.Background(), authn.Actor{}, true); err == nil {
+		t.Fatal("SetMFAEnabled accepted an anonymous actor")
+	}
+}
+
+func TestResolveSessionRejectsSoftDeletedUser(t *testing.T) {
+	h := newHarness()
+	ctx := context.Background()
+	in := SignInInput{Email: "owner@example.com", Password: "correct1horse"}
+	u := h.registeredUser(t, in.Email, in.Password)
+	out, err := h.svc.SignIn(ctx, in)
+	if err != nil {
+		t.Fatalf("SignIn: %v", err)
+	}
+	deletedAt := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	u.DeletedAt = &deletedAt
+	if _, err := h.svc.ResolveSession(ctx, out.Token); err == nil {
+		t.Fatal("soft-deleted user's session is still authorized")
 	}
 }

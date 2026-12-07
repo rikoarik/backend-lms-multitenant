@@ -16,6 +16,9 @@ type UserRepo interface {
 	FindByEmail(ctx context.Context, email string) (*identityDomain.User, error)
 	Create(ctx context.Context, u *identityDomain.User) error
 	Update(ctx context.Context, u *identityDomain.User) error
+	// SetMFAEnabled flips the MFA requirement only. Profile updates must not
+	// silently change an authentication factor.
+	SetMFAEnabled(ctx context.Context, id uuid.UUID, enabled bool, at time.Time) error
 }
 
 // SessionRepo port.
