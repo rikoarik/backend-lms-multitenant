@@ -294,18 +294,22 @@ export function buildSupervisorTeam(ctx: CommunityContextInput): SupervisorTeamP
 /* ------------------------------------------------------------------ CM-01 */
 
 export function buildCommunityFeed(ctx: CommunityContextInput, state: CommunityState): CommunityFeedPayload {
-  const posts = hasCommunityFixtures(ctx) ? [
+  const spaceLabel = "Algebra cohort";
+  const fixtures = hasCommunityFixtures(ctx) ? [
     { id: "post_1", author: "Sari Wulandari", body: "Sharing a short recap of today's algebra clinic.", at: "2026-12-03 10:12", space: "Algebra cohort", reactions: 12, reported: false },
     { id: "post_2", author: "Dimas Aryo", body: "Does anyone have notes on the balance model?", at: "2026-12-03 09:40", space: "Algebra cohort", reactions: 4, reported: false },
     { id: "post_3", author: "Bagus Hartono", body: "Reminder: the policy acknowledgement closes Friday.", at: "2026-12-02 16:05", space: "Operations", reactions: 7, reported: false },
   ] : [];
+  // The header names one space, so the feed may only return that space's posts. Mixing another
+  // space's content in here contradicted the "members only" label even in the demo.
+  const posts = fixtures.filter((post) => post.space === spaceLabel);
   const withReports = posts.map((post) => {
     const key = `${ctx.tenant.id}:${post.id}`;
     return state.reported[key] ? { ...post, reported: true } : post;
   });
   return {
     scope: scopeOf(ctx),
-    spaceLabel: "Algebra cohort",
+    spaceLabel,
     visibility: "private",
     visibilityLabel: "Private · members only",
     posts: withReports,
@@ -318,7 +322,7 @@ export function buildCommunityFeed(ctx: CommunityContextInput, state: CommunityS
       ? undefined
       : "Posting is available to members of this space. This demo has no delivery backend.",
     policy:
-      "A private space is not public. This demo shows the visibility label and never returns another workspace's space; membership enforcement belongs to the Go API. Reporting a post needs a category and never hides it automatically.",
+      "A private space is not public. This demo returns only this space's posts and never another workspace's space; membership enforcement belongs to the Go API. Reporting a post needs a category and never hides it automatically.",
     notices: [],
     notes: ["Reactions are synthetic and never counted as completion."],
   };

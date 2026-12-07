@@ -122,3 +122,14 @@ describe("FE11 community and moderation", () => {
     ).rejects.toMatchObject({ code: "denied" });
   });
 });
+
+describe("FE11 community feed stays inside the named space", () => {
+  it("returns only posts from the space the header names", async () => {
+    const admin = await asCommunity();
+    const feed = await admin.data.get("CM-01");
+    expect(feed.posts.length).toBeGreaterThan(0);
+    expect(feed.posts.every((post) => post.space === feed.spaceLabel)).toBe(true);
+    // The fixture still contains an "Operations" post, so this is a real filter, not empty data.
+    expect(feed.posts.some((post) => post.id === "post_3")).toBe(false);
+  });
+});
