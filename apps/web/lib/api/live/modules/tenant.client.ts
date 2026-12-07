@@ -8,10 +8,10 @@
  * and `internal/privacy` `transport/http/handler.go`.
  *
  * Endpoints deliberately absent here (no handler exists yet, so no call may be
- * invented): branch update/delete, bulk member import, member suspension,
- * invitation decline, account preferences/sessions/export/deletion,
- * platform billing/reconciliation, platform usage metering, platform support
- * queue, white-label builds, provider configuration.
+ * invented): branch update/delete, member suspension, invitation decline,
+ * account preferences/sessions/export/deletion, platform billing/reconciliation,
+ * platform usage metering, platform support queue, white-label builds/signing/
+ * store submission, provider configuration.
  */
 import { api } from "../client";
 
@@ -55,6 +55,88 @@ export interface CreateBranchInput {
   name: string;
   timeZone: string;
   address: string;
+}
+
+// ---------------------------------------------------------------------------
+// Tenancy — bulk member import (internal/tenancy/transport/http)
+// ---------------------------------------------------------------------------
+
+export interface MemberImportRowDTO {
+  name?: string;
+  email: string;
+  role: string;
+  branch?: string;
+}
+
+export interface MemberImportRequestDTO {
+  fileName: string;
+  rows: MemberImportRowDTO[];
+}
+
+/**
+ * One row of the server report. `code` is empty for a created row and otherwise
+ * a stable reason: invalid_email, invalid_role, duplicate_in_file,
+ * already_member, invitation_pending, branch_not_supported,
+ * role_exceeds_ceiling, invitation_not_created.
+ */
+export interface MemberImportRowResultDTO {
+  row: number;
+  email: string;
+  name: string;
+  status: "created" | "skipped" | "failed";
+  code: string;
+  message: string;
+  invitationId?: string;
+}
+
+export interface MemberImportDTO {
+  tenantSlug: string;
+  fileName: string;
+  summary: { total: number; created: number; skipped: number; failed: number };
+  results: MemberImportRowResultDTO[];
+  notes: string[];
+}
+
+// ---------------------------------------------------------------------------
+// Tenancy — white-label request (internal/tenancy/transport/http)
+// ---------------------------------------------------------------------------
+
+/** `whiteLabelDTO`. Status: draft|requested|in_review|approved|rejected. */
+export interface WhiteLabelRequestDTO {
+  id: string;
+  status: string;
+  statusLabel: string;
+  packageName: string;
+  appName: string;
+  bundleId: string;
+  domain: string;
+  themeAccent: string | null;
+  iconRef: string;
+  note: string;
+  submittedBy: string;
+  submittedAt: string | null;
+  decidedAt: string | null;
+  decisionNote: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** `request` is null until the tenant submits one; nothing is fabricated. */
+export interface TenantWhiteLabelDTO {
+  tenantSlug: string;
+  request: WhiteLabelRequestDTO | null;
+  submitAllowed: boolean;
+  submitBlockedReason: string;
+}
+
+export interface WhiteLabelSubmitInput {
+  packageName: string;
+  appName: string;
+  bundleId: string;
+  domain?: string;
+  themeAccent?: string;
+  iconRef?: string;
+  note?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -172,6 +254,14 @@ export const tenantApi = {
   /** POST /tenants/{slug}/branches — code, name, timeZone, address only. */
   createBranch: (slug: string, input: CreateBranchInput) =>
     api.post<{ branch: TenantBranchDTO }>(`${tenantBase(slug)}/branches`, input),
+  /** POST /tenants/{slug}/members/import — per-row report, invitations only. */
+  importMembers: (slug: string, input: MemberImportRequestDTO) =>
+    api.post<MemberImportDTO>(`${tenantBase(slug)}/members/import`, input),
+  /** GET /tenants/{slug}/white-label — latest request or an explicit null. */
+  whiteLabel: (slug: string) => api.get<TenantWhiteLabelDTO>(`${tenantBase(slug)}/white-label`),
+  /** POST /tenants/{slug}/white-label — records a request; never builds an app. */
+  submitWhiteLabel: (slug: string, input: WhiteLabelSubmitInput) =>
+    api.post<{ request: WhiteLabelRequestDTO }>(`${tenantBase(slug)}/white-label`, input),
   /** GET /tenants/{slug}/subscription */
   subscription: (slug: string) => api.get<TenantSubscriptionDTO>(`${tenantBase(slug)}/subscription`),
   /** GET /tenants/{slug}/change-log */

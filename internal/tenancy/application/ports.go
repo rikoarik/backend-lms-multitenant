@@ -39,6 +39,13 @@ type InvitationRepo interface {
 	MarkDeclined(ctx context.Context, id uuid.UUID, at time.Time) error
 }
 
+// WhiteLabelRepo stores the tenant's white-label *request*. Build artifacts and
+// store submissions belong to the platform pipeline and are not modelled here.
+type WhiteLabelRepo interface {
+	FindLatestByTenant(ctx context.Context, tenantID uuid.UUID) (*tenancyDomain.WhiteLabelRequest, error)
+	Create(ctx context.Context, req *tenancyDomain.WhiteLabelRequest) error
+}
+
 type BranchRepo interface {
 	FindByTenantAndCode(ctx context.Context, tenantID uuid.UUID, code string) (*orgDomain.Branch, error)
 	ListByTenant(ctx context.Context, tenantID uuid.UUID) ([]orgDomain.Branch, error)
@@ -70,6 +77,7 @@ type Repos interface {
 	Invitations() InvitationRepo
 	Branches() BranchRepo
 	Onboarding() OnboardingRepo
+	WhiteLabel() WhiteLabelRepo
 	Outbox() OutboxPublisher
 }
 

@@ -39,6 +39,9 @@ func (h *Handler) ProtectedRoutes(r chi.Router) {
 	r.Get("/account/workspaces", h.Workspaces)
 	r.Get("/tenants/{tenantSlug}/members", h.ListMembers)
 	r.Post("/tenants/{tenantSlug}/invites", h.Invite)
+	r.Post("/tenants/{tenantSlug}/members/import", h.ImportMembers)
+	r.Get("/tenants/{tenantSlug}/white-label", h.GetWhiteLabel)
+	r.Post("/tenants/{tenantSlug}/white-label", h.SubmitWhiteLabel)
 	r.Post("/tenant-invitations/accept", h.AcceptInvitation)
 	r.Post("/tenant-invitations/{invitationId}/decline", h.DeclineInvitation)
 	r.Get("/account/invitations", h.ListInvitations)
@@ -485,4 +488,203 @@ func (h *Handler) CreateBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.WriteJSON(w, r, http.StatusCreated, map[string]any{"branch": toBranchDTO(b)})
+}
+
+// ---------------------------------------------------------------------------
+// TN-11 — white-label request (tenant-owned submission, platform decision)
+// ---------------------------------------------------------------------------
+
+type whiteLabelDTO struct {
+	ID           string  `json:"id"`
+	Status       string  `json:"status"`
+	StatusLabel  string  `json:"statusLabel"`
+	PackageName  string  `json:"packageName"`
+	AppName      string  `json:"appName"`
+	BundleID     string  `json:"bundleId"`
+	Domain       string  `json:"domain"`
+	ThemeAccent  *string `json:"themeAccent"`
+	IconRef      string  `json:"iconRef"`
+	Note         string  `json:"note"`
+	SubmittedBy  string  `json:"submittedBy"`
+	SubmittedAt  *string `json:"submittedAt"`
+	DecidedAt    *string `json:"decidedAt"`
+	DecisionNote string  `json:"decisionNote"`
+	CreatedAt    string  `json:"createdAt"`
+	UpdatedAt    string  `json:"updatedAt"`
+}
+
+func optionalTime(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	s := t.UTC().Format(time.RFC3339)
+	return &s
+}
+
+func toWhiteLabelDTO(r *tenancyDomain.WhiteLabelRequest) whiteLabelDTO {
+	submitter := r.SubmittedByName
+	if submitter == "" {
+		submitter = r.SubmittedByEmail
+	}
+	return whiteLabelDTO{
+		ID: r.ID.String(), Status: string(r.Status), StatusLabel: r.Status.Label(),
+		PackageName: r.PackageName, AppName: r.AppName, BundleID: r.BundleID, Domain: r.Domain,
+		ThemeAccent: r.ThemeAccent, IconRef: r.IconRef, Note: r.Note, SubmittedBy: submitter,
+		SubmittedAt: optionalTime(r.SubmittedAt), DecidedAt: optionalTime(r.DecidedAt),
+		DecisionNote: r.DecisionNote,
+		CreatedAt:    r.CreatedAt.UTC().Format(time.RFC3339), UpdatedAt: r.UpdatedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+// GetWhiteLabel returns the tenant's latest request, or an explicit null when it
+// has never submitted one. Owner/admin only (enforced by the use case).
+func (h *Handler) GetWhiteLabel(w http.ResponseWriter, r *http.Request) {
+	actor, err := authn.RequireActor(r.Context())
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	t, ok := h.resolveTenant(w, r, actor)
+	if !ok {
+		return
+	}
+	view, err := h.tenantSvc.GetWhiteLabel(r.Context(), actor, t.ID)
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	body := map[string]any{
+		"tenantSlug":          t.Slug,
+		"request":             nil,
+		"submitAllowed":       view.SubmitAllowed,
+		"submitBlockedReason": view.SubmitReason,
+	}
+	if view.Request != nil {
+		body["request"] = toWhiteLabelDTO(view.Request)
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, body)
+}
+
+type submitWhiteLabelReq struct {
+	PackageName string `json:"packageName"`
+	AppName     string `json:"appName"`
+	BundleID    string `json:"bundleId"`
+	Domain      string `json:"domain"`
+	ThemeAccent string `json:"themeAccent"`
+	IconRef     string `json:"iconRef"`
+	Note        string `json:"note"`
+}
+
+// SubmitWhiteLabel records a request. It does not queue, build, sign or submit
+// an app; those states are platform operations that do not exist in this build.
+func (h *Handler) SubmitWhiteLabel(w http.ResponseWriter, r *http.Request) {
+	actor, err := authn.RequireActor(r.Context())
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	t, ok := h.resolveTenant(w, r, actor)
+	if !ok {
+		return
+	}
+	var req submitWhiteLabelReq
+	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	created, err := h.tenantSvc.SubmitWhiteLabel(r.Context(), tenancyApp.SubmitWhiteLabelInput{
+		TenantID: t.ID, PackageName: req.PackageName, AppName: req.AppName, BundleID: req.BundleID,
+		Domain: req.Domain, ThemeAccent: req.ThemeAccent, IconRef: req.IconRef, Note: req.Note,
+		Actor: actor, CorrelationID: r.Header.Get("X-Correlation-ID"),
+	})
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, r, http.StatusCreated, map[string]any{"request": toWhiteLabelDTO(created)})
+}
+
+// ---------------------------------------------------------------------------
+// Bulk member import (per-row report; invitations, not silent memberships)
+// ---------------------------------------------------------------------------
+
+type importRowReq struct {
+	Name   string `json:"name"`
+	Email  string `json:"email"`
+	Role   string `json:"role"`
+	Branch string `json:"branch"`
+}
+
+type importMembersReq struct {
+	FileName string         `json:"fileName"`
+	Rows     []importRowReq `json:"rows"`
+}
+
+type importRowResultDTO struct {
+	Row          int     `json:"row"`
+	Email        string  `json:"email"`
+	Name         string  `json:"name"`
+	Status       string  `json:"status"`
+	Code         string  `json:"code"`
+	Message      string  `json:"message"`
+	InvitationID *string `json:"invitationId,omitempty"`
+}
+
+// ImportMembers records an invitation per row and reports each row separately.
+// Authorization (owner/admin/branch_admin) and the delegation ceiling are
+// resolved by the use case from the verified membership, never from the body.
+func (h *Handler) ImportMembers(w http.ResponseWriter, r *http.Request) {
+	actor, err := authn.RequireActor(r.Context())
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	t, ok := h.resolveTenant(w, r, actor)
+	if !ok {
+		return
+	}
+	var req importMembersReq
+	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	rows := make([]tenancyApp.ImportMemberRow, 0, len(req.Rows))
+	for _, row := range req.Rows {
+		rows = append(rows, tenancyApp.ImportMemberRow{
+			Name: row.Name, Email: row.Email, Role: row.Role, Branch: row.Branch,
+		})
+	}
+	out, err := h.tenantSvc.ImportMembers(r.Context(), tenancyApp.ImportMembersInput{
+		TenantID: t.ID, FileName: req.FileName, Rows: rows, Actor: actor,
+		CorrelationID: r.Header.Get("X-Correlation-ID"),
+	})
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	results := make([]importRowResultDTO, 0, len(out.Rows))
+	for _, row := range out.Rows {
+		item := importRowResultDTO{
+			Row: row.Row, Email: row.Email, Name: row.Name, Status: row.Status,
+			Code: row.Code, Message: row.Message,
+		}
+		if row.InvitationID != nil {
+			id := row.InvitationID.String()
+			item.InvitationID = &id
+		}
+		results = append(results, item)
+	}
+	notes := out.Notes
+	if notes == nil {
+		notes = []string{}
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{
+		"tenantSlug": t.Slug,
+		"fileName":   out.FileName,
+		"summary": map[string]int{
+			"total": len(out.Rows), "created": out.Created, "skipped": out.Skipped, "failed": out.Failed,
+		},
+		"results": results,
+		"notes":   notes,
+	})
 }

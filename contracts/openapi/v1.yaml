@@ -504,6 +504,142 @@ components:
         members:
           type: array
           items: { $ref: '#/components/schemas/Member' }
+    MemberImportRow:
+      type: object
+      additionalProperties: false
+      required: [email, role]
+      properties:
+        name:
+          type: string
+          maxLength: 120
+          description: >-
+            CSV display name. It is not persisted, because a membership binds to
+            the person's account profile.
+        email: { type: string, format: email }
+        role:
+          type: string
+          description: Owner is never grantable here; a branch administrator cannot grant admin.
+          enum:
+            [admin, branch_admin, instructor, evaluator, learner, guardian, finance, supervisor, moderator]
+        branch:
+          type: string
+          description: >
+            Optional CSV value. An invitation carries no branch, so a non-empty
+            branch is reported as a failed row instead of being dropped silently.
+    MemberImportRequest:
+      type: object
+      additionalProperties: false
+      required: [rows]
+      properties:
+        fileName:
+          type: string
+          maxLength: 200
+          description: Original CSV name, echoed in the report. The file is parsed by the client.
+        rows:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items: { $ref: '#/components/schemas/MemberImportRow' }
+    MemberImportRowResult:
+      type: object
+      required: [row, email, name, status, code, message]
+      properties:
+        row: { type: integer, description: 1-based data-row number as reported to the user. }
+        email: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [created, skipped, failed] }
+        code:
+          type: string
+          description: >
+            Stable reason code: empty for created, otherwise one of invalid_email,
+            invalid_role, duplicate_in_file, already_member, invitation_pending,
+            branch_not_supported, role_exceeds_ceiling, invitation_not_created.
+        message: { type: string }
+        invitationId: { type: string, format: uuid }
+    MemberImportData:
+      type: object
+      required: [tenantSlug, fileName, summary, results, notes]
+      properties:
+        tenantSlug: { type: string }
+        fileName: { type: string }
+        summary:
+          type: object
+          required: [total, created, skipped, failed]
+          properties:
+            total: { type: integer }
+            created: { type: integer }
+            skipped: { type: integer }
+            failed: { type: integer }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/MemberImportRowResult' }
+        notes:
+          type: array
+          description: Delivery and persistence caveats for the whole batch.
+          items: { type: string }
+    WhiteLabelSubmitRequest:
+      type: object
+      additionalProperties: false
+      required: [packageName, appName, bundleId]
+      properties:
+        packageName:
+          type: string
+          minLength: 2
+          maxLength: 80
+        appName:
+          type: string
+          minLength: 2
+          maxLength: 60
+        bundleId:
+          type: string
+          description: Reverse-DNS identifier such as id.example.app.
+        domain:
+          type: string
+          description: Hostname only; no scheme, port or path.
+        themeAccent:
+          type: string
+          description: Six-digit hex colour such as #1767C5.
+        iconRef:
+          type: string
+          maxLength: 200
+          description: File reference, never a path.
+        note:
+          type: string
+          maxLength: 500
+    WhiteLabelRequest:
+      type: object
+      required:
+        [id, status, statusLabel, packageName, appName, bundleId, domain, iconRef, note,
+         submittedBy, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [draft, requested, in_review, approved, rejected] }
+        statusLabel: { type: string }
+        packageName: { type: string }
+        appName: { type: string }
+        bundleId: { type: string }
+        domain: { type: string }
+        themeAccent: { type: string, nullable: true }
+        iconRef: { type: string }
+        note: { type: string }
+        submittedBy: { type: string, description: Submitter display name, falling back to email. }
+        submittedAt: { type: string, format: date-time, nullable: true }
+        decidedAt: { type: string, format: date-time, nullable: true }
+        decisionNote: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    WhiteLabelData:
+      type: object
+      required: [tenantSlug, request, submitAllowed, submitBlockedReason]
+      properties:
+        tenantSlug: { type: string }
+        request:
+          allOf:
+            - $ref: '#/components/schemas/WhiteLabelRequest'
+          nullable: true
+          description: Null until the tenant submits a request; no draft is fabricated.
+        submitAllowed: { type: boolean }
+        submitBlockedReason: { type: string }
     InviteRequest:
       type: object
       additionalProperties: false
@@ -6344,6 +6480,107 @@ paths:
                   correlationId: { type: string }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+
+  /tenants/{tenantSlug}/members/import:
+    post:
+      summary: Import members from CSV rows with a per-row report (owner/admin/branch_admin)
+      description: >
+        Records one invitation per valid row. Row problems are reported
+        individually (created/skipped/failed with a stable reason code); a
+        database failure rolls the whole file back. No email is sent and no
+        single-use token is returned in bulk while the mail provider is pending.
+      operationId: tenantsImportMembers
+      x-provisional: true
+      parameters:
+        - name: tenantSlug
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemberImportRequest' }
+      responses:
+        '200':
+          description: per-row import report
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/MemberImportData' }
+                  correlationId: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /tenants/{tenantSlug}/white-label:
+    get:
+      summary: Tenant white-label request (owner/admin only)
+      description: >
+        Returns the tenant's latest request, or an explicit null when none was
+        submitted. Entitlement review, builds, signing and store submission stay
+        platform operations and are not modelled by this endpoint.
+      operationId: tenantsGetWhiteLabel
+      x-provisional: true
+      parameters:
+        - name: tenantSlug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: white-label request state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/WhiteLabelData' }
+                  correlationId: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      summary: Submit a white-label request (owner/admin only)
+      description: >
+        Records a request. It does not queue a build, sign an artifact or submit
+        to a store. Only one open request may exist; a rejected request may be
+        resubmitted.
+      operationId: tenantsSubmitWhiteLabel
+      x-provisional: true
+      parameters:
+        - name: tenantSlug
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WhiteLabelSubmitRequest' }
+      responses:
+        '201':
+          description: request recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data:
+                    type: object
+                    required: [request]
+                    properties:
+                      request: { $ref: '#/components/schemas/WhiteLabelRequest' }
+                  correlationId: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
 
   /tenants/{tenantSlug}/invites:
     post:

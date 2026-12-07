@@ -316,7 +316,7 @@ describe("TN-03 members", () => {
     // The VM now carries the real revoked state; it is not disguised as suspended.
     expect(revoked?.status).toBe("revoked");
     expect(revoked?.note).toBeUndefined();
-    expect(payload.importDisabledReason).toContain("no API endpoint");
+    expect(payload.importDisabledReason).toContain("no file is parsed");
   });
 });
 
@@ -720,5 +720,227 @@ describe("actions", () => {
       actions.saveBranch?.({ name: "X", code: "XX", capacity: 1, status: "active", timeZone: "UTC" }),
     ).resolves.toMatchObject({ status: "blocked" });
     await expect(actions.requestAccountExport?.()).resolves.toMatchObject({ status: "error" });
+  });
+});
+
+describe("TN-11 white-label", () => {
+  const WHITE_LABEL = {
+    tenantSlug: SLUG,
+    request: {
+      id: "wl1",
+      status: "in_review",
+      statusLabel: "In review",
+      packageName: "Nusantara Learning",
+      appName: "Nusantara",
+      bundleId: "id.example.nusantara",
+      domain: "app.nusantara.example",
+      themeAccent: "#1767C5",
+      iconRef: "nusantara-icon-1024.png",
+      note: "Pilot request",
+      submittedBy: "Sari Wulandari",
+      submittedAt: "2026-11-18T11:00:00Z",
+      decidedAt: null,
+      decisionNote: "",
+      createdAt: "2026-11-18T11:00:00Z",
+      updatedAt: "2026-12-02T17:35:00Z",
+    },
+    submitAllowed: false,
+    submitBlockedReason: "A request is already open and is waiting for platform review.",
+  };
+
+  const whiteLabelRoute = (body: unknown): Route => ({
+    match: (path) => path.endsWith(`/tenants/${SLUG}/white-label`),
+    body,
+  });
+
+  it("calls GET /white-label and maps the recorded request", async () => {
+    window.localStorage.setItem("lms.session.token", TOKEN);
+    const calls = stubApi(routes([whiteLabelRoute(WHITE_LABEL)]));
+    const payload = await load("TN-11");
+
+    expect(calls.some((call) => call.path === `/api/v1/tenants/${SLUG}/white-label`)).toBe(true);
+    expect(payload.request.status).toBe("review");
+    expect(payload.request.statusLabel).toBe("In review");
+    expect(payload.request.id).toBe("wl1");
+    expect(payload.request.owner).toBe("Sari Wulandari");
+    expect(payload.request.submittedAt).toBe("2026-11-18");
+    expect(payload.steps.map((step) => step.state)).toEqual(["done", "active", "pending"]);
+    // No build/signing/store queue exists, so the queue stays empty.
+    expect(payload.queue).toEqual([]);
+    expect(payload.config.domain).toBe("app.nusantara.example");
+    expect(payload.config.themeAccent).toBe("#1767C5");
+    // The server owns the policy reason on the request button.
+    expect(payload.requestDisabledReason).toBe(WHITE_LABEL.submitBlockedReason);
+    expect(payload.configDisabledReason).toContain("white-label configuration endpoint");
+  });
+
+  it("renders an absent request as a draft without inventing an id", async () => {
+    window.localStorage.setItem("lms.session.token", TOKEN);
+    stubApi(
+      routes([
+        whiteLabelRoute({
+          tenantSlug: SLUG,
+          request: null,
+          submitAllowed: true,
+          submitBlockedReason: "",
+        }),
+      ]),
+    );
+    const payload = await load("TN-11");
+
+    expect(payload.request.status).toBe("draft");
+    expect(payload.request.statusLabel).toBe("No request submitted");
+    expect(payload.request.id).toBe("—");
+    expect(payload.request.owner).toBe("—");
+    expect(payload.steps.map((step) => step.state)).toEqual(["pending", "pending", "pending"]);
+    expect(payload.requestDisabledReason).toContain("not wired in this build");
+  });
+
+  it("refuses to guess an unknown status", async () => {
+    window.localStorage.setItem("lms.session.token", TOKEN);
+    stubApi(routes([whiteLabelRoute({ ...WHITE_LABEL, request: { ...WHITE_LABEL.request, status: "mystery" } })]));
+    await expect(load("TN-11")).rejects.toThrow(/unrecognised white-label status/);
+  });
+
+  it("reports a cross-tenant denial as denied, not as data", async () => {
+    window.localStorage.setItem("lms.session.token", TOKEN);
+    stubApi(
+      routes([
+        {
+          match: (path) => path.endsWith(`/tenants/${SLUG}/white-label`),
+          body: { error: { code: "denied", message: "owner or admin role required" } },
+          status: 403,
+        },
+      ]),
+    );
+    await expect(load("TN-11")).rejects.toMatchObject({ code: "denied" });
+  });
+});
+
+describe("importMembers", () => {
+  const IMPORT_RESULT = {
+    tenantSlug: SLUG,
+    fileName: "members.csv",
+    summary: { total: 2, created: 1, skipped: 0, failed: 1 },
+    results: [
+      {
+        row: 1,
+        email: "indra@example.com",
+        name: "Indra",
+        status: "created",
+        code: "",
+        message: "invitation recorded and awaiting acceptance",
+        invitationId: "inv1",
+      },
+      {
+        row: 2,
+        email: "kartika.student.example",
+        name: "Kartika",
+        status: "failed",
+        code: "invalid_email",
+        message: "email is invalid",
+      },
+    ],
+    notes: ["Invitations are recorded as pending acceptance."],
+  };
+
+  it("posts parsed rows and reports created/skipped/failed", async () => {
+    window.localStorage.setItem("lms.session.token", TOKEN);
+    const calls = stubApi(
+      routes([
+        {
+          method: "POST",
+          match: (path) => path.endsWith(`/tenants/${SLUG}/members/import`),
+          body: IMPORT_RESULT,
+        },
+      ]),
+    );
+    const { actions } = await import("@/lib/api/live/modules/tenant");
+    const result = await actions.importMembers?.({
+      fileName: "members.csv",
+      validRows: 1,
+      skippedRows: 0,
+      rows: [
+        { name: "Indra", email: "indra@example.com", role: "learner" },
+        { name: "Kartika", email: "kartika.student.example", role: "learner" },
+      ],
+    });
+
+    const post = calls.find((call) => call.method === "POST");
+    expect(post?.path).toBe(`/api/v1/tenants/${SLUG}/members/import`);
+    expect(post?.body).toEqual({
+      fileName: "members.csv",
+      rows: [
+        { name: "Indra", email: "indra@example.com", role: "learner" },
+        { name: "Kartika", email: "kartika.student.example", role: "learner" },
+      ],
+    });
+    expect(result).toMatchObject({ status: "queued" });
+    expect(result?.message).toContain("1 of 2");
+    expect(result?.message).toContain("No email was sent");
+    expect(result?.message).toContain("row 2");
+  });
+
+  it("refuses to post row counts without rows", async () => {
+    window.localStorage.setItem("lms.session.token", TOKEN);
+    const calls = stubApi(routes());
+    const { actions } = await import("@/lib/api/live/modules/tenant");
+    const result = await actions.importMembers?.({
+      fileName: "members.csv",
+      validRows: 3,
+      skippedRows: 1,
+    });
+
+    expect(result).toMatchObject({ status: "validation_error" });
+    expect(result?.message).toContain("Nothing was imported");
+    expect(calls.every((call) => call.method !== "POST")).toBe(true);
+  });
+
+  it("reports a validation rejection from the server without throwing", async () => {
+    window.localStorage.setItem("lms.session.token", TOKEN);
+    stubApi(
+      routes([
+        {
+          method: "POST",
+          match: (path) => path.endsWith(`/tenants/${SLUG}/members/import`),
+          body: { error: { code: "validation", message: "rows required" } },
+          status: 400,
+        },
+      ]),
+    );
+    const { actions } = await import("@/lib/api/live/modules/tenant");
+    const result = await actions.importMembers?.({
+      fileName: "members.csv",
+      validRows: 1,
+      skippedRows: 0,
+      rows: [{ email: "a@example.com", role: "learner" }],
+    });
+
+    expect(result).toMatchObject({ status: "validation_error" });
+    expect(result?.message).toContain("rows required");
+  });
+
+  it("surfaces a cross-tenant denial as blocked", async () => {
+    window.localStorage.setItem("lms.session.token", TOKEN);
+    stubApi(
+      routes([
+        {
+          method: "POST",
+          match: (path) => path.endsWith(`/tenants/${SLUG}/members/import`),
+          body: { error: { code: "denied", message: "owner, admin or branch_admin role required" } },
+          status: 403,
+        },
+      ]),
+    );
+    const { actions } = await import("@/lib/api/live/modules/tenant");
+    const result = await actions.importMembers?.({
+      fileName: "members.csv",
+      validRows: 1,
+      skippedRows: 0,
+      rows: [{ email: "a@example.com", role: "learner" }],
+    });
+
+    expect(result).toMatchObject({ status: "blocked" });
+    expect(result?.message).toContain("branch_admin");
   });
 });

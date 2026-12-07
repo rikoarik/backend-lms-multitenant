@@ -120,6 +120,12 @@ function MembersContent({ data }: { data: MembersPayload }) {
         fileName: data.csvPreview.fileName,
         validRows: data.csvPreview.summary.valid,
         skippedRows: data.csvPreview.summary.errors + data.csvPreview.summary.warnings,
+        rows: data.csvPreview.rows.map((row) => ({
+          name: row.name,
+          email: row.email ?? "",
+          role: row.role ?? "",
+          branch: row.branch,
+        })),
       });
       setImportResult(response);
     } catch {

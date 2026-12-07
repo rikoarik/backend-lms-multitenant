@@ -2599,6 +2599,7 @@ function terminologyFor(preset: TenantSeed["preset"]): {
 
 /** Deterministic status labels used by the module catalog and white-label queue. */
 export const WHITE_LABEL_STAGE_LABEL: Record<WhiteLabelStatus, string> = {
+  draft: "Draft",
   requested: "Requested",
   review: "Contract review",
   quoted: "Quote issued",
