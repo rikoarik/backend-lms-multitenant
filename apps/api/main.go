@@ -92,6 +92,11 @@ import (
 	privacyProviders "github.com/dexotic/dexotic-lms/internal/privacy/infrastructure/providers"
 	privacyHttp "github.com/dexotic/dexotic-lms/internal/privacy/transport/http"
 
+	platformApp "github.com/dexotic/dexotic-lms/internal/platformconsole/application"
+	platformDomain "github.com/dexotic/dexotic-lms/internal/platformconsole/domain"
+	platformInfra "github.com/dexotic/dexotic-lms/internal/platformconsole/infrastructure/postgres"
+	platformHttp "github.com/dexotic/dexotic-lms/internal/platformconsole/transport/http"
+
 	integrationApp "github.com/dexotic/dexotic-lms/internal/integration/application"
 	integrationInfra "github.com/dexotic/dexotic-lms/internal/integration/infrastructure/postgres"
 	integrationHttp "github.com/dexotic/dexotic-lms/internal/integration/transport/http"
@@ -734,6 +739,24 @@ func (v privacyMemberships) ActiveMember(ctx context.Context, tenantID, userID u
 	return active, nil
 }
 
+// platformTenants adapts the entitlements tenant directory to the
+// platform-console Lookup port. It reads the safe id/name/slug projection only
+// and never trusts a client-supplied tenant label.
+type platformTenants struct{ svc *entApp.Service }
+
+func (a platformTenants) Lookup(ctx context.Context, id uuid.UUID) (platformApp.TenantRef, error) {
+	tenants, err := a.svc.ListTenants(ctx, uuid.Nil)
+	if err != nil {
+		return platformApp.TenantRef{}, err
+	}
+	for _, tenant := range tenants {
+		if tenant.ID == id {
+			return platformApp.TenantRef{ID: tenant.ID, Name: tenant.Name, Slug: tenant.Slug}, nil
+		}
+	}
+	return platformApp.TenantRef{}, apperror.New(apperror.CodeNotFound, "tenant not found")
+}
+
 // integrationAccessor adapts tenancy membership resolution to the integration
 // port.
 type integrationAccessor struct{ svc *tenancyApp.TenantService }
@@ -773,6 +796,18 @@ type integrationCSVImport struct{}
 
 func (integrationCSVImport) ApplyRow(_ context.Context, _ uuid.UUID, _ string, _ map[string]string) error {
 	return apperror.New(apperror.CodeUnavailable, "the csv import sink is not configured")
+}
+
+// countCSV counts non-empty comma-separated entries in a configuration value.
+// The readiness view reports only the count, never the entries.
+func countCSV(raw string) int {
+	n := 0
+	for _, part := range strings.Split(raw, ",") {
+		if strings.TrimSpace(part) != "" {
+			n++
+		}
+	}
+	return n
 }
 
 func main() {
@@ -850,8 +885,10 @@ func main() {
 	// replay (ADR-009). The real-time provider stays fail-closed in production;
 	// the deterministic local stub is wired only outside production.
 	var liveRTC liveApp.RTCProvider
+	liveMode := platformDomain.ModeUnavailable
 	if !cfg.IsProduction() {
 		liveRTC = liveRtc.NewStub()
+		liveMode = platformDomain.ModeSimulator
 	}
 	liveSvc := liveApp.NewService(
 		liveInfra.NewFactory(), pool, clk,
@@ -866,8 +903,10 @@ func main() {
 	// is a deterministic local simulator outside production and fails closed in
 	// production until G1 selects a merchant provider.
 	var commerceProvider commerceApp.PaymentProvider
+	paymentMode := platformDomain.ModeUnavailable
 	if !cfg.IsProduction() {
 		commerceProvider = commercePayment.NewStub()
+		paymentMode = platformDomain.ModeSimulator
 	} else {
 		commerceProvider = commercePayment.NewUnavailable()
 	}
@@ -885,8 +924,10 @@ func main() {
 	// decisions. Outside production a deterministic stub keeps the flow
 	// verifiable without network I/O; production fails closed.
 	var aiModel aiApp.ModelProvider
+	aiMode := platformDomain.ModeUnavailable
 	if !cfg.IsProduction() {
 		aiModel = aiProvider.NewStub()
+		aiMode = platformDomain.ModeSimulator
 	} else {
 		aiModel = aiProvider.NewUnavailable()
 	}
@@ -934,9 +975,13 @@ func main() {
 	// network I/O. The module never asserts legal compliance (deferred to G4).
 	var privacyExports privacyApp.ExportJobSink = privacyProviders.FailClosedExportSink{}
 	var privacyAnonym privacyApp.Anonymizer = privacyProviders.FailClosedAnonymizer{}
+	exportMode := platformDomain.ModeUnavailable
+	anonymMode := platformDomain.ModeUnavailable
 	if !cfg.IsProduction() {
 		privacyExports = privacyProviders.StubExportJobSink{}
 		privacyAnonym = &privacyProviders.StubAnonymizer{}
+		exportMode = platformDomain.ModeSimulator
+		anonymMode = platformDomain.ModeSimulator
 	}
 	privacySvc := privacyApp.NewService(
 		privacyInfra.NewFactory(), pool, clk,
@@ -955,6 +1000,32 @@ func main() {
 		integrationCSVImport{}, nil, nil,
 	)
 	integrationHandler := integrationHttp.NewHandler(integrationSvc, integrationAccessor{svc: tenancySvc})
+
+	// PL-08/PL-09 platform console: white-label build queue and provider
+	// readiness. Readiness is derived from what this process actually wired, so
+	// a simulator is reported as degraded and an absent provider as missing. No
+	// credential value crosses into the snapshot.
+	platformSnapshot := platformDomain.BuildSnapshot(platformDomain.SnapshotInput{
+		CheckedAt:              time.Now().UTC(),
+		DatabaseReady:          true,
+		DatabaseSecret:         cfg.DatabaseURL != "",
+		MediaStorageReady:      true,
+		PaymentProvider:        paymentMode,
+		AIProvider:             aiMode,
+		LiveRTC:                liveMode,
+		ExportSink:             exportMode,
+		Anonymizer:             anonymMode,
+		SSO:                    platformDomain.ModeUnavailable,
+		Email:                  platformDomain.ModeUnavailable,
+		OperatorAllowlistCount: len(cfg.PlatformPolicyEmails()),
+		CORSOriginCount:        countCSV(cfg.CORSOrigins),
+	})
+	platformSvc := platformApp.NewService(
+		platformInfra.NewFactory(), pool, clk,
+		platformTenants{svc: entSvc},
+		platformSnapshot,
+	)
+	platformHandler := platformHttp.NewHandler(platformSvc)
 
 	userSvc := identityApp.NewUserService(identityInfra.NewFactory(), pool, tenancySvc, clk)
 	identityHandler := identityHttp.NewHandler(userSvc, !cfg.IsProduction())
@@ -1016,6 +1087,7 @@ func main() {
 				entHandler.PlatformRoutes(pp)
 				privacyHandler.PlatformRoutes(pp)
 				onboardingHandler.PlatformRoutes(pp)
+				platformHandler.PlatformRoutes(pp)
 			})
 		})
 	})

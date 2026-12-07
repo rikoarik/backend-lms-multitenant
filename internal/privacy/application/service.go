@@ -500,6 +500,7 @@ func (s *Service) CreateTicket(ctx context.Context, actor authn.Actor, access Wo
 	t := &domain.SupportTicket{
 		ID: uuid.New(), TenantID: access.TenantID, RequesterID: actor.UserID,
 		Subject: strings.TrimSpace(in.Subject), State: domain.TicketStateOpen,
+		Severity:       domain.DefaultSeverity,
 		IdempotencyKey: key, CreatedAt: now, UpdatedAt: now,
 	}
 	body := strings.TrimSpace(in.Body)
@@ -686,6 +687,113 @@ func (s *Service) CloseTicket(ctx context.Context, actor authn.Actor, access Wor
 			return err
 		}
 		out = row
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ---------------------------------------------------------------------------
+// Platform support case queue (PL-07)
+//
+// The console projects the tenant tickets this module already owns. Every
+// method below runs in an explicit platform-scope transaction; the caller must
+// have applied the platform operator policy first. Only case metadata and
+// support-authored internal notes are returned — never a tenant message body.
+// ---------------------------------------------------------------------------
+
+// tenantStateForCaseStatus maps a console status to the stored ticket state.
+// The empty string means "no filter".
+func tenantStateForCaseStatus(status string) (string, bool) {
+	switch status {
+	case "":
+		return "", true
+	case domain.CaseStatusOpen:
+		return domain.TicketStateOpen, true
+	case domain.CaseStatusPending:
+		return domain.TicketStatePending, true
+	case domain.CaseStatusResolved:
+		return domain.TicketStateClosed, true
+	default:
+		return "", false
+	}
+}
+
+// ListPlatformCases returns case metadata for the platform queue.
+func (s *Service) ListPlatformCases(ctx context.Context, actor authn.Actor, status, severity string, limit int) ([]domain.SupportCase, error) {
+	state, ok := tenantStateForCaseStatus(strings.TrimSpace(strings.ToLower(status)))
+	if !ok {
+		return nil, apperror.New(apperror.CodeValidation, "status must be open, pending or resolved")
+	}
+	severity = strings.TrimSpace(strings.ToLower(severity))
+	if severity != "" && !domain.ValidSeverity(severity) {
+		return nil, apperror.New(apperror.CodeValidation, "severity must be low, normal or high")
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	var out []domain.SupportCase
+	err := s.tx.Do(ctx, platformScope(actor.UserID), func(exec db.Executor) error {
+		rows, err := s.repos.For(exec).Tickets().ListPlatform(ctx, state, severity, limit)
+		if err != nil {
+			return err
+		}
+		out = rows
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// GetPlatformCase returns one case plus its support-authored summary. The
+// summary is empty when no internal note exists; it is never derived from a
+// tenant message.
+func (s *Service) GetPlatformCase(ctx context.Context, actor authn.Actor, id uuid.UUID) (*domain.SupportCase, string, error) {
+	var (
+		out     *domain.SupportCase
+		summary string
+	)
+	err := s.tx.Do(ctx, platformScope(actor.UserID), func(exec db.Executor) error {
+		repos := s.repos.For(exec)
+		row, err := repos.Tickets().GetPlatform(ctx, id)
+		if err != nil {
+			return err
+		}
+		note, err := repos.Tickets().LatestInternalNote(ctx, id)
+		if err != nil {
+			return err
+		}
+		out, summary = row, note
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return out, summary, nil
+}
+
+// PlatformAudit returns recent append-only platform audit rows for the console.
+func (s *Service) PlatformAudit(ctx context.Context, actor authn.Actor, limit int) ([]domain.PlatformAuditEntry, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	var out []domain.PlatformAuditEntry
+	err := s.tx.Do(ctx, platformScope(actor.UserID), func(exec db.Executor) error {
+		rows, err := s.repos.For(exec).Audit().ListRecent(ctx, limit)
+		if err != nil {
+			return err
+		}
+		out = rows
 		return nil
 	})
 	if err != nil {

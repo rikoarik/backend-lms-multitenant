@@ -8,6 +8,7 @@ package http
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
 	"github.com/dexotic/dexotic-lms/internal/shared/authn"
 	"github.com/dexotic/dexotic-lms/internal/shared/httpapi"
+	"github.com/dexotic/dexotic-lms/internal/shared/platformaccess"
 )
 
 // Handler wires privacy use cases to HTTP.
@@ -70,6 +72,12 @@ func (h *Handler) PlatformRoutes(r chi.Router) {
 	r.Post("/platform/security-incidents/{incidentId}/contain", h.ContainIncident)
 	r.Post("/platform/security-incidents/{incidentId}/resolve", h.ResolveIncident)
 	r.Post("/platform/security-incidents/{incidentId}/access", h.RecordIncidentAccess)
+
+	// PL-07 support case queue. Read-only in this build: the support-grant
+	// approval model needs the G1 platform role decision (ADR-004), so no write
+	// route is exposed and the payload advertises no write grant.
+	r.Get("/platform/support/cases", h.ListPlatformCases)
+	r.Get("/platform/support/cases/{caseId}", h.GetPlatformCase)
 }
 
 func (h *Handler) requireAccess(w http.ResponseWriter, r *http.Request) (privacyApp.WorkspaceAccess, authn.Actor, bool) {
@@ -121,8 +129,22 @@ func optID(raw string) (*uuid.UUID, bool, error) {
 	return &id, true, nil
 }
 
-func timeRFC3339(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+// queryInt reads a bounded positive integer query parameter. An invalid or
+// absent value falls back to the default instead of failing the read: the limit
+// is a read convenience, not a business rule.
+func queryInt(r *http.Request, key string, fallback int) int {
+	raw := strings.TrimSpace(r.URL.Query().Get(key))
+	if raw == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return fallback
+	}
+	return n
+}
 
+func timeRFC3339(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 func timePtr(t *time.Time) *string {
 	if t == nil {
 		return nil
@@ -710,6 +732,119 @@ func (h *Handler) AppealAbuse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.WriteJSON(w, r, http.StatusOK, abuseDTO(*row))
+}
+
+// ---------------------------------------------------------------------------
+// Platform support case queue (PL-07)
+// ---------------------------------------------------------------------------
+
+type platformCaseDTO struct {
+	ID         string `json:"id"`
+	TenantID   string `json:"tenantId"`
+	TenantName string `json:"tenantName"`
+	TenantSlug string `json:"tenantSlug"`
+	Subject    string `json:"subject"`
+	Severity   string `json:"severity"`
+	Status     string `json:"status"`
+	Assignee   string `json:"assignee"`
+	OpenedAt   string `json:"openedAt"`
+	UpdatedAt  string `json:"updatedAt"`
+	// Summary is only set on the single-case read; the queue carries metadata
+	// only.
+	Summary *string `json:"summary,omitempty"`
+}
+
+func toPlatformCaseDTO(c privacyDomain.SupportCase, summary *string) platformCaseDTO {
+	return platformCaseDTO{
+		ID: c.TicketID.String(), TenantID: c.TenantID.String(),
+		TenantName: c.TenantName, TenantSlug: c.TenantSlug,
+		Subject: c.Subject, Severity: c.Severity, Status: c.Status(),
+		Assignee: c.AssigneeName,
+		OpenedAt: timeRFC3339(c.OpenedAt), UpdatedAt: timeRFC3339(c.UpdatedAt),
+		Summary: summary,
+	}
+}
+
+type platformAuditDTO struct {
+	ID     string `json:"id"`
+	Actor  string `json:"actor"`
+	Action string `json:"action"`
+	Target string `json:"target"`
+	Reason string `json:"reason"`
+	At     string `json:"at"`
+}
+
+func toPlatformAuditDTO(e privacyDomain.PlatformAuditEntry) platformAuditDTO {
+	actor := e.Actor
+	if actor == "" {
+		actor = "System"
+	}
+	return platformAuditDTO{
+		ID: e.ID.String(), Actor: actor, Action: e.Action,
+		Target: e.Target, Reason: e.Reason, At: timeRFC3339(e.At),
+	}
+}
+
+// platformReadOnlyAccess reports the capabilities the support surface actually
+// enforces: none are writable in this build, so every write grant is false.
+// The client disables the action instead of guessing.
+func platformReadOnlyAccess() platformaccess.Access {
+	return platformaccess.Operator(platformaccess.Grants{})
+}
+
+// ListPlatformCases returns the cross-tenant support queue plus recent platform
+// audit rows. It never reads learner rows, tenant messages, media or AI content.
+func (h *Handler) ListPlatformCases(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.requirePlatform(w, r)
+	if !ok {
+		return
+	}
+	cases, err := h.svc.ListPlatformCases(
+		r.Context(), actor,
+		r.URL.Query().Get("status"), r.URL.Query().Get("severity"),
+		queryInt(r, "limit", 50),
+	)
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	audit, err := h.svc.PlatformAudit(r.Context(), actor, 50)
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	items := make([]platformCaseDTO, 0, len(cases))
+	for _, c := range cases {
+		items = append(items, toPlatformCaseDTO(c, nil))
+	}
+	events := make([]platformAuditDTO, 0, len(audit))
+	for _, e := range audit {
+		events = append(events, toPlatformAuditDTO(e))
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{
+		"asOf":   timeRFC3339(time.Now().UTC()),
+		"access": platformReadOnlyAccess(),
+		"cases":  items,
+		"audit":  events,
+	})
+}
+
+// GetPlatformCase returns one case and its support-authored summary.
+func (h *Handler) GetPlatformCase(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.requirePlatform(w, r)
+	if !ok {
+		return
+	}
+	id, good := parseID(w, r, chi.URLParam(r, "caseId"), "caseId")
+	if !good {
+		return
+	}
+	row, summary, err := h.svc.GetPlatformCase(r.Context(), actor, id)
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{"case": toPlatformCaseDTO(*row, &summary)})
 }
 
 // ---------------------------------------------------------------------------

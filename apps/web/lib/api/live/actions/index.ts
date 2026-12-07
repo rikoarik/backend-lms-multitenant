@@ -23,6 +23,7 @@ import { actions as learner } from "../modules/learner";
 import { actions as teach } from "../modules/teach";
 import { actions as marketing } from "../modules/marketing";
 import { actions as account } from "../modules/account";
+import { actions as platform } from "../modules/platform";
 
 export const actionPorts: Partial<ActionPort> = {
   ...tenant,
@@ -35,4 +36,5 @@ export const actionPorts: Partial<ActionPort> = {
   ...teach,
   ...marketing,
   ...account,
+  ...platform,
 };

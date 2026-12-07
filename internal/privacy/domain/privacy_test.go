@@ -126,3 +126,33 @@ func TestRolePolicy(t *testing.T) {
 		t.Fatal("learners must not read retention")
 	}
 }
+
+func TestPlatformCaseStatusMapping(t *testing.T) {
+	cases := map[string]string{
+		domain.TicketStateOpen:    domain.CaseStatusOpen,
+		domain.TicketStatePending: domain.CaseStatusPending,
+		domain.TicketStateClosed:  domain.CaseStatusResolved,
+		"unknown":                 domain.CaseStatusOpen,
+	}
+	for state, want := range cases {
+		if got := domain.PlatformCaseStatus(state); got != want {
+			t.Errorf("PlatformCaseStatus(%q) = %q, want %q", state, got, want)
+		}
+	}
+}
+
+func TestSeverityCatalog(t *testing.T) {
+	for _, valid := range []string{domain.SeverityLow, domain.SeverityNormal, domain.SeverityHigh} {
+		if !domain.ValidSeverity(valid) {
+			t.Errorf("severity %q should be valid", valid)
+		}
+	}
+	for _, invalid := range []string{"", "critical", "urgent"} {
+		if domain.ValidSeverity(invalid) {
+			t.Errorf("severity %q must be rejected", invalid)
+		}
+	}
+	if domain.DefaultSeverity != domain.SeverityNormal {
+		t.Fatal("a new ticket must default to normal severity")
+	}
+}

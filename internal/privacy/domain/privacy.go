@@ -315,13 +315,17 @@ const (
 	TicketEventState        = "state"
 )
 
-// SupportTicket is a tenant-scoped support case.
+// SupportTicket is a tenant-scoped support case. Severity and the assignee are
+// platform triage metadata; they carry honest defaults (normal / unassigned)
+// until a platform operator triages the case.
 type SupportTicket struct {
 	ID             uuid.UUID
 	TenantID       uuid.UUID
 	RequesterID    uuid.UUID
 	Subject        string
 	State          string
+	Severity       string
+	AssigneeID     *uuid.UUID
 	IdempotencyKey string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
@@ -360,6 +364,86 @@ func NormalizeTicketMessage(body string) error {
 		return errValidation("body must be 5000 characters or fewer")
 	}
 	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Platform support case queue (PL-07)
+// ---------------------------------------------------------------------------
+
+// Support case severities are platform triage metadata on a tenant ticket.
+const (
+	SeverityLow    = "low"
+	SeverityNormal = "normal"
+	SeverityHigh   = "high"
+)
+
+// DefaultSeverity is what a new ticket carries until an operator triages it.
+const DefaultSeverity = SeverityNormal
+
+// ValidSeverity reports whether a severity value is supported.
+func ValidSeverity(severity string) bool {
+	switch severity {
+	case SeverityLow, SeverityNormal, SeverityHigh:
+		return true
+	default:
+		return false
+	}
+}
+
+// Platform case statuses. A closed tenant ticket reads as resolved in the
+// console; the tenant-facing state is never rewritten by the projection.
+const (
+	CaseStatusOpen     = "open"
+	CaseStatusPending  = "pending"
+	CaseStatusResolved = "resolved"
+)
+
+// PlatformCaseStatus maps a tenant ticket state to the console status.
+func PlatformCaseStatus(state string) string {
+	switch state {
+	case TicketStateOpen:
+		return CaseStatusOpen
+	case TicketStatePending:
+		return CaseStatusPending
+	case TicketStateClosed:
+		return CaseStatusResolved
+	default:
+		return CaseStatusOpen
+	}
+}
+
+// SupportCase is the platform-console projection of one tenant support ticket.
+// It carries case metadata only: the tenant name/slug for context, the triage
+// severity, the assignee display name and timestamps. Tenant messages, learner
+// rows, media and AI content are never part of this projection.
+type SupportCase struct {
+	TicketID     uuid.UUID
+	TenantID     uuid.UUID
+	TenantName   string
+	TenantSlug   string
+	Subject      string
+	Severity     string
+	State        string
+	AssigneeID   *uuid.UUID
+	AssigneeName string
+	OpenedAt     time.Time
+	UpdatedAt    time.Time
+}
+
+// Status is the console status derived from the tenant ticket state.
+func (c SupportCase) Status() string { return PlatformCaseStatus(c.State) }
+
+// PlatformAuditEntry is one append-only platform audit row as read by the
+// console. Actor is a display label resolved from the actor user; it never
+// carries credentials or tenant content.
+type PlatformAuditEntry struct {
+	ID       uuid.UUID
+	Actor    string
+	Action   string
+	Target   string
+	Reason   string
+	TenantID *uuid.UUID
+	At       time.Time
 }
 
 // ---------------------------------------------------------------------------

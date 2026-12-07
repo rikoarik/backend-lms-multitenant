@@ -5632,6 +5632,187 @@ components:
           properties:
             case: { $ref: '#/components/schemas/OnboardingCase' }
         correlationId: { type: string }
+    # -------------------------------------------------------------------------
+    # Platform console (PL-07–PL-09)
+    # -------------------------------------------------------------------------
+    PlatformGrants:
+      type: object
+      description: >
+        Capabilities the payload's own endpoints actually enforce. The
+        provisional allowlist has one operator role, so a read-only surface
+        reports every write grant as false instead of guessing a role matrix.
+      properties:
+        tenantLifecycle: { type: boolean }
+        planPublish: { type: boolean }
+        whiteLabelBuild: { type: boolean }
+        providerVerify: { type: boolean }
+        supportCaseWrite: { type: boolean }
+        supportApproval: { type: boolean }
+
+    PlatformAccess:
+      type: object
+      properties:
+        role: { type: string, enum: [platform_admin, support] }
+        grants: { $ref: '#/components/schemas/PlatformGrants' }
+
+    PlatformSupportCase:
+      type: object
+      description: >
+        Case metadata only. Tenant messages, learner rows, media and AI content
+        are never part of this projection.
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        tenantName: { type: string }
+        tenantSlug: { type: string }
+        subject: { type: string }
+        severity: { type: string, enum: [low, normal, high] }
+        status: { type: string, enum: [open, pending, resolved] }
+        assignee:
+          type: string
+          description: The operator display name; empty when the case is unassigned.
+        openedAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        summary:
+          type: string
+          description: >
+            Present on the single-case read only. The newest support-authored
+            internal note, empty when none exists.
+
+    PlatformSupportAuditEntry:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        actor: { type: string }
+        action: { type: string }
+        target: { type: string }
+        reason: { type: string }
+        at: { type: string, format: date-time }
+
+    PlatformSupportCasesData:
+      type: object
+      properties:
+        asOf: { type: string, format: date-time }
+        access: { $ref: '#/components/schemas/PlatformAccess' }
+        cases:
+          type: array
+          items: { $ref: '#/components/schemas/PlatformSupportCase' }
+        audit:
+          type: array
+          items: { $ref: '#/components/schemas/PlatformSupportAuditEntry' }
+
+    PlatformSupportCasesEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/PlatformSupportCasesData' }
+        correlationId: { type: string }
+
+    PlatformSupportCaseData:
+      type: object
+      properties:
+        case: { $ref: '#/components/schemas/PlatformSupportCase' }
+
+    PlatformSupportCaseEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/PlatformSupportCaseData' }
+        correlationId: { type: string }
+
+    PlatformWhiteLabelBuild:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        tenantName: { type: string }
+        tenantSlug: { type: string }
+        packageName: { type: string }
+        platform: { type: string, enum: [iOS, Android] }
+        status:
+          type: string
+          enum: [requested, building, review, rejected, released, blocked]
+        note: { type: string }
+        submittedAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    PlatformWhiteLabelBuildRequest:
+      type: object
+      required: [tenantId, packageName, platform, reason]
+      properties:
+        tenantId: { type: string, format: uuid }
+        packageName: { type: string, minLength: 2, maxLength: 80 }
+        platform: { type: string, enum: [ios, android, iOS, Android] }
+        reason:
+          type: string
+          minLength: 8
+          maxLength: 500
+          description: Stored with the platform audit entry.
+
+    PlatformWhiteLabelBuildsData:
+      type: object
+      properties:
+        asOf: { type: string, format: date-time }
+        access: { $ref: '#/components/schemas/PlatformAccess' }
+        builds:
+          type: array
+          items: { $ref: '#/components/schemas/PlatformWhiteLabelBuild' }
+
+    PlatformWhiteLabelBuildsEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/PlatformWhiteLabelBuildsData' }
+        correlationId: { type: string }
+
+    PlatformWhiteLabelBuildEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            build: { $ref: '#/components/schemas/PlatformWhiteLabelBuild' }
+        correlationId: { type: string }
+
+    PlatformSettingsSecret:
+      type: object
+      description: >
+        Presence only. No value, prefix, suffix or hash is part of this object,
+        so a settings response cannot leak a credential.
+      properties:
+        configured: { type: boolean }
+
+    PlatformSettingsRow:
+      type: object
+      properties:
+        id: { type: string }
+        owner: { type: string }
+        state: { type: string, enum: [configured, missing, degraded, expired] }
+        lastVerifiedAt: { type: string, format: date-time, nullable: true }
+        secret:
+          allOf:
+            - $ref: '#/components/schemas/PlatformSettingsSecret'
+          nullable: true
+
+    PlatformSettingsGroup:
+      type: object
+      properties:
+        id: { type: string }
+        rows:
+          type: array
+          items: { $ref: '#/components/schemas/PlatformSettingsRow' }
+
+    PlatformSettingsData:
+      type: object
+      properties:
+        asOf: { type: string, format: date-time }
+        access: { $ref: '#/components/schemas/PlatformAccess' }
+        groups:
+          type: array
+          items: { $ref: '#/components/schemas/PlatformSettingsGroup' }
+
+    PlatformSettingsEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/PlatformSettingsData' }
+        correlationId: { type: string }
   responses:
     Error:
       description: Typed error envelope
