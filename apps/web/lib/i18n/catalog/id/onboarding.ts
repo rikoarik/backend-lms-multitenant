@@ -15,6 +15,21 @@ export const onboarding: Catalog = {
     "Pembuatan ruang kerja belum dikonfirmasi. Periksa daftar ruang kerja sebelum mencoba lagi.",
   "Slug is available": "Slug tersedia",
   "Slug is already taken": "Slug sudah digunakan",
+  "Target workspace {targetTenant}. Assigned to {assignedTo}. Opening this case grants no access on its own.":
+    "Ruang kerja target {targetTenant}. Ditugaskan kepada {assignedTo}. Membuka kasus ini tidak memberi akses dengan sendirinya.",
+  "This case is stored by the API. Opening a case does not create a tenant, import the CSV, send an invitation or verify a domain, and no provisioning worker is connected yet. The buttons below stay disabled, each with its reason.":
+    "Kasus ini tersimpan di API. Membuka kasus tidak membuat tenant, mengimpor CSV, mengirim undangan, atau memverifikasi domain, dan belum ada worker penyediaan yang terhubung. Tombol di bawah tetap nonaktif beserta alasannya masing-masing.",
+  "Step states come from the API; this screen never derives a completed step.":
+    "Status langkah berasal dari API; layar ini tidak pernah menyimpulkan langkah yang selesai.",
+  "Started {at}.": "Dimulai {at}.",
+  "Not granted": "Tidak diberikan",
+  "No time-limited support grant is recorded for this case.":
+    "Tidak ada akses dukungan berjangka waktu yang tercatat untuk kasus ini.",
+  "Planned operator actions": "Tindakan operator yang direncanakan",
+  "Described for the operator flow; this screen does not execute them.":
+    "Dijelaskan untuk alur operator; layar ini tidak menjalankannya.",
+  "Requires the support role plus a connected provisioning worker; no worker runs in this release.":
+    "Memerlukan peran dukungan serta worker penyediaan yang terhubung; belum ada worker yang berjalan pada rilis ini.",
   "Roster CSV preview; scrolls horizontally to reveal all columns.":
     "Pratinjau CSV daftar hadir; gulir ke samping untuk melihat semua kolom.",
   "owner@example.org": "owner@example.org",
