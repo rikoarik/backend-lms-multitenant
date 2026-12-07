@@ -69,8 +69,14 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("LMS_DB_MAX_CONNS must be between 1 and %d, got %d", maxDBMaxConns, cfg.DBMaxConns)
 	}
 	if cfg.DatabaseURL == "" {
-		// Local provisional default over the Postgres.app unix socket.
-		// Production must supply LMS_DATABASE_URL via secret store.
+		// The local socket default is a development convenience only. A
+		// production process that silently fell back to it would try to reach a
+		// socket that exists on no deployed host, and the failure would surface
+		// as a confusing ping error after a 5s timeout. Fail at startup instead
+		// (AGENTS.md §4: missing required config fails safely).
+		if cfg.IsProduction() {
+			return Config{}, fmt.Errorf("LMS_DATABASE_URL must be set when LMS_ENV=production")
+		}
 		cfg.DatabaseURL = "postgres:///dexotic_lms_dev?host=/tmp&sslmode=disable"
 	}
 	if cfg.TestDatabaseURL == "" {

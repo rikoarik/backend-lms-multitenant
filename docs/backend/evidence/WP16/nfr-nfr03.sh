@@ -7,6 +7,8 @@
 # times sequentially; p50/p95/max are computed from the raw samples, which
 # are stored under docs/backend/evidence/WP16/nfr/ for lead reruns.
 set -uo pipefail
+RESPONSE_FILE=$(mktemp) || exit 1
+trap 'rm -f "$RESPONSE_FILE"' EXIT
 BASE="${WP16_BASE:-http://127.0.0.1:8099/api/v1}"
 OUTDIR="$(cd "$(dirname "$0")" && pwd)/nfr"
 SUF="$(date +%s)$RANDOM"
@@ -21,12 +23,12 @@ echo "endpoint,method,status,seconds" > "$RAW"
 
 req() { # method path token body outfile
   local method="$1" path="$2" token="${3:-}" body="${4:-}"
-  local args=(-sS -o /tmp/wp16_nfr_body.json -w '%{http_code} %{time_total}' -X "$method" "$BASE$path")
+  local args=(-sS -o "$RESPONSE_FILE" -w '%{http_code} %{time_total}' -X "$method" "$BASE$path")
   [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
   [ -n "$body" ] && args+=(-H 'Content-Type: application/json' -d "$body")
   # shellcheck disable=SC2207
   OUT=($(curl "${args[@]}"))
-  echo "${OUT[@]}|$(cat /tmp/wp16_nfr_body.json 2>/dev/null || true)"
+  echo "${OUT[@]}|$(cat "$RESPONSE_FILE")"
 }
 sample() { # label method path token body count
   local label="$1" method="$2" path="$3" token="${4:-}" body="${5:-}" n="${6:-30}"

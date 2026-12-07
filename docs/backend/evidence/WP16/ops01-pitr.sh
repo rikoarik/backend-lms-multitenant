@@ -5,7 +5,10 @@ umask 077
 
 repo=$(cd "$(dirname "$0")/../../../.." && pwd)
 cd "$repo"
-run_dir=$(mktemp -d /tmp/wp16-pitr.XXXXXX)
+run_dir=$(mktemp -d "${TMPDIR:-/tmp}/wp16-pitr.XXXXXX")
+# Evidence is kept by default: a drill that deletes its own logs cannot be
+# re-audited by anyone else. Set WP16_PITR_CLEANUP=1 to remove the synthetic dir.
+pitr_cleanup=${WP16_PITR_CLEANUP:-0}
 api_pid=''
 worker_pid=''
 stop_process() {
@@ -23,10 +26,10 @@ cleanup() {
       pg_ctl -D "$run_dir/$cluster" -m immediate -w stop >/dev/null 2>&1 || true
     fi
   done
-  if (( result == 0 )); then
+  if (( result == 0 )) && [[ "$pitr_cleanup" == 1 ]]; then
     rm -rf -- "$run_dir"
   else
-    echo "Drill stopped (exit $result). Synthetic diagnostics: $run_dir" >&2
+    echo "Synthetic diagnostics kept: $run_dir (exit $result)" >&2
   fi
 }
 trap cleanup EXIT
@@ -68,8 +71,19 @@ start_api() {
   return 1
 }
 
-echo "Run UTC: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo "Base commit: $(git rev-parse HEAD)"
+run_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+base_commit=$(git rev-parse HEAD)
+dirty_paths=$(git status --porcelain | wc -l | tr -d ' ')
+echo "Run UTC: $run_utc"
+echo "Base commit: $base_commit"
+echo "Working tree: $dirty_paths uncommitted path(s)"
+# Evidence built from an uncommitted tree cannot be reproduced from any commit,
+# so the drill refuses by default rather than recording a misleading SHA.
+if (( dirty_paths > 0 )) && [[ ${WP16_PITR_ALLOW_DIRTY:-0} != 1 ]]; then
+  echo "Refusing to record recovery evidence from a dirty tree." >&2
+  echo "Commit the tree, or set WP16_PITR_ALLOW_DIRTY=1 to record it as unpinned." >&2
+  exit 3
+fi
 pg_ctl --version
 go version
 go build -o "$run_dir/api" ./apps/api
@@ -81,6 +95,10 @@ unix_socket_directories = '$PGHOST'
 unix_socket_permissions = 0700
 archive_mode = on
 archive_command = 'cp "%p" "../wal/%f.tmp" && mv "../wal/%f.tmp" "../wal/%f"'
+# Production RPO is bounded by archive_timeout: without it, an idle cluster can
+# leave the current segment un-archived indefinitely. The drill must exercise the
+# same setting it asks the runbook to use, not force a switch and hide the gap.
+archive_timeout = 60
 SQL
 pg_ctl -D "$run_dir/primary" -l "$run_dir/primary.log" -w start >/dev/null
 createdb --maintenance-db=postgres "$PGDATABASE"
@@ -120,9 +138,12 @@ awk -F'|' '$2 <= 0 { exit 1 } END { if (NR != 6) exit 1 }' "$run_dir/before.txt"
 echo "Synthetic database bytes: $(sql -c 'SELECT pg_database_size(current_database())')"
 
 pg_basebackup -D "$run_dir/backup" -X stream --checkpoint=fast
-pg_verifybackup "$run_dir/backup"
+pg_verifybackup "$run_dir/backup" 2>&1 | tee "$run_dir/verifybackup.log"
 register wp16-before-target@example.com
-wal_file=$(sql -c "SELECT pg_walfile_name(pg_create_restore_point('wp16_recovery_target'))")
+# Capture the LSN of the named restore point, not just the WAL file name: the LSN
+# is what the recovered cluster must have replayed to.
+restore_lsn=$(sql -c "SELECT pg_create_restore_point('wp16_recovery_target')")
+wal_file=$(sql -c "SELECT pg_walfile_name('$restore_lsn'::pg_lsn)")
 recovery_point=$(clock_ms)
 register wp16-after-target@example.com
 sql -c 'SELECT pg_switch_wal()' >/dev/null
@@ -146,7 +167,11 @@ SQL
 touch "$run_dir/recovered/recovery.signal"
 pg_ctl -D "$run_dir/recovered" -l "$run_dir/recovered.log" -w -t 60 start >/dev/null
 [[ $(sql -c 'SELECT pg_is_in_recovery()') == f ]]
+# Promotion alone does not prove the named restore point was reached: a truncated
+# archive also promotes. Assert the replayed LSN is at least the target LSN.
+[[ $(sql -c "SELECT coalesce(pg_last_wal_replay_lsn(), '0/0'::pg_lsn) >= '$restore_lsn'::pg_lsn") == t ]]
 [[ $(sql -c "SELECT count(*) FROM users WHERE email = 'wp16-after-target@example.com'") == 0 ]]
+[[ $(sql -c 'SELECT failed_count FROM pg_stat_archiver') == 0 ]]
 fingerprint >"$run_dir/after.txt"
 diff -u "$run_dir/before.txt" "$run_dir/after.txt"
 awk -F'|' '{print "Restored " $1 ": " $2 " rows (content match)"}' "$run_dir/after.txt"
@@ -162,6 +187,13 @@ api -H "Authorization: Bearer $owner_token" "$base/tenants/$slug_a/learning/cour
 denied=$(curl --silent --show-error --noproxy '*' --max-time 15 -o /dev/null -w '%{http_code}' \
   -H "Authorization: Bearer $owner_token" "$base/tenants/$slug_b/branches")
 [[ "$denied" == 403 || "$denied" == 404 ]]
+# A deny-by-default check on an empty table proves nothing, so require the
+# fixture to actually contain branches before trusting the "0" below.
+branches_all=$(sql -c 'SELECT count(*) FROM branches')
+if (( branches_all == 0 )); then
+  echo "Fixture produced no branches; the RLS assertion below would be vacuous." >&2
+  exit 1
+fi
 rls=$(sql <<'SQL'
 SET ROLE dexotic_app;
 SELECT count(*) FROM branches;
@@ -169,11 +201,24 @@ SELECT NOT rolsuper AND NOT rolbypassrls FROM pg_roles WHERE rolname = current_u
 SQL
 )
 [[ "$rls" == $'SET\n0\nt' ]]
+# Positive control: the same unprivileged role, with a verified tenant context,
+# must see exactly that tenant's rows (the deny-only check above cannot prove the
+# policy returns the right data after a restore).
+tenant_a_branches=$(sql -c "SELECT count(*) FROM branches WHERE tenant_id = (SELECT id FROM tenants WHERE slug = '$slug_a')")
+scoped=$(sql -c "SELECT set_config('app.tenant_id', (SELECT id::text FROM tenants WHERE slug = '$slug_a'), false) IS NOT NULL; SET ROLE dexotic_app; SELECT count(*) FROM branches;")
+if [[ "$scoped" != $'t\nSET\n'"$tenant_a_branches" ]]; then
+  echo "Tenant-scoped RLS check failed: got [$scoped], expected tenant $slug_a with $tenant_a_branches branch row(s)." >&2
+  exit 1
+fi
 recovered=$(clock_ms)
 echo "Read-write recovery verified by sign-in; tenant access and deny-by-default RLS verified."
 echo "Pre-target registration recovered; one acknowledged post-target registration excluded."
-echo "Local recovery-point window (ms): $((outage - recovery_point))"
-echo "Local recovery time through service checks (ms): $((recovered - outage))"
+# Name these for what they measure. The first number is the deliberate data-loss
+# window the drill chose by placing its restore point, not a production RPO; the
+# second is elapsed time from the simulated stop through the service checks, not a
+# production RTO (no detection, DNS, edge or backup-service transfer is included).
+echo "Drill data-loss window, restore point -> simulated outage (ms): $((outage - recovery_point))"
+echo "Drill recovery time, outage -> service checks passed (ms): $((recovered - outage))"
 
 sql -c "UPDATE users SET mfa_enabled = true WHERE email = 'wp16-before-target@example.com'" >/dev/null
 denied=$(curl --silent --show-error --noproxy '*' --max-time 15 -o /dev/null -w '%{http_code}' \
@@ -188,7 +233,8 @@ echo "MFA-enabled account denied on both password endpoints and existing bearer 
 
 load_status=0
 if [[ -n ${WP16_K6_BIN:-} ]]; then
-  WP16_LOAD_BASE="$base" WP16_LOAD_EMAIL="$owner" WP16_LOAD_TENANT_ID="$tenant_a" WP16_LOAD_TENANT_SLUG="$slug_a" \
+  WP16_LOAD_BASE="$base" WP16_LOAD_EMAIL="$owner" WP16_LOAD_TENANT_ID="$tenant_a" \
+  WP16_LOAD_TENANT_SLUG="$slug_a" WP16_LOAD_SUMMARY="$run_dir/http-load-summary.json" \
     "$WP16_K6_BIN" run --quiet "$repo/docs/backend/evidence/WP16/http-load.js" || load_status=$?
 fi
 
@@ -201,4 +247,26 @@ denied=$(curl --silent --show-error --noproxy '*' --max-time 15 -o /dev/null -w 
   -H "Authorization: Bearer $admin_token" "$base/platform/tenants")
 [[ "$denied" == 403 ]]
 echo "Production-mode platform access denied for password-only session on the synthetic database."
+
+# Machine-readable record so the run can be re-audited without the terminal scroll.
+{
+  echo "run_utc=$run_utc"
+  echo "base_commit=$base_commit"
+  echo "working_tree_dirty=$dirty_paths"
+  echo "restore_point_lsn=$restore_lsn"
+  echo "wal_file=$wal_file"
+  echo "drill_data_loss_window_ms=$((outage - recovery_point))"
+  echo "drill_recovery_ms=$((recovered - outage))"
+  echo "pg_verifybackup=ok"
+  echo "load_status=$load_status"
+  echo "branches_all=$branches_all"
+  echo "tenant_a_branches=$tenant_a_branches"
+  echo "--- fingerprints (table|rows|md5) ---"
+  cat "$run_dir/after.txt"
+} >"$run_dir/summary.txt"
+echo "Evidence kept in $run_dir (summary.txt, before/after.txt, *.log)"
+
+if (( load_status != 0 )); then
+  echo "PITR drill PASSED on recovery; the k6 load thresholds did not (exit $load_status)." >&2
+fi
 exit "$load_status"

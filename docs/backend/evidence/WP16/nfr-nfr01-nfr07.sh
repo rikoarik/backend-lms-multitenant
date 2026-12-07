@@ -7,6 +7,8 @@
 # membership) attempt reads/writes across every surface. PASS = denied with
 # 401/403/404; any 200 with foreign data is a real finding and FAILs loudly.
 set -uo pipefail
+RESPONSE_FILE=$(mktemp) || exit 1
+trap 'rm -f "$RESPONSE_FILE"' EXIT
 BASE="${WP16_BASE:-http://127.0.0.1:8099/api/v1}"
 OUTDIR="$(cd "$(dirname "$0")" && pwd)/nfr"
 SUF="$(date +%s)$RANDOM"
@@ -23,11 +25,11 @@ ok()   { echo "PASS  $1"; pass=$((pass+1)); }
 bad()  { echo "FAIL  $1"; fail=$((fail+1)); [ -n "${BODY:-}" ] && echo "      body: $(printf '%s' "$BODY" | head -c 400)"; }
 req() {
   local method="$1" path="$2" token="${3:-}" body="${4:-}"
-  local args=(-sS -o /tmp/wp16_sec_body.json -w '%{http_code}' -X "$method" "$BASE$path")
+  local args=(-sS -o "$RESPONSE_FILE" -w '%{http_code}' -X "$method" "$BASE$path")
   [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
   [ -n "$body" ] && args+=(-H 'Content-Type: application/json' -d "$body")
   STATUS="$(curl "${args[@]}")"
-  BODY="$(cat /tmp/wp16_sec_body.json 2>/dev/null || true)"
+  BODY="$(cat "$RESPONSE_FILE")"
 }
 denied() { # label expected-denied-statuses...
   local label="$1"; shift
@@ -135,9 +137,9 @@ TOTAL="$(printf '%s' "$BODY" | jq -r '.data.order.totalMinor // empty')"
 EVT="{\"eventId\":\"wp16-sec-evt-$SUF\",\"eventType\":\"payment.succeeded\",\"intentId\":\"$INTENT\",\"orderId\":\"$ORDER\",\"amountMinor\":$TOTAL,\"currency\":\"IDR\"}"
 SIG="$(sign_body "$EVT")"
 for i in $(seq 1 5); do
-  STATUS="$(curl -sS -o /tmp/wp16_sec_body.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+  STATUS="$(curl -sS -o "$RESPONSE_FILE" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
     -H "x-local-signature: $SIG" --data-binary "$EVT" "$BASE/storefronts/$SLUG_A/commerce/webhooks/local-stub")"
-  BODY="$(cat /tmp/wp16_sec_body.json)"
+  BODY="$(cat "$RESPONSE_FILE")"
   [ "$i" -gt 1 ] && DUP="$(printf '%s' "$BODY" | jq -r '.data.duplicate // empty')" || true
 done
 if [ "${DUP:-}" = "true" ]; then ok "NFR-07 replay 2-5 are duplicate no-ops"; else bad "NFR-07 replay missing duplicate flag"; fi
@@ -157,10 +159,10 @@ for p in "/platform/security-incidents" "/platform/tenants" "/platform/modules";
   req GET "$p" "$T_AOWN"; denied "NFR-14 tenant cannot read $p" 403 404
 done
 CORR="wp16-corr-$SUF"
-STATUS="$(curl -sS -o /tmp/wp16_sec_body.json -w '%{http_code}' -X GET -H "Authorization: Bearer $T_AOWN" -H "X-Correlation-ID: $CORR" "$BASE/tenants/$SLUG_A/modules")"
-BODY="$(cat /tmp/wp16_sec_body.json)"
+STATUS="$(curl -sS -o "$RESPONSE_FILE" -w '%{http_code}' -X GET -H "Authorization: Bearer $T_AOWN" -H "X-Correlation-ID: $CORR" "$BASE/tenants/$SLUG_A/modules")"
+BODY="$(cat "$RESPONSE_FILE")"
 if [ "$(printf '%s' "$BODY" | jq -r '.correlationId // empty')" = "$CORR" ]; then ok "NFR-14 correlation echoed"; else bad "NFR-14 correlation not echoed"; fi
-HDR="$(curl -sS -D - -o /tmp/wp16_sec_body.json -H "Authorization: Bearer $T_AOWN" "$BASE/tenants/$SLUG_A/modules" | tr -d '\r' | grep -i "^x-correlation-id" || true)"
+HDR="$(curl -sS -D - -o "$RESPONSE_FILE" -H "Authorization: Bearer $T_AOWN" "$BASE/tenants/$SLUG_A/modules" | tr -d '\r' | grep -i "^x-correlation-id" || true)"
 [ -n "$HDR" ] && ok "NFR-14 correlation header present" || bad "NFR-14 correlation header missing"
 
 echo

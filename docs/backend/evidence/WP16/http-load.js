@@ -8,7 +8,9 @@ const email = __ENV.WP16_LOAD_EMAIL;
 const tenantId = __ENV.WP16_LOAD_TENANT_ID;
 const tenantSlug = __ENV.WP16_LOAD_TENANT_SLUG;
 const vus = Number(__ENV.WP16_LOAD_VUS || '500');
-const summaryPath = __ENV.WP16_LOAD_SUMMARY || 'wp16-http-load-summary.json';
+// Default outside the working tree: the drill runs k6 with CWD set to the repo
+// root, so a bare relative default would write the summary into the tree.
+const summaryPath = __ENV.WP16_LOAD_SUMMARY || '/tmp/wp16-http-load-summary.json';
 
 if (!/^http:\/\/127\.0\.0\.1:[0-9]+\/api\/v1$/.test(base) ||
     !/^wp16-owner-[0-9]+@example\.com$/.test(email) || !/^wp16-main-[0-9]+$/.test(tenantSlug) ||

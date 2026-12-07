@@ -10,6 +10,11 @@ Scope: dev/prod parity notes for the Go monolith (`apps/api`, `apps/worker`)
   Every API envelope also carries `correlationId` (body) and
   `X-Correlation-ID` (header); alert if the header is absent — it means the
   shared `httpapi` writer was bypassed (verified present in NFR-14 probe).
+- **`/healthz` is liveness only.** The handler returns a static payload and does
+  not touch PostgreSQL, the outbox or any provider, so a `200` here does **not**
+  mean the backend can serve requests. There is no readiness endpoint yet; until
+  one exists, verify readiness with a real authenticated read
+  (`GET /tenants/<slug>/modules`) and the outbox query below.
 - Worker liveness: process log line `worker ready env=… version=…` plus
   `outbox dispatch …` lines every ≤2 s under load (`Relay` interval 2 s,
   batch 50, `FOR UPDATE SKIP LOCKED`; `internal/shared/outbox/relay.go`).
@@ -31,6 +36,15 @@ Scope: dev/prod parity notes for the Go monolith (`apps/api`, `apps/worker`)
    `LMS_PLATFORM_ADMIN_EMAILS`, `LMS_DATABASE_URL`.
 4. Verify: `/healthz` ok → run `docs/backend/evidence/WP16/wp16-e2e.sh`
    (220 checks, ~2 min) as the smoke test before re-opening traffic.
+
+**Deployment gap for G3:** `vercel.json` declares only `web` and `api`
+services. `apps/worker` has **no deployment target**, so this restart order
+cannot be followed on the current Vercel project — the outbox relay and
+recording finalization would never run. Before the backend can be called
+deployed, the worker needs a long-lived runtime (a container service that is
+not request-scoped, or a separate host) plus its own health signal.
+`Dockerfile.vercel` also does not copy `db/migrations` and no code calls
+`internal/shared/migrate`, so a fresh database needs an explicit migration job.
 
 ## 3. Outbox retry and dead-letter posture (KNOWN GAP)
 
@@ -126,8 +140,35 @@ recovered cluster. For recovery evidence alone, leave `WP16_K6_BIN` unset.
 When k6 is enabled, the command also reports the load test exit status.
 [Run evidence](production-readiness-follow-up.md)
 
+The drill refuses to run on a dirty working tree (`WP16_PITR_ALLOW_DIRTY=1` to
+override), keeps its diagnostics on success (`WP16_PITR_CLEANUP=1` to remove),
+and writes `summary.txt` with the commit, restore-point LSN, both timings and the
+table fingerprints. `bash check-evidence.sh` re-checks the manifest hashes.
+
 For G3, repeat the timed drill with the staging backup service, authorized
 representative data, the deployed API and worker, and the approved backup
 retention and encryption configuration. Record the last recoverable durable
 event and elapsed time through service verification against RPO ≤1h and RTO
 ≤4h. Verify media recovery separately under testing-guide §11.
+
+### What the local drill does and does not prove
+
+Proven locally: the base backup verifies (`pg_verifybackup`), archived WAL replays
+to a named restore point, a row written after the base backup but before the
+target is present after recovery, a row written after the target is absent, six
+tenant/commerce tables match the source by md5, and the recovered cluster serves
+authenticated reads with deny-by-default RLS.
+
+Not proven: the 473 ms / 1767 ms figures are **drill measurements, not RPO/RTO**.
+The first is the data-loss window the script chose (restore point → simulated
+stop); the second runs from the simulated stop through the service checks and
+excludes detection, DNS/edge cut-over and any transfer from a backup service.
+Production RPO is bounded by `archive_timeout`, which must be set on every
+production cluster — the drill now sets it to 60 s, but no production config in
+this repo sets it. Also unproven locally: the full ~140-table schema (only six
+tables are fingerprinted), `schema_migrations` bookkeeping (migrations are applied
+with `psql -f`, not `internal/shared/migrate`), worker/outbox recovery (the worker
+is never started on the recovered cluster), and media objects (only PostgreSQL is
+backed up). The drill keeps its diagnostics now; `summary.txt` records the commit,
+the restore-point LSN and both timings, and `check-evidence.sh` guards the
+manifest hashes.
