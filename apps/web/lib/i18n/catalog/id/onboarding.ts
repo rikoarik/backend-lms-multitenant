@@ -2,6 +2,8 @@ import type { Catalog } from "../types";
 
 /** Setup wizard, assisted onboarding and activation. */
 export const onboarding: Catalog = {
+  "Steps are derived from this workspace’s real records: branding, branches, enabled modules and the plan. Ticking an item by hand is not supported because progress has a single source of truth.":
+    "Langkah disusun dari catatan nyata workspace ini: branding, cabang, modul yang aktif, dan paket. Mencentang item secara manual tidak didukung karena progres punya satu sumber kebenaran.",
   "Sign in to create a workspace for your account.": "Masuk untuk membuat ruang kerja bagi akun Anda.",
   "Your account cannot create a workspace.": "Akun Anda tidak dapat membuat ruang kerja.",
   "Workspace setup could not be loaded.": "Penyiapan ruang kerja tidak dapat dimuat.",

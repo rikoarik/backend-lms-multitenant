@@ -56,7 +56,7 @@ function ChecklistContent({ data }: { data: ActivationChecklistPayload }) {
       <PageHeader
         eyebrow="Activation"
         title="Get this workspace ready"
-        description="Checklist progress is derived from real source records in production. Here it is a deterministic mock and never blocks access by itself."
+        description="Steps are derived from this workspace’s real records: branding, branches, enabled modules and the plan. Ticking an item by hand is not supported because progress has a single source of truth."
         actions={
           <ButtonLink href={data.nextAction.href} variant="primary" iconAfter="arrow-right">
             {data.nextAction.label}

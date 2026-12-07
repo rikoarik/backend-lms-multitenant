@@ -16,8 +16,11 @@ import { PRESET_LABELS, TERMS } from "@/lib/navigation";
 import { formatMoneyMinor } from "@/lib/platform";
 import type { PresetKey, PlanCardVM, TemplateCardVM } from "../../types";
 import { api, toPortError } from "../client";
+import type { ActionPort, ScreenPayloads } from "../../ports";
 import type { ScreenLoaderMap } from "../screens";
-import type { ScreenPayloads } from "../../ports";
+import { resolveActiveSlug, withSession } from "../session";
+import type { BranchesDTO, TenantBrandingDTO, TenantModulesDTO } from "../client";
+import type { ChecklistItemVM } from "../../types";
 
 /** A published plan version as returned by `GET /public/plans`. */
 interface PublicPlanDTO {
@@ -184,4 +187,124 @@ export const loaders: ScreenLoaderMap = {
         : "No plans have been published yet. Contact sales for a quote.",
     };
   },
+};
+
+// ---------------------------------------------------------------------------
+// ON-04 — activation checklist
+//
+// There is no "checklist" endpoint and no place to persist a tick. The steps are
+// therefore derived from records the API already exposes (branding, branches,
+// modules, plan), which is also what production would do. `toggleChecklistItem`
+// refuses, because a tick that only lives in the browser would be a lie.
+// ---------------------------------------------------------------------------
+
+export const actions: Partial<ActionPort> = {
+  toggleChecklistItem: async () => ({
+    status: "blocked",
+    message:
+      "Checklist progress is derived from workspace records (branding, branches, modules, plan); the API has no endpoint to tick an item by hand.",
+  }),
+};
+
+export const loadersOnboarding: ScreenLoaderMap = {
+  "ON-04": () =>
+    withSession(async (): Promise<ScreenPayloads["ON-04"]> => {
+      const slug = await resolveActiveSlug();
+      const base = `/tenants/${slug}`;
+      const [branches, modules, branding] = await Promise.all([
+        api.get<BranchesDTO>(`${base}/branches`),
+        api.get<TenantModulesDTO>(`${base}/modules`),
+        api.get<TenantBrandingDTO>(`${base}/branding`),
+      ]);
+
+      const item = (
+        id: string,
+        label: string,
+        description: string,
+        done: boolean,
+        href: string,
+      ): ChecklistItemVM => ({ id, label, description, state: done ? "done" : "active", href });
+
+      const sections: ScreenPayloads["ON-04"]["sections"] = [
+        {
+          id: "workspace",
+          title: "Workspace profile",
+          items: [
+            item(
+              "profile",
+              "Name and accent",
+              branding.branding.productName
+                ? `Running as “${branding.branding.productName}”.`
+                : "Set the product name and accent this workspace shows.",
+              Boolean(branding.branding.productName),
+              `/t/${slug}/settings/branding`,
+            ),
+            item(
+              "locale",
+              "Locale and time zone",
+              `Locale ${branding.branding.locale} · ${branding.branding.timeZone}.`,
+              Boolean(branding.branding.locale && branding.branding.timeZone),
+              `/t/${slug}/settings/branding`,
+            ),
+          ],
+        },
+        {
+          id: "structure",
+          title: "Structure",
+          items: [
+            item(
+              "branch",
+              "First branch",
+              branches.branches.length
+                ? `${branches.branches.length} branch${branches.branches.length === 1 ? "" : "es"} configured.`
+                : "Add the branch that will own members and courses.",
+              branches.branches.length > 0,
+              `/t/${slug}/organization/branches`,
+            ),
+          ],
+        },
+        {
+          id: "plan",
+          title: "Plan and modules",
+          items: [
+            item(
+              "modules",
+              "Enable a module",
+              modules.summary.enabled > 0
+                ? `${modules.summary.enabled} of ${modules.summary.available} modules enabled.`
+                : "Nothing is enabled yet, so no learning feature is reachable.",
+              modules.summary.enabled > 0,
+              `/t/${slug}/modules`,
+            ),
+            item(
+              "plan",
+              "Subscription",
+              `Plan ${modules.plan.name} · ${modules.plan.status}${
+                modules.plan.trialEndsAt ? ` · trial ends ${new Date(modules.plan.trialEndsAt).toISOString().slice(0, 10)}` : ""
+              }.`,
+              modules.plan.status === "active",
+              `/t/${slug}/billing`,
+            ),
+          ],
+        },
+      ];
+
+      const items = sections.flatMap((section) => section.items);
+      const done = items.filter((entry) => entry.state === "done").length;
+      const next = items.find((entry) => entry.state !== "done");
+      const blockers: string[] = [];
+      if (modules.plan.status === "suspended") blockers.push("The workspace is suspended; only owners can resolve the billing state.");
+      if (modules.plan.status === "trial" && modules.plan.trialEndsAt && new Date(modules.plan.trialEndsAt) < new Date()) {
+        blockers.push("The trial has ended; pick a plan to keep modules enabled.");
+      }
+
+      return {
+        completion: { done, total: items.length },
+        sections,
+        nextAction: next?.href
+          ? { label: next.label, href: next.href }
+          : { label: "Open the workspace", href: `/t/${slug}/overview` },
+        blockers,
+      };
+    }, "The activation checklist could not be loaded."),
 };

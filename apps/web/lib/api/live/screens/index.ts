@@ -24,7 +24,7 @@ import { loaders as learner } from "../modules/learner";
 import { loaders as teach } from "../modules/teach";
 import { loaders as system } from "../modules/system";
 import { loaders as account } from "../modules/account";
-import { loaders as marketing } from "../modules/marketing";
+import { loaders as marketing, loadersOnboarding } from "../modules/marketing";
 
 export type ScreenLoaderMap = Partial<{
   [K in ScreenId]: (query?: ScreenQuery) => Promise<ScreenPayloads[K]>;
@@ -42,4 +42,5 @@ export const screenLoaders: ScreenLoaderMap = {
   ...system,
   ...account,
   ...marketing,
+  ...loadersOnboarding,
 };
