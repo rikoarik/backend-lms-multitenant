@@ -90,7 +90,7 @@ function Shell({
 export function SchoolAcademicScreen() {
   const { data, status, error, reload } = useScreenData("SC-01");
   if (status === "loading") return <LoadingState label="Loading academic year" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <SchoolAcademicContent data={data} />;
 }
 
@@ -164,7 +164,7 @@ function SchoolAcademicContent({ data }: { data: SchoolAcademicPayload }) {
 export function SchoolRosterScreen() {
   const { data, status, error, reload } = useScreenData("SC-02");
   if (status === "loading") return <LoadingState label="Loading roster" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <SchoolRosterContent data={data} />;
 }
 
@@ -204,7 +204,7 @@ export function SchoolAttendanceScreen() {
       </div>
     );
   }
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return (
     <SchoolAttendanceContent
       data={data}
@@ -337,7 +337,7 @@ function SchoolAttendanceContent({
 export function SchoolReportCardsScreen() {
   const { data, status, error, reload } = useScreenData("SC-04");
   if (status === "loading") return <LoadingState label="Loading report cards" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <SchoolReportCardsContent data={data} reload={reload} />;
 }
 
@@ -440,7 +440,7 @@ function SchoolReportCardsContent({ data, reload }: { data: SchoolReportCardsPay
 export function SchoolGuardiansScreen() {
   const { data, status, error, reload } = useScreenData("SC-05");
   if (status === "loading") return <LoadingState label="Loading guardian links" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <SchoolGuardiansContent data={data} reload={reload} />;
 }
 
@@ -501,7 +501,7 @@ function SchoolGuardiansContent({ data, reload }: { data: SchoolGuardiansPayload
 export function SchoolTuitionScreen() {
   const { data, status, error, reload } = useScreenData("SC-06");
   if (status === "loading") return <LoadingState label="Loading tuition" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <SchoolTuitionContent data={data} />;
 }
 
@@ -532,7 +532,7 @@ function SchoolTuitionContent({ data }: { data: SchoolTuitionPayload }) {
 export function GuardianPortalScreen() {
   const { data, status, error, reload } = useScreenData("SC-07");
   if (status === "loading") return <LoadingState label="Loading guardian portal" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <GuardianPortalContent data={data} />;
 }
 
@@ -588,7 +588,7 @@ function GuardianPortalContent({ data }: { data: GuardianPortalPayload }) {
 export function HeAcademicScreen() {
   const { data, status, error, reload } = useScreenData("HE-01");
   if (status === "loading") return <LoadingState label="Loading program" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <HeAcademicContent data={data} />;
 }
 
@@ -632,7 +632,7 @@ function HeAcademicContent({ data }: { data: HeAcademicPayload }) {
 export function HeOfferingsScreen() {
   const { data, status, error, reload } = useScreenData("HE-02");
   if (status === "loading") return <LoadingState label="Loading sections" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <HeOfferingsContent data={data} />;
 }
 
@@ -651,7 +651,7 @@ function HeOfferingsContent({ data }: { data: HeOfferingsPayload }) {
 export function HeGradesScreen() {
   const { data, status, error, reload } = useScreenData("HE-03");
   if (status === "loading") return <LoadingState label="Loading grade report" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <HeGradesContent data={data} reload={reload} />;
 }
 

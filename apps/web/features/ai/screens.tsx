@@ -52,7 +52,7 @@ function ResultAlert({ result }: { result: LearningMutationResult | null }) {
 export function AITutorScreen() {
   const { data, status, error, reload } = useScreenData("AI-01");
   if (status === "loading") return <LoadingState label="Loading AI tutor" />;
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <AITutorContent data={data} reload={reload} />;
 }
 
@@ -211,7 +211,7 @@ export function AIAuthoringScreen() {
       </div>
     );
   }
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <AIAuthoringContent data={data} reload={reload} result={result} setResult={setResult} />;
 }
 
@@ -351,7 +351,7 @@ export function AIReviewScreen() {
       </div>
     );
   }
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <AIReviewContent data={data} reload={reload} result={result} setResult={setResult} />;
 }
 
@@ -454,7 +454,7 @@ export function AISettingsScreen() {
       </div>
     );
   }
-  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
+  if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   return <AISettingsContent data={data} reload={reload} result={result} setResult={setResult} />;
 }
 
