@@ -1,0 +1,856 @@
+package http
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	schoolApp "github.com/dexotic/dexotic-lms/internal/school/application"
+	schoolDomain "github.com/dexotic/dexotic-lms/internal/school/domain"
+	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
+	"github.com/dexotic/dexotic-lms/internal/shared/authn"
+	"github.com/dexotic/dexotic-lms/internal/shared/db"
+)
+
+var tenantID = uuid.MustParse("11111111-1111-1111-1111-111111111111")
+
+type fixedClock struct{ now time.Time }
+
+func (c fixedClock) Now() time.Time { return c.now }
+
+type fakeTx struct{}
+
+func (fakeTx) Do(_ context.Context, _ db.Scope, fn func(db.Executor) error) error { return fn(nil) }
+
+type fakeGate struct{ on bool }
+
+func (g fakeGate) LearningEnabled(_ context.Context, _, _ uuid.UUID) (bool, error) { return g.on, nil }
+
+type fakeAccessor struct{}
+
+func (fakeAccessor) WorkspaceAccess(_ context.Context, actor authn.Actor, slug string) (schoolApp.WorkspaceAccess, error) {
+	return schoolApp.WorkspaceAccess{
+		TenantID: tenantID, TenantSlug: slug, TenantName: "Sekolah Nusantara",
+		Preset: "school", Lifecycle: "active", Role: actor.DisplayName,
+	}, nil
+}
+
+// ---------------------------------------------------------------------------
+// In-memory repositories. The transport test exercises the real application
+// service and domain rules without a database.
+// ---------------------------------------------------------------------------
+
+type memStore struct {
+	years      map[uuid.UUID]*schoolDomain.AcademicYear
+	terms      map[uuid.UUID]*schoolDomain.Term
+	classes    map[uuid.UUID]*schoolDomain.Class
+	roster     map[string]*schoolDomain.RosterMember
+	attendance map[string]*schoolDomain.AttendanceRecord
+	reports    map[string]*schoolDomain.ReportCard
+	guardians  map[uuid.UUID]*schoolDomain.Guardian
+	promotions []schoolApp.Promotion
+	scores     map[uuid.UUID]int
+	users      map[uuid.UUID]string
+}
+
+func newStore() *memStore {
+	return &memStore{
+		years:      map[uuid.UUID]*schoolDomain.AcademicYear{},
+		terms:      map[uuid.UUID]*schoolDomain.Term{},
+		classes:    map[uuid.UUID]*schoolDomain.Class{},
+		roster:     map[string]*schoolDomain.RosterMember{},
+		attendance: map[string]*schoolDomain.AttendanceRecord{},
+		reports:    map[string]*schoolDomain.ReportCard{},
+		guardians:  map[uuid.UUID]*schoolDomain.Guardian{},
+		scores:     map[uuid.UUID]int{},
+		users:      map[uuid.UUID]string{},
+	}
+}
+
+func rosterKey(classID, userID uuid.UUID) string { return classID.String() + "|" + userID.String() }
+
+func reportKey(termID, learnerID uuid.UUID) string { return termID.String() + "|" + learnerID.String() }
+
+type memFactory struct{ store *memStore }
+
+func (f memFactory) For(db.Executor) schoolApp.Repos { return memRepos{store: f.store} }
+
+type memRepos struct{ store *memStore }
+
+func (r memRepos) Guardians() schoolApp.GuardianRepo    { return memGuardians{r.store} }
+func (r memRepos) Years() schoolApp.YearRepo            { return memYears{r.store} }
+func (r memRepos) Terms() schoolApp.TermRepo            { return memTerms{r.store} }
+func (r memRepos) Classes() schoolApp.ClassRepo         { return memClasses{r.store} }
+func (r memRepos) Roster() schoolApp.RosterRepo         { return memRoster{r.store} }
+func (r memRepos) Attendance() schoolApp.AttendanceRepo { return memAttendance{r.store} }
+func (r memRepos) Reports() schoolApp.ReportRepo        { return memReports{r.store} }
+func (r memRepos) Results() schoolApp.ResultRepo        { return memResults{r.store} }
+func (r memRepos) Promotions() schoolApp.PromotionRepo  { return memPromotions{r.store} }
+
+func (s *memStore) name(id uuid.UUID) string { return s.users[id] }
+
+// Guardians
+
+type memGuardians struct{ s *memStore }
+
+func (m memGuardians) List(_ context.Context, tid uuid.UUID) ([]schoolDomain.Guardian, error) {
+	out := []schoolDomain.Guardian{}
+	for _, g := range m.s.guardians {
+		if g.TenantID == tid {
+			out = append(out, *g)
+		}
+	}
+	return out, nil
+}
+
+func (m memGuardians) ListForGuardian(_ context.Context, tid, guardianID uuid.UUID) ([]schoolDomain.Guardian, error) {
+	out := []schoolDomain.Guardian{}
+	for _, g := range m.s.guardians {
+		if g.TenantID == tid && g.GuardianUserID == guardianID {
+			out = append(out, *g)
+		}
+	}
+	return out, nil
+}
+
+func (m memGuardians) Get(_ context.Context, tid, id uuid.UUID) (*schoolDomain.Guardian, error) {
+	g, ok := m.s.guardians[id]
+	if !ok || g.TenantID != tid {
+		return nil, notFound("guardian")
+	}
+	return g, nil
+}
+
+func (m memGuardians) Insert(_ context.Context, g *schoolDomain.Guardian) error {
+	if _, exists := m.s.guardians[g.ID]; exists {
+		return errConflict("guardian already linked")
+	}
+	copied := *g
+	m.s.guardians[g.ID] = &copied
+	return nil
+}
+
+func (m memGuardians) Verify(_ context.Context, tid, id, actorID uuid.UUID, at time.Time) error {
+	g, err := m.Get(context.Background(), tid, id)
+	if err != nil {
+		return err
+	}
+	g.State = schoolDomain.GuardianVerified
+	g.VerifiedAt = &at
+	return nil
+}
+
+func (m memGuardians) SetConsent(_ context.Context, tid, id uuid.UUID, consent string, at time.Time) error {
+	g, err := m.Get(context.Background(), tid, id)
+	if err != nil {
+		return err
+	}
+	g.ConsentState = consent
+	if consent == schoolDomain.ConsentGranted {
+		g.ConsentGrantedAt = &at
+	}
+	return nil
+}
+
+func (m memGuardians) Revoke(_ context.Context, tid, id uuid.UUID, at time.Time, reason string) error {
+	g, err := m.Get(context.Background(), tid, id)
+	if err != nil {
+		return err
+	}
+	g.State = schoolDomain.GuardianRevoked
+	g.ConsentState = schoolDomain.ConsentRevoked
+	g.RevokedReason = reason
+	return nil
+}
+
+// Years
+
+type memYears struct{ s *memStore }
+
+func (m memYears) List(_ context.Context, tid uuid.UUID) ([]schoolDomain.AcademicYear, error) {
+	out := []schoolDomain.AcademicYear{}
+	for _, y := range m.s.years {
+		if y.TenantID == tid {
+			out = append(out, *y)
+		}
+	}
+	return out, nil
+}
+
+func (m memYears) Get(_ context.Context, tid, id uuid.UUID) (*schoolDomain.AcademicYear, error) {
+	y, ok := m.s.years[id]
+	if !ok || y.TenantID != tid {
+		return nil, notFound("academic year")
+	}
+	return y, nil
+}
+
+func (m memYears) Create(_ context.Context, y *schoolDomain.AcademicYear) error {
+	copied := *y
+	m.s.years[y.ID] = &copied
+	return nil
+}
+
+func (m memYears) Transition(_ context.Context, tid, id uuid.UUID, from, to string, _ time.Time) error {
+	y, err := m.Get(context.Background(), tid, id)
+	if err != nil {
+		return err
+	}
+	if y.State != from {
+		return errConflict("academic year state changed")
+	}
+	y.State = to
+	return nil
+}
+
+// Terms
+
+type memTerms struct{ s *memStore }
+
+func (m memTerms) List(_ context.Context, tid uuid.UUID, yearID *uuid.UUID) ([]schoolDomain.Term, error) {
+	out := []schoolDomain.Term{}
+	for _, t := range m.s.terms {
+		if t.TenantID != tid {
+			continue
+		}
+		if yearID != nil && t.AcademicYearID != *yearID {
+			continue
+		}
+		out = append(out, *t)
+	}
+	return out, nil
+}
+
+func (m memTerms) Get(_ context.Context, tid, id uuid.UUID) (*schoolDomain.Term, error) {
+	t, ok := m.s.terms[id]
+	if !ok || t.TenantID != tid {
+		return nil, notFound("term")
+	}
+	return t, nil
+}
+
+func (m memTerms) Create(_ context.Context, t *schoolDomain.Term) error {
+	copied := *t
+	m.s.terms[t.ID] = &copied
+	return nil
+}
+
+func (m memTerms) Transition(_ context.Context, tid, id uuid.UUID, from, to, reason string, _ time.Time) error {
+	t, err := m.Get(context.Background(), tid, id)
+	if err != nil {
+		return err
+	}
+	if t.State != from {
+		return errConflict("term state changed")
+	}
+	t.State = to
+	if reason != "" {
+		t.ReopenedReason = reason
+	}
+	return nil
+}
+
+// Classes
+
+type memClasses struct{ s *memStore }
+
+func (m memClasses) List(_ context.Context, tid uuid.UUID, termID *uuid.UUID) ([]schoolDomain.Class, error) {
+	out := []schoolDomain.Class{}
+	for _, c := range m.s.classes {
+		if c.TenantID != tid {
+			continue
+		}
+		if termID != nil && c.TermID != *termID {
+			continue
+		}
+		out = append(out, *c)
+	}
+	return out, nil
+}
+
+func (m memClasses) Get(_ context.Context, tid, id uuid.UUID) (*schoolDomain.Class, error) {
+	c, ok := m.s.classes[id]
+	if !ok || c.TenantID != tid {
+		return nil, notFound("class")
+	}
+	return c, nil
+}
+
+func (m memClasses) Create(_ context.Context, c *schoolDomain.Class) error {
+	copied := *c
+	m.s.classes[c.ID] = &copied
+	return nil
+}
+
+// Roster
+
+type memRoster struct{ s *memStore }
+
+func (m memRoster) List(_ context.Context, _ uuid.UUID, classID uuid.UUID) ([]schoolDomain.RosterMember, error) {
+	out := []schoolDomain.RosterMember{}
+	for key, member := range m.s.roster {
+		if uuid.MustParse(key[:36]) != classID {
+			continue
+		}
+		out = append(out, *member)
+	}
+	return out, nil
+}
+
+func (m memRoster) ListLearnersByTerm(_ context.Context, tid, termID uuid.UUID) ([]schoolApp.LearnerPlacement, error) {
+	out := []schoolApp.LearnerPlacement{}
+	for key, member := range m.s.roster {
+		classID := uuid.MustParse(key[:36])
+		class, ok := m.s.classes[classID]
+		if !ok || class.TenantID != tid || class.TermID != termID {
+			continue
+		}
+		if member.Role != "learner" || member.State != "active" {
+			continue
+		}
+		out = append(out, schoolApp.LearnerPlacement{UserID: member.UserID, DisplayName: m.s.name(member.UserID), ClassID: classID, ClassName: class.Name})
+	}
+	return out, nil
+}
+
+func (m memRoster) CurrentPlacement(_ context.Context, tid, learnerID uuid.UUID) (*schoolApp.LearnerPlacement, error) {
+	var best *schoolApp.LearnerPlacement
+	var bestStart time.Time
+	for key, member := range m.s.roster {
+		if member.UserID != learnerID || member.Role != "learner" || member.State != "active" {
+			continue
+		}
+		classID := uuid.MustParse(key[:36])
+		class, ok := m.s.classes[classID]
+		if !ok || class.TenantID != tid {
+			continue
+		}
+		term, ok := m.s.terms[class.TermID]
+		if !ok {
+			continue
+		}
+		if best == nil || term.StartsAt.After(bestStart) {
+			bestStart = term.StartsAt
+			best = &schoolApp.LearnerPlacement{UserID: learnerID, DisplayName: m.s.name(learnerID), ClassID: classID, ClassName: class.Name}
+		}
+	}
+	if best == nil {
+		return nil, notFound("placement")
+	}
+	return best, nil
+}
+
+func (m memRoster) Upsert(_ context.Context, _ uuid.UUID, classID uuid.UUID, member *schoolDomain.RosterMember) error {
+	copied := *member
+	m.s.roster[rosterKey(classID, member.UserID)] = &copied
+	return nil
+}
+
+func (m memRoster) SetState(_ context.Context, _ uuid.UUID, classID, userID uuid.UUID, state string, _ time.Time) error {
+	member, ok := m.s.roster[rosterKey(classID, userID)]
+	if !ok {
+		return notFound("roster member")
+	}
+	member.State = state
+	return nil
+}
+
+// Attendance
+
+type memAttendance struct{ s *memStore }
+
+func (m memAttendance) List(_ context.Context, tid, classID uuid.UUID, from, to time.Time) ([]schoolDomain.AttendanceRecord, error) {
+	out := []schoolDomain.AttendanceRecord{}
+	for _, a := range m.s.attendance {
+		if a.ClassID != classID || a.SessionDate.Before(from) || a.SessionDate.After(to) {
+			continue
+		}
+		out = append(out, *a)
+	}
+	return out, nil
+}
+
+func (m memAttendance) Upsert(_ context.Context, _ uuid.UUID, a *schoolDomain.AttendanceRecord, _ uuid.UUID, _ time.Time) error {
+	copied := *a
+	copied.LearnerName = m.s.name(a.LearnerUserID)
+	m.s.attendance[a.ID.String()] = &copied
+	return nil
+}
+
+func (m memAttendance) Summary(_ context.Context, tid, termID, learnerID uuid.UUID) (schoolDomain.AttendanceSummary, error) {
+	var s schoolDomain.AttendanceSummary
+	for _, a := range m.s.attendance {
+		if a.TermID != termID || a.LearnerUserID != learnerID {
+			continue
+		}
+		s.Total++
+		switch a.State {
+		case schoolDomain.AttendancePresent:
+			s.Present++
+		case schoolDomain.AttendanceAbsent:
+			s.Absent++
+		case schoolDomain.AttendanceLate:
+			s.Late++
+		case schoolDomain.AttendanceExcused:
+			s.Excused++
+		}
+	}
+	return s, nil
+}
+
+// Reports
+
+type memReports struct{ s *memStore }
+
+func (m memReports) Get(_ context.Context, _, termID, learnerID uuid.UUID) (*schoolDomain.ReportCard, error) {
+	card, ok := m.s.reports[reportKey(termID, learnerID)]
+	if !ok {
+		return nil, notFound("report card")
+	}
+	return card, nil
+}
+
+func (m memReports) ListByTerm(_ context.Context, _ uuid.UUID, termID uuid.UUID) ([]schoolDomain.ReportCard, error) {
+	out := []schoolDomain.ReportCard{}
+	for _, card := range m.s.reports {
+		if card.TermID == termID {
+			out = append(out, *card)
+		}
+	}
+	return out, nil
+}
+
+func (m memReports) Publish(_ context.Context, _ uuid.UUID, card *schoolDomain.ReportCard, _ []byte, _ uuid.UUID, _ time.Time) error {
+	copied := *card
+	m.s.reports[reportKey(card.TermID, card.LearnerID)] = &copied
+	return nil
+}
+
+// Results
+
+type memResults struct{ s *memStore }
+
+func (m memResults) Scores(_ context.Context, _ uuid.UUID, _ uuid.UUID) (map[uuid.UUID]int, error) {
+	out := map[uuid.UUID]int{}
+	for k, v := range m.s.scores {
+		out[k] = v
+	}
+	return out, nil
+}
+
+// Promotions
+
+type memPromotions struct{ s *memStore }
+
+func (m memPromotions) Insert(_ context.Context, _, fromTermID, _ uuid.UUID, learnerID uuid.UUID, fromClassID, toClassID *uuid.UUID, state, reason string, _ uuid.UUID, _ time.Time) error {
+	m.s.promotions = append(m.s.promotions, schoolApp.Promotion{
+		LearnerID: learnerID, State: state, FromClassID: fromClassID, ToClassID: toClassID, Reason: reason,
+	})
+	return nil
+}
+
+func (m memPromotions) List(_ context.Context, _ uuid.UUID, _ uuid.UUID) ([]schoolApp.Promotion, error) {
+	return m.s.promotions, nil
+}
+
+// ---------------------------------------------------------------------------
+// Error helpers mirror the codes the real repositories return through db.MapError.
+// ---------------------------------------------------------------------------
+
+func notFound(what string) error   { return apperror.New(apperror.CodeNotFound, what+" not found") }
+func errConflict(msg string) error { return apperror.New(apperror.CodeConflict, msg) }
+
+// ---------------------------------------------------------------------------
+// Harness
+// ---------------------------------------------------------------------------
+
+type harness struct {
+	store *memStore
+	svc   *schoolApp.Service
+	h     *Handler
+	now   time.Time
+}
+
+func newHarness(t *testing.T, live schoolApp.LiveSessionPort, invoices schoolApp.InvoicePort) *harness {
+	t.Helper()
+	store := newStore()
+	now := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
+	svc := schoolApp.NewService(memFactory{store}, fakeTx{}, fixedClock{now: now}, fakeGate{on: true}, live, invoices)
+	return &harness{store: store, svc: svc, h: NewHandler(svc, fakeAccessor{}), now: now}
+}
+
+func (h *harness) do(t *testing.T, method, path, role string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	return h.doAs(t, uuid.New(), method, path, role, body)
+}
+
+func (h *harness) doAs(t *testing.T, userID uuid.UUID, method, path, role string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var reader *bytes.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+		reader = bytes.NewReader(raw)
+	} else {
+		reader = bytes.NewReader(nil)
+	}
+	req := httptest.NewRequest(method, path, reader)
+	req.Header.Set("Content-Type", "application/json")
+	actor := authn.Actor{UserID: userID, Email: "user@example.com", DisplayName: role}
+	req = req.WithContext(authn.WithActor(req.Context(), actor))
+	rec := httptest.NewRecorder()
+	router := chi.NewRouter()
+	h.h.TenantRoutes(router)
+	router.ServeHTTP(rec, req)
+	return rec
+}
+
+func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
+	t.Helper()
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode envelope %q: %v", rec.Body.String(), err)
+	}
+	var out T
+	if err := json.Unmarshal(envelope.Data, &out); err != nil {
+		t.Fatalf("decode data %q: %v", string(envelope.Data), err)
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+func TestAcademicRequiresStaffRole(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	rec := h.do(t, http.MethodGet, "/tenants/acme/school/academic", "learner", nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("learner got %d, want 403", rec.Code)
+	}
+	rec = h.do(t, http.MethodGet, "/tenants/acme/school/academic", "admin", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin got %d, want 200: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestCreateYearValidatesInput(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	rec := h.do(t, http.MethodPost, "/tenants/acme/school/academic-years", "admin", map[string]any{
+		"name": "", "startsAt": "2026-07-01", "endsAt": "2027-06-30",
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("blank name got %d, want 400", rec.Code)
+	}
+	rec = h.do(t, http.MethodPost, "/tenants/acme/school/academic-years", "admin", map[string]any{
+		"name": "2026/2027", "startsAt": "2026-07-01", "endsAt": "2027-06-30",
+		"gradingScale": []map[string]any{{"min": 90, "label": "A"}, {"min": 75, "label": "B"}},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create year got %d, want 201: %s", rec.Code, rec.Body)
+	}
+	year := decode[yearDTO](t, rec)
+	if year.State != schoolDomain.YearDraft || len(year.GradingScale) != 2 {
+		t.Fatalf("unexpected year %#v", year)
+	}
+}
+
+func TestTermLifecycleAndClosedTermBlocksAttendance(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	year := h.seedYear(t)
+	term := h.seedTerm(t, year.ID)
+	class := h.seedClass(t, term.ID)
+	learner := h.seedUser("Budi")
+
+	rec := h.do(t, http.MethodPost, "/tenants/acme/school/terms/"+term.ID.String()+"/transition", "admin", map[string]any{"to": "active"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("activate term got %d: %s", rec.Code, rec.Body)
+	}
+
+	body := map[string]any{
+		"classId": class.ID.String(), "learnerUserId": learner.String(),
+		"sessionDate": "2026-08-10", "state": "present", "minutes": 90,
+	}
+	rec = h.do(t, http.MethodPost, "/tenants/acme/school/attendance", "instructor", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("record attendance got %d: %s", rec.Code, rec.Body)
+	}
+
+	rec = h.do(t, http.MethodPost, "/tenants/acme/school/terms/"+term.ID.String()+"/transition", "admin", map[string]any{"to": "close"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("close term got %d: %s", rec.Code, rec.Body)
+	}
+	rec = h.do(t, http.MethodPost, "/tenants/acme/school/attendance", "instructor", body)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("attendance in closed term got %d, want 409", rec.Code)
+	}
+	rec = h.do(t, http.MethodPost, "/tenants/acme/school/terms/"+term.ID.String()+"/transition", "admin", map[string]any{"to": "reopen", "reason": ""})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("reopen without reason got %d, want 400", rec.Code)
+	}
+	rec = h.do(t, http.MethodPost, "/tenants/acme/school/terms/"+term.ID.String()+"/transition", "admin", map[string]any{"to": "reopen", "reason": "correct a mark"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reopen with reason got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestReportCardPublishFreezesServerComputedSnapshot(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	year := h.seedYear(t)
+	term := h.seedTerm(t, year.ID)
+	courseID := uuid.New()
+	class := h.seedClassWithCourse(t, term.ID, courseID)
+	learner := h.seedUser("Siti")
+	h.store.roster[rosterKey(class.ID, learner)] = &schoolDomain.RosterMember{UserID: learner, Role: "learner", State: "active"}
+	h.store.scores[courseID] = 92
+	h.store.attendance[uuid.New().String()] = &schoolDomain.AttendanceRecord{
+		ID: uuid.New(), ClassID: class.ID, TermID: term.ID, LearnerUserID: learner,
+		SessionDate: h.now, State: schoolDomain.AttendancePresent,
+	}
+
+	rec := h.do(t, http.MethodGet, "/tenants/acme/school/terms/"+term.ID.String()+"/report-cards", "admin", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("report cards got %d: %s", rec.Code, rec.Body)
+	}
+	view := decode[reportCardsResponse](t, rec)
+	if len(view.Cards) != 1 {
+		t.Fatalf("expected one card, got %d", len(view.Cards))
+	}
+	card := view.Cards[0]
+	if len(card.Subjects) != 1 || card.Subjects[0].ScorePercent == nil || *card.Subjects[0].ScorePercent != 92 {
+		t.Fatalf("unexpected subject score %#v", card.Subjects)
+	}
+	if card.Subjects[0].Grade != "A" {
+		t.Fatalf("expected configured grade A, got %q", card.Subjects[0].Grade)
+	}
+
+	rec = h.do(t, http.MethodPost, "/tenants/acme/school/terms/"+term.ID.String()+"/report-cards/"+learner.String()+"/publish", "admin", map[string]any{})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("publish got %d: %s", rec.Code, rec.Body)
+	}
+	published := decode[reportCardDTO](t, rec)
+	if published.State != "published" || published.Revision != 1 || published.PublishedAt == nil {
+		t.Fatalf("unexpected published card %#v", published)
+	}
+
+	h.store.scores[courseID] = 40
+	rec = h.do(t, http.MethodGet, "/tenants/acme/school/terms/"+term.ID.String()+"/report-cards", "admin", nil)
+	view = decode[reportCardsResponse](t, rec)
+	if *view.Cards[0].Subjects[0].ScorePercent != 92 {
+		t.Fatal("published card must keep its frozen snapshot")
+	}
+}
+
+func TestGuardianPortalRequiresVerifiedConsentAndOnlyShowsLinkedChild(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	year := h.seedYear(t)
+	term := h.seedTerm(t, year.ID)
+	class := h.seedClass(t, term.ID)
+	guardianID := h.seedUser("Ibu Ayu")
+	learnerID := h.seedUser("Ayu")
+	h.store.roster[rosterKey(class.ID, learnerID)] = &schoolDomain.RosterMember{UserID: learnerID, Role: "learner", State: "active"}
+
+	rec := h.do(t, http.MethodPost, "/tenants/acme/school/guardians", "admin", map[string]any{
+		"guardianUserId": guardianID.String(), "learnerUserId": learnerID.String(), "relationship": "mother",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("add guardian got %d: %s", rec.Code, rec.Body)
+	}
+	g := decode[guardianDTO](t, rec)
+
+	portal := func() guardianPortalResponse {
+		rec := h.doAs(t, guardianID, http.MethodGet, "/tenants/acme/school/guardian-portal", "guardian", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("portal got %d: %s", rec.Code, rec.Body)
+		}
+		return decode[guardianPortalResponse](t, rec)
+	}
+
+	if got := portal(); len(got.Children) != 0 {
+		t.Fatalf("unverified guardian must see no children, got %d", len(got.Children))
+	}
+
+	h.do(t, http.MethodPost, "/tenants/acme/school/guardians/"+g.ID+"/verify", "admin", map[string]any{})
+	if got := portal(); len(got.Children) != 0 {
+		t.Fatal("verified without consent must still see no children")
+	}
+
+	h.do(t, http.MethodPost, "/tenants/acme/school/guardians/"+g.ID+"/consent", "admin", map[string]any{"granted": true})
+	got := portal()
+	if len(got.Children) != 1 || got.Children[0].LearnerID != learnerID.String() {
+		t.Fatalf("expected the linked child, got %#v", got.Children)
+	}
+	if got.TuitionReady || got.TuitionState != "unavailable" {
+		t.Fatalf("tuition must fail closed without the commerce adapter, got %#v", got)
+	}
+
+	h.do(t, http.MethodPost, "/tenants/acme/school/guardians/"+g.ID+"/revoke", "admin", map[string]any{"reason": "court order"})
+	if got := portal(); len(got.Children) != 0 {
+		t.Fatal("revoked guardian must see no children")
+	}
+}
+
+func TestGuardianConsentRequiresVerifiedRelationship(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	guardianID := h.seedUser("Guardian")
+	learnerID := h.seedUser("Learner")
+	rec := h.do(t, http.MethodPost, "/tenants/acme/school/guardians", "admin", map[string]any{
+		"guardianUserId": guardianID.String(), "learnerUserId": learnerID.String(),
+	})
+	g := decode[guardianDTO](t, rec)
+	rec = h.do(t, http.MethodPost, "/tenants/acme/school/guardians/"+g.ID+"/consent", "admin", map[string]any{"granted": true})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("consent before verify got %d, want 409", rec.Code)
+	}
+}
+
+func TestGuardianRoutesDenyLearner(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	rec := h.do(t, http.MethodGet, "/tenants/acme/school/guardians", "learner", nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("learner reading guardian register got %d, want 403", rec.Code)
+	}
+}
+
+func TestTuitionAndLiveFailClosedWithoutAdapters(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	rec := h.do(t, http.MethodGet, "/tenants/acme/school/tuition", "finance", nil)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("tuition without invoice port got %d, want 503: %s", rec.Code, rec.Body)
+	}
+	classID := uuid.New()
+	rec = h.do(t, http.MethodPost, "/tenants/acme/school/live-sessions", "instructor", map[string]any{
+		"classId": classID.String(), "title": "Live", "startsAt": "2026-08-10T09:00:00Z", "endsAt": "2026-08-10T10:00:00Z",
+	})
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("live without adapter got %d, want 503: %s", rec.Code, rec.Body)
+	}
+	rec = h.do(t, http.MethodPost, "/tenants/acme/school/tuition/invoices", "finance", map[string]any{
+		"learnerUserId": uuid.New().String(), "period": "2026-08", "kind": "spp",
+	})
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("invoice without adapter got %d, want 503: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestLiveSourcedAttendanceFailsClosed(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	year := h.seedYear(t)
+	term := h.seedTerm(t, year.ID)
+	class := h.seedClass(t, term.ID)
+	learner := h.seedUser("Citra")
+	rec := h.do(t, http.MethodPost, "/tenants/acme/school/attendance", "instructor", map[string]any{
+		"classId": class.ID.String(), "learnerUserId": learner.String(),
+		"sessionDate": "2026-08-10", "state": "present", "source": "live",
+	})
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("live-sourced attendance got %d, want 503: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestDecodeRejectsUnknownFields(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	rec := h.do(t, http.MethodPost, "/tenants/acme/school/academic-years", "admin", map[string]any{
+		"name": "Year", "startsAt": "2026-07-01", "endsAt": "2027-06-30", "surprise": true,
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown field got %d, want 400", rec.Code)
+	}
+}
+
+func TestPromotionMovesActiveLearners(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	year := h.seedYear(t)
+	fromTerm := h.seedTerm(t, year.ID)
+	toTerm := h.seedTerm(t, year.ID)
+	fromClass := h.seedClass(t, fromTerm.ID)
+	toClass := h.seedClass(t, toTerm.ID)
+	learner := h.seedUser("Dewi")
+	h.store.roster[rosterKey(fromClass.ID, learner)] = &schoolDomain.RosterMember{UserID: learner, Role: "learner", State: "active"}
+
+	rec := h.do(t, http.MethodPost, "/tenants/acme/school/promotions", "admin", map[string]any{
+		"fromClassId": fromClass.ID.String(), "toTermId": toTerm.ID.String(),
+		"toClassId": toClass.ID.String(), "state": "promoted", "reason": "end of year",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("promotion got %d: %s", rec.Code, rec.Body)
+	}
+	result := decode[map[string]any](t, rec)
+	if result["promoted"].(float64) != 1 {
+		t.Fatalf("expected one promoted learner, got %#v", result)
+	}
+	if h.store.roster[rosterKey(fromClass.ID, learner)].State != "transferred" {
+		t.Fatal("source placement must be preserved as transferred")
+	}
+	if h.store.roster[rosterKey(toClass.ID, learner)] == nil {
+		t.Fatal("learner must be placed in the target class")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Seed helpers
+// ---------------------------------------------------------------------------
+
+func (h *harness) seedUser(name string) uuid.UUID {
+	id := uuid.New()
+	h.store.users[id] = name
+	return id
+}
+
+func (h *harness) seedYear(t *testing.T) *schoolDomain.AcademicYear {
+	t.Helper()
+	year := &schoolDomain.AcademicYear{
+		ID: uuid.New(), TenantID: tenantID, Name: "2026/2027",
+		StartsAt:     time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC),
+		EndsAt:       time.Date(2027, 6, 30, 0, 0, 0, 0, time.UTC),
+		State:        schoolDomain.YearOpen,
+		GradingScale: []schoolDomain.GradeBand{{Min: 90, Label: "A"}, {Min: 75, Label: "B"}},
+		CreatedAt:    h.now,
+	}
+	h.store.years[year.ID] = year
+	return year
+}
+
+func (h *harness) seedTerm(t *testing.T, yearID uuid.UUID) *schoolDomain.Term {
+	t.Helper()
+	term := &schoolDomain.Term{
+		ID: uuid.New(), TenantID: tenantID, AcademicYearID: yearID, Name: "Semester 1",
+		Sequence: 1, StartsAt: time.Date(2026, 7, 10, 0, 0, 0, 0, time.UTC),
+		EndsAt: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), State: schoolDomain.TermPlanned,
+		GradingScale: []schoolDomain.GradeBand{{Min: 90, Label: "A"}, {Min: 75, Label: "B"}},
+		CreatedAt:    h.now,
+	}
+	h.store.terms[term.ID] = term
+	return term
+}
+
+func (h *harness) seedClass(t *testing.T, termID uuid.UUID) *schoolDomain.Class {
+	t.Helper()
+	class := &schoolDomain.Class{
+		ID: uuid.New(), TenantID: tenantID, TermID: termID, Name: "7A", Capacity: 30,
+		Subjects: []schoolDomain.Subject{{Name: "Mathematics"}}, CreatedAt: h.now,
+	}
+	h.store.classes[class.ID] = class
+	return class
+}
+
+func (h *harness) seedClassWithCourse(t *testing.T, termID, courseID uuid.UUID) *schoolDomain.Class {
+	t.Helper()
+	class := &schoolDomain.Class{
+		ID: uuid.New(), TenantID: tenantID, TermID: termID, Name: "7B", Capacity: 30,
+		Subjects: []schoolDomain.Subject{{Name: "Mathematics", CourseID: &courseID}}, CreatedAt: h.now,
+	}
+	h.store.classes[class.ID] = class
+	return class
+}

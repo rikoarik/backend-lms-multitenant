@@ -1,0 +1,46 @@
+npm notice run dexotic-universal-lms@1.0.0-fe.0 verify
+npm notice run npm run verify:static && npm test
+npm notice run dexotic-universal-lms@1.0.0-fe.0 verify:static
+npm notice run npm run baseline:check && npm run tokens && npm run guard:tokens && npm run guard:architecture && npm run guard:routes && npm run typecheck && npm run lint
+npm notice run dexotic-universal-lms@1.0.0-fe.0 baseline:check
+npm notice run node tools/check-baseline.mjs
+baseline: OK — 8 specifications unchanged
+npm notice run dexotic-universal-lms@1.0.0-fe.0 tokens
+npm notice run node packages/design-tokens/scripts/generate.mjs
+design tokens: 242 custom properties, 17 type styles -> packages/design-tokens/dist/
+npm notice run dexotic-universal-lms@1.0.0-fe.0 guard:tokens
+npm notice run node tools/guard-tokens.mjs
+token guard: OK — no raw visual values outside canonical token sources
+npm notice run dexotic-universal-lms@1.0.0-fe.0 guard:architecture
+npm notice run node tools/guard-architecture.mjs
+architecture guard: OK — no BFF, fixture leakage, cross-feature imports or DB/provider code
+npm notice run dexotic-universal-lms@1.0.0-fe.0 guard:routes
+npm notice run node tools/guard-routes.mjs
+route guard: OK — 96 unique families, all routes have thin page files and shell layouts
+npm notice run dexotic-universal-lms@1.0.0-fe.0 typecheck
+npm notice run node tools/select-runtime.mjs demo && npm --workspace @lms/web run typecheck
+runtime: demo -> apps/web/lib/api/runtime.ts
+npm notice run @lms/web@1.0.0-fe.0 typecheck
+npm notice run tsc --noEmit
+npm notice run dexotic-universal-lms@1.0.0-fe.0 lint
+npm notice run npm --workspace @lms/web run lint
+npm notice run @lms/web@1.0.0-fe.0 lint
+npm notice run eslint .
+npm notice run dexotic-universal-lms@1.0.0-fe.0 test
+npm notice run node tools/select-runtime.mjs demo && npm --workspace @lms/web run test
+runtime: demo -> apps/web/lib/api/runtime.ts
+npm notice run @lms/web@1.0.0-fe.0 test
+npm notice run vitest run
+
+ RUN  v5.1.2 /Users/macbookm2/Documents/Proyek/Dexotic/dexotic-lms/apps/web
+
+
+ Test Files  15 passed (15)
+      Tests  152 passed (152)
+   Start at  13:38:12
+   Duration  10.73s (tests 77%, environment 16%, setup 4%, import 2%)
+
+    Isolate  15 workers spawned · ~930ms startup each (spawn + environment, per file)
+             at least ~1.06s faster with isolate: false — reuses workers across files instead of one per file
+
+EXIT:0

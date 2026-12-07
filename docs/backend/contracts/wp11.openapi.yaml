@@ -1,0 +1,1138 @@
+openapi: 3.1.0
+info:
+  title: Dexotic LMS — WP11 corporate and community (provisional)
+  version: 0.0.11-wp11-provisional
+  description: >
+    Provisional contract fragment for the corporate training and community
+    sectors. It is not merged into the canonical `contracts/openapi/v1.yaml`;
+    every operation remains `x-provisional: true` and no G0–G5 approval is
+    implied. Business rules (entitlement, roles, path completion, competency
+    scale, guardian consent, moderation effect, rate limits) are enforced
+    server-side in Go. Course completion is always derived from the
+    `corporate_course_completion` projection and cannot be posted by a client.
+    The client must not treat this document as authority.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: Corporate
+    description: Programs, competencies, learning paths, assignments, evidence.
+  - name: Community
+    description: Settings, groups, consents, posts, events and moderation.
+
+paths:
+  # ---------------------------------------------------------------------------
+  # Corporate
+  # ---------------------------------------------------------------------------
+  /tenants/{tenantSlug}/corporate/overview:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [Corporate]
+      operationId: getCorporateOverview
+      summary: Read the corporate workspace; learners see only their assignments
+      x-provisional: true
+      responses:
+        '200':
+          description: Programs, competencies, paths and assignment views.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CorporateOverviewEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /tenants/{tenantSlug}/corporate/programs:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [Corporate]
+      operationId: createCorporateProgram
+      summary: Create a draft training program (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProgramInput' }
+      responses:
+        '201':
+          description: Created program.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProgramEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/corporate/competencies:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [Corporate]
+      operationId: createCompetency
+      summary: Add a competency with an explicit scale (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompetencyInput' }
+      responses:
+        '201':
+          description: Created competency.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CompetencyEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/corporate/paths:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [Corporate]
+      operationId: createLearningPath
+      summary: Create a draft learning path with ordered items (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PathInput' }
+      responses:
+        '201':
+          description: Created path.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PathEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/corporate/paths/{pathId}/transition:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/PathId'
+    post:
+      tags: [Corporate]
+      operationId: transitionLearningPath
+      summary: Activate or archive a learning path (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransitionInput' }
+      responses:
+        '200':
+          description: Updated path.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PathEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/corporate/assignments:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [Corporate]
+      operationId: assignLearningPath
+      summary: Assign an active path to an employee (supervisor/admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssignInput' }
+      responses:
+        '201':
+          description: Created assignment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssignmentEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/corporate/assignments/{assignmentId}/extension:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/AssignmentId'
+    post:
+      tags: [Corporate]
+      operationId: extendAssignment
+      summary: Move an assignment due date with a reason (supervisor/admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExtensionInput' }
+      responses:
+        '200':
+          description: Updated assignment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssignmentEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/corporate/assignments/{assignmentId}/complete:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/AssignmentId'
+    post:
+      tags: [Corporate]
+      operationId: completeAssignment
+      summary: Complete an assignment only when the derived path is complete
+      x-provisional: true
+      responses:
+        '200':
+          description: Completion view with compliance and validity.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssignmentViewEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409':
+          description: The derived path completion is below 100% or state changed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  /tenants/{tenantSlug}/corporate/evidence:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - name: learnerId
+        in: query
+        required: false
+        schema: { type: string, format: uuid }
+      - name: competencyId
+        in: query
+        required: false
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Corporate]
+      operationId: listEvidence
+      summary: List competency evidence; a learner may read only their own
+      x-provisional: true
+      responses:
+        '200':
+          description: Evidence rows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvidenceListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+    post:
+      tags: [Corporate]
+      operationId: recordEvidence
+      summary: Record a competency score within the configured scale
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EvidenceInput' }
+      responses:
+        '201':
+          description: Created evidence.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvidenceEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  # ---------------------------------------------------------------------------
+  # Community
+  # ---------------------------------------------------------------------------
+  /tenants/{tenantSlug}/community/overview:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [Community]
+      operationId: getCommunityOverview
+      summary: Read settings, my groups and my membership
+      x-provisional: true
+      responses:
+        '200':
+          description: Community workspace; absent settings fall back to safe defaults.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommunityOverviewEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /tenants/{tenantSlug}/community/settings:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [Community]
+      operationId: updateCommunitySettings
+      summary: Update tenant community configuration (admin); omitted fields keep their value
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsInput' }
+      responses:
+        '200':
+          description: Stored settings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SettingsEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/community/groups:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [Community]
+      operationId: createCommunityGroup
+      summary: Create a group (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupInput' }
+      responses:
+        '201':
+          description: Created group.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/community/groups/{groupId}/transition:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/GroupId'
+    post:
+      tags: [Community]
+      operationId: transitionCommunityGroup
+      summary: Archive or restore a group (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransitionInput' }
+      responses:
+        '200':
+          description: Updated group.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/community/groups/{groupId}/join:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/GroupId'
+    post:
+      tags: [Community]
+      operationId: joinCommunityGroup
+      summary: Join or request to join; active guardian consent is required first
+      x-provisional: true
+      responses:
+        '201':
+          description: Membership row (active or pending per join policy).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberEnvelope' }
+        '400':
+          description: Missing guardian consent.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/community/groups/{groupId}/members:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/GroupId'
+    get:
+      tags: [Community]
+      operationId: listCommunityMembers
+      summary: Read the group roster
+      x-provisional: true
+      responses:
+        '200':
+          description: Member rows including `hasConsent`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/community/consents:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [Community]
+      operationId: recordCommunityConsent
+      summary: Record the guardian decision for community participation
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConsentInput' }
+      responses:
+        '201':
+          description: Consent record.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsentEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/community/consents/{userId}/revoke:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/UserId'
+    post:
+      tags: [Community]
+      operationId: revokeCommunityConsent
+      summary: Revoke consent; new content is blocked immediately
+      x-provisional: true
+      responses:
+        '200':
+          description: Revoked consent record.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsentEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/community/posts:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [Community]
+      operationId: createCommunityPost
+      summary: Append a post; consent, membership and the tenant rate limit are enforced
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PostInput' }
+      responses:
+        '201':
+          description: Created post.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '429':
+          description: The tenant-configured posts-per-hour limit was reached.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  /tenants/{tenantSlug}/community/groups/{groupId}/posts:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/GroupId'
+      - name: limit
+        in: query
+        required: false
+        schema: { type: integer, minimum: 1 }
+    get:
+      tags: [Community]
+      operationId: listCommunityPosts
+      summary: Read the visible feed (hidden and removed posts excluded)
+      x-provisional: true
+      responses:
+        '200':
+          description: Visible posts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/community/events:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [Community]
+      operationId: createCommunityEvent
+      summary: Schedule an event; the server validates the time window
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventInput' }
+      responses:
+        '201':
+          description: Created event.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/community/events/{eventId}/rsvp:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/EventId'
+    post:
+      tags: [Community]
+      operationId: rsvpCommunityEvent
+      summary: Record the caller's RSVP; an active membership is required
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RSVPInput' }
+      responses:
+        '200':
+          description: Stored RSVP state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StateEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/community/events/{eventId}/rsvps:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/EventId'
+    get:
+      tags: [Community]
+      operationId: listCommunityRSVPs
+      summary: Read the RSVP map (moderator/admin)
+      x-provisional: true
+      responses:
+        '200':
+          description: Map of userId to state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RSVPListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/community/reports:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - name: state
+        in: query
+        required: false
+        schema: { type: string, enum: [open, resolved, dismissed], default: open }
+    get:
+      tags: [Community]
+      operationId: listCommunityReports
+      summary: Read the moderation queue (moderator/admin)
+      x-provisional: true
+      responses:
+        '200':
+          description: Reports in the requested state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+    post:
+      tags: [Community]
+      operationId: createCommunityReport
+      summary: File a report against a post, member or event
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReportInput' }
+      responses:
+        '201':
+          description: Created report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/community/moderation:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [Community]
+      operationId: moderateCommunityTarget
+      summary: Apply a moderation action (moderator/admin); self-moderation is refused
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ModerationInput' }
+      responses:
+        '201':
+          description: Recorded action.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActionEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+
+  parameters:
+    TenantSlug:
+      name: tenantSlug
+      in: path
+      required: true
+      schema: { type: string }
+    PathId:
+      name: pathId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    AssignmentId:
+      name: assignmentId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    GroupId:
+      name: groupId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    EventId:
+      name: eventId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Validation:
+      description: Invalid input.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Denied:
+      description: Not permitted for the verified role or scope.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    NotFound:
+      description: Resource not found in the verified tenant.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Conflict:
+      description: The resource state does not allow this change.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Unavailable:
+      description: The required entitlement resolver or provider adapter is not configured (fail closed).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  schemas:
+    ErrorBody:
+      type: object
+      properties:
+        code: { type: string }
+        message: { type: string }
+
+    ErrorEnvelope:
+      type: object
+      properties:
+        error: { $ref: '#/components/schemas/ErrorBody' }
+        correlationId: { type: string }
+
+    StateEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          additionalProperties: { type: string }
+        correlationId: { type: string }
+
+    ProgramInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        description: { type: string }
+
+    Program:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        state: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    CompetencyInput:
+      type: object
+      required: [code, name, scaleMin, scaleMax]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        description: { type: string }
+        scaleMin: { type: integer }
+        scaleMax: { type: integer }
+
+    Competency:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        description: { type: string }
+        scaleMin: { type: integer }
+        scaleMax: { type: integer }
+        createdAt: { type: string, format: date-time }
+
+    PathItemInput:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string }
+        courseId: { type: string, format: uuid }
+        required: { type: boolean }
+
+    PathInput:
+      type: object
+      required: [programId, name, items]
+      properties:
+        programId: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        validityDays: { type: integer, minimum: 0 }
+        items:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/PathItemInput' }
+
+    Path:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        programId: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        validityDays: { type: integer }
+        state: { type: string }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              sequence: { type: integer }
+              title: { type: string }
+              courseId: { type: string, format: uuid }
+              required: { type: boolean }
+        createdAt: { type: string, format: date-time }
+
+    AssignInput:
+      type: object
+      required: [pathId, learnerUserId, dueAt]
+      properties:
+        pathId: { type: string, format: uuid }
+        learnerUserId: { type: string, format: uuid }
+        groupId: { type: string, format: uuid }
+        dueAt: { type: string, format: date-time }
+
+    ExtensionInput:
+      type: object
+      required: [dueAt, reason]
+      properties:
+        dueAt: { type: string, format: date-time }
+        reason: { type: string, minLength: 1 }
+
+    Assignment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        pathId: { type: string, format: uuid }
+        learnerUserId: { type: string, format: uuid }
+        learnerName: { type: string }
+        groupId: { type: string, format: uuid }
+        dueAt: { type: string, format: date-time }
+        state: { type: string }
+        completedAt: { type: string, format: date-time }
+        extendedAt: { type: string, format: date-time }
+        extensionReason: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    AssignmentView:
+      allOf:
+        - $ref: '#/components/schemas/Assignment'
+        - type: object
+          properties:
+            completionPercent: { type: integer, minimum: 0, maximum: 100 }
+            compliance: { type: string, enum: [pending, overdue, completed, waived] }
+            validityExpiresAt: { type: string, format: date-time }
+
+    EvidenceInput:
+      type: object
+      required: [competencyId, learnerId, score, source]
+      properties:
+        competencyId: { type: string, format: uuid }
+        learnerId: { type: string, format: uuid }
+        score: { type: integer }
+        source: { type: string, minLength: 1 }
+        note: { type: string }
+
+    Evidence:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        competencyId: { type: string, format: uuid }
+        learnerId: { type: string, format: uuid }
+        learnerName: { type: string }
+        score: { type: integer }
+        source: { type: string }
+        note: { type: string }
+        assessedBy: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+
+    TransitionInput:
+      type: object
+      required: [to]
+      properties:
+        to: { type: string }
+
+    SettingsInput:
+      type: object
+      properties:
+        leaderboardOptInEnabled: { type: boolean }
+        requireGuardianConsent: { type: boolean }
+        maxPostLength: { type: integer, minimum: 100 }
+        postsPerHour: { type: integer, minimum: 1 }
+
+    Settings:
+      type: object
+      properties:
+        leaderboardOptInEnabled: { type: boolean }
+        requireGuardianConsent: { type: boolean }
+        maxPostLength: { type: integer }
+        postsPerHour: { type: integer }
+        updatedAt: { type: string, format: date-time }
+
+    GroupInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        description: { type: string }
+        joinPolicy: { type: string, enum: [open, invite, request] }
+        visibility: { type: string, enum: [public, members, private] }
+
+    Group:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        joinPolicy: { type: string }
+        visibility: { type: string }
+        state: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    Member:
+      type: object
+      properties:
+        groupId: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        userName: { type: string }
+        role: { type: string }
+        state: { type: string, enum: [pending, active, blocked, left] }
+        expiresAt: { type: string, format: date-time }
+        joinedAt: { type: string, format: date-time }
+        hasConsent: { type: boolean }
+
+    ConsentInput:
+      type: object
+      required: [userId, granted]
+      properties:
+        userId: { type: string, format: uuid }
+        granted: { type: boolean }
+        note: { type: string }
+
+    Consent:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        policy: { type: string }
+        granted: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time }
+
+    PostInput:
+      type: object
+      required: [groupId, body]
+      properties:
+        groupId: { type: string, format: uuid }
+        parentId: { type: string, format: uuid }
+        body: { type: string, minLength: 1 }
+
+    Post:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        groupId: { type: string, format: uuid }
+        authorUserId: { type: string, format: uuid }
+        authorName: { type: string }
+        parentId: { type: string, format: uuid }
+        body: { type: string }
+        state: { type: string, enum: [visible, hidden, removed] }
+        createdAt: { type: string, format: date-time }
+
+    EventInput:
+      type: object
+      required: [groupId, title, startsAt, endsAt]
+      properties:
+        groupId: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        location: { type: string }
+
+    Event:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        groupId: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        location: { type: string }
+        state: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    RSVPInput:
+      type: object
+      required: [state]
+      properties:
+        state: { type: string, enum: [going, maybe, declined] }
+
+    ReportInput:
+      type: object
+      required: [targetType, targetId, reasonCode]
+      properties:
+        targetType: { type: string, enum: [post, member, event] }
+        targetId: { type: string, format: uuid }
+        reasonCode: { type: string, minLength: 1 }
+        note: { type: string }
+
+    Report:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        targetType: { type: string }
+        targetId: { type: string, format: uuid }
+        reporterUserId: { type: string, format: uuid }
+        reasonCode: { type: string }
+        note: { type: string }
+        state: { type: string, enum: [open, resolved, dismissed] }
+        resolutionAction: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    ModerationInput:
+      type: object
+      required: [targetType, targetId, action]
+      properties:
+        reportId: { type: string, format: uuid }
+        targetType: { type: string, enum: [post, member, event] }
+        targetId: { type: string, format: uuid }
+        groupId: { type: string, format: uuid, description: Required for member targets }
+        action: { type: string, enum: [hide, remove, restore, block, dismiss] }
+        reason: { type: string }
+
+    Action:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        reportId: { type: string, format: uuid }
+        targetType: { type: string }
+        targetId: { type: string, format: uuid }
+        action: { type: string }
+        reason: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    CorporateOverviewEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            programs:
+              type: array
+              items: { $ref: '#/components/schemas/Program' }
+            competencies:
+              type: array
+              items: { $ref: '#/components/schemas/Competency' }
+            paths:
+              type: array
+              items: { $ref: '#/components/schemas/Path' }
+            assignments:
+              type: array
+              items: { $ref: '#/components/schemas/AssignmentView' }
+        correlationId: { type: string }
+
+    ProgramEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Program' }
+        correlationId: { type: string }
+
+    CompetencyEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Competency' }
+        correlationId: { type: string }
+
+    PathEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Path' }
+        correlationId: { type: string }
+
+    AssignmentEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Assignment' }
+        correlationId: { type: string }
+
+    AssignmentViewEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/AssignmentView' }
+        correlationId: { type: string }
+
+    EvidenceEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Evidence' }
+        correlationId: { type: string }
+
+    EvidenceListEnvelope:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Evidence' }
+        correlationId: { type: string }
+
+    CommunityOverviewEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            settings: { $ref: '#/components/schemas/Settings' }
+            groups:
+              type: array
+              items: { $ref: '#/components/schemas/Group' }
+            events:
+              type: array
+              items: { $ref: '#/components/schemas/Event' }
+            myMembership:
+              type: array
+              items: { $ref: '#/components/schemas/Member' }
+            consent: { $ref: '#/components/schemas/Consent' }
+        correlationId: { type: string }
+
+    SettingsEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Settings' }
+        correlationId: { type: string }
+
+    GroupEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Group' }
+        correlationId: { type: string }
+
+    MemberEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Member' }
+        correlationId: { type: string }
+
+    MemberListEnvelope:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Member' }
+        correlationId: { type: string }
+
+    ConsentEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Consent' }
+        correlationId: { type: string }
+
+    PostEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Post' }
+        correlationId: { type: string }
+
+    PostListEnvelope:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Post' }
+        correlationId: { type: string }
+
+    EventEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Event' }
+        correlationId: { type: string }
+
+    RSVPListEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          additionalProperties: { type: string }
+        correlationId: { type: string }
+
+    ReportEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Report' }
+        correlationId: { type: string }
+
+    ReportListEnvelope:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Report' }
+        correlationId: { type: string }
+
+    ActionEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Action' }
+        correlationId: { type: string }

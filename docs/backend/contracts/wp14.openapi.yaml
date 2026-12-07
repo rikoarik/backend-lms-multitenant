@@ -1,0 +1,889 @@
+openapi: 3.1.0
+info:
+  title: Dexotic LMS — WP14 privacy, support and incidents (provisional)
+  version: 0.0.14-wp14-provisional
+  description: >
+    Provisional contract fragment for WP14 (FR-28). It is not merged into the
+    canonical `contracts/openapi/v1.yaml`; every operation remains
+    `x-provisional: true` and no G0–G5 approval is implied. Business rules
+    (request state machine, verification, legal-hold block, retention
+    narrowing, ticket visibility, abuse dedupe/appeal, platform-only
+    incidents) are enforced server-side in Go. The client must not treat this
+    document as authority. No legal-compliance claim is made (deferred to G4).
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: Privacy
+    description: Data-subject requests, legal holds and retention policies.
+  - name: Support
+    description: Support tickets and abuse reports.
+  - name: PlatformIncidents
+    description: Platform-scoped security incidents (never tenant-readable).
+
+paths:
+  /tenants/{tenantSlug}/privacy/requests:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [Privacy]
+      operationId: createPrivacyRequest
+      summary: Open a data-subject request (export/delete/rectify/guardian-change)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrivacyRequestInput' }
+      responses:
+        '201':
+          description: Created request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrivacyRequestEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+    get:
+      tags: [Privacy]
+      operationId: listPrivacyRequests
+      summary: List requests; non-staff see only their own rows
+      x-provisional: true
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Request list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrivacyRequestListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/privacy/requests/{requestId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [Privacy]
+      operationId: getPrivacyRequest
+      summary: Read one request plus its append-only history
+      x-provisional: true
+      responses:
+        '200':
+          description: Request with history.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrivacyRequestDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/privacy/requests/{requestId}/verify:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [Privacy]
+      operationId: verifyPrivacyRequest
+      summary: Walk requested → verifying → in_review (or rejected)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrivacyVerifyInput' }
+      responses:
+        '200':
+          description: Updated request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrivacyRequestEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/privacy/requests/{requestId}/execute:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [Privacy]
+      operationId: executePrivacyRequest
+      summary: Execute a verified request (async export job ref; delete blocked by legal hold)
+      x-provisional: true
+      responses:
+        '200':
+          description: Executed request (completed or blocked_legal_hold).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrivacyRequestEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /tenants/{tenantSlug}/privacy/legal-holds:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [Privacy]
+      operationId: createLegalHold
+      summary: Place a tenant-wide or per-user legal hold (owner/admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LegalHoldInput' }
+      responses:
+        '201':
+          description: Created hold.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LegalHoldEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+    get:
+      tags: [Privacy]
+      operationId: listLegalHolds
+      summary: List holds (owner/admin)
+      x-provisional: true
+      responses:
+        '200':
+          description: Hold list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LegalHoldListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/privacy/legal-holds/{holdId}/revoke:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/HoldId'
+    post:
+      tags: [Privacy]
+      operationId: revokeLegalHold
+      summary: Revoke a hold with a reason; the row is kept for audit
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RevokeInput' }
+      responses:
+        '200':
+          description: Revoked hold.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LegalHoldEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/privacy/retention-policies:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [Privacy]
+      operationId: readRetentionPolicies
+      summary: Read the effective retention per category (owner/admin/finance)
+      x-provisional: true
+      responses:
+        '200':
+          description: Effective retention map.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RetentionEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/privacy/retention-policies/{category}:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/Category'
+    put:
+      tags: [Privacy]
+      operationId: updateRetentionPolicy
+      summary: Narrow one retention category (never widen while G1 is undecided)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RetentionInput' }
+      responses:
+        '200':
+          description: Stored override.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RetentionPolicyEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/support/tickets:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [Support]
+      operationId: createSupportTicket
+      summary: Open a tenant-scoped support case (idempotent)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportTicketInput' }
+      responses:
+        '201':
+          description: Created ticket.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportTicketEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+    get:
+      tags: [Support]
+      operationId: listSupportTickets
+      summary: List cases; non-staff see only their own
+      x-provisional: true
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Ticket list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportTicketListEnvelope' }
+
+  /tenants/{tenantSlug}/support/tickets/{ticketId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/TicketId'
+    get:
+      tags: [Support]
+      operationId: getSupportTicket
+      summary: Read one case plus its visible history (internal notes hidden from requester)
+      x-provisional: true
+      responses:
+        '200':
+          description: Ticket with history.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportTicketDetailEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/support/tickets/{ticketId}/reply:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/TicketId'
+    post:
+      tags: [Support]
+      operationId: replySupportTicket
+      summary: Append a reply or internal note; staff replies move open → pending
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SupportReplyInput' }
+      responses:
+        '200':
+          description: Updated ticket.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportTicketEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/support/tickets/{ticketId}/close:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/TicketId'
+    post:
+      tags: [Support]
+      operationId: closeSupportTicket
+      summary: Close a case (owner/admin)
+      x-provisional: true
+      responses:
+        '200':
+          description: Closed ticket.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportTicketEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/abuse-reports:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [Support]
+      operationId: createAbuseReport
+      summary: File an abuse report (dedupe per reporter and target → 409)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AbuseReportInput' }
+      responses:
+        '201':
+          description: Created report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AbuseReportEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    get:
+      tags: [Support]
+      operationId: listAbuseReports
+      summary: List reports; non-moderators see only their own
+      x-provisional: true
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Report list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AbuseReportListEnvelope' }
+
+  /tenants/{tenantSlug}/abuse-reports/{reportId}/triage:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/ReportId'
+    post:
+      tags: [Support]
+      operationId: triageAbuseReport
+      summary: Move a report along open → triaged → actioned|dismissed (moderator)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AbuseTriageInput' }
+      responses:
+        '200':
+          description: Updated report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AbuseReportEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/abuse-reports/{reportId}/appeal:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/ReportId'
+    post:
+      tags: [Support]
+      operationId: appealAbuseReport
+      summary: Appeal a decided report; reopens to open with reason, actor and timestamp
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppealInput' }
+      responses:
+        '200':
+          description: Reopened report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AbuseReportEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /platform/security-incidents:
+    post:
+      tags: [PlatformIncidents]
+      operationId: createSecurityIncident
+      summary: Open a platform-scoped security incident (platform console only)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecurityIncidentInput' }
+      responses:
+        '201':
+          description: Created incident.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecurityIncidentEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+    get:
+      tags: [PlatformIncidents]
+      operationId: listSecurityIncidents
+      summary: List platform incidents (never tenant-readable)
+      x-provisional: true
+      parameters:
+        - name: tenantId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: state
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Incident list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecurityIncidentListEnvelope' }
+
+  /platform/security-incidents/{incidentId}:
+    parameters:
+      - $ref: '#/components/parameters/IncidentId'
+    get:
+      tags: [PlatformIncidents]
+      operationId: getSecurityIncident
+      summary: Read one platform incident
+      x-provisional: true
+      responses:
+        '200':
+          description: Incident.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecurityIncidentEnvelope' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /platform/security-incidents/{incidentId}/contain:
+    parameters:
+      - $ref: '#/components/parameters/IncidentId'
+    post:
+      tags: [PlatformIncidents]
+      operationId: containSecurityIncident
+      summary: Move an incident open → contained
+      x-provisional: true
+      responses:
+        '200':
+          description: Contained incident.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecurityIncidentEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /platform/security-incidents/{incidentId}/resolve:
+    parameters:
+      - $ref: '#/components/parameters/IncidentId'
+    post:
+      tags: [PlatformIncidents]
+      operationId: resolveSecurityIncident
+      summary: Move a contained incident → resolved
+      x-provisional: true
+      responses:
+        '200':
+          description: Resolved incident.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecurityIncidentEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /platform/security-incidents/{incidentId}/access:
+    parameters:
+      - $ref: '#/components/parameters/IncidentId'
+    post:
+      tags: [PlatformIncidents]
+      operationId: recordSecurityIncidentAccess
+      summary: Record break-glass/support access with reason and actor
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppealInput' }
+      responses:
+        '200':
+          description: Incident with access record.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecurityIncidentEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+
+  parameters:
+    TenantSlug:
+      name: tenantSlug
+      in: path
+      required: true
+      schema: { type: string }
+    RequestId:
+      name: requestId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    HoldId:
+      name: holdId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Category:
+      name: category
+      in: path
+      required: true
+      schema: { type: string, enum: [ai_chat, recording, export_artifact, audit] }
+    TicketId:
+      name: ticketId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ReportId:
+      name: reportId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IncidentId:
+      name: incidentId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Validation:
+      description: Invalid input.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Denied:
+      description: Not permitted for the verified role or scope.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    NotFound:
+      description: Resource not found in the verified scope.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Conflict:
+      description: The resource state does not allow this change.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Unavailable:
+      description: The required provider adapter is not configured (fail closed).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  schemas:
+    ErrorBody:
+      type: object
+      properties:
+        code: { type: string }
+        message: { type: string }
+
+    ErrorEnvelope:
+      type: object
+      properties:
+        error: { $ref: '#/components/schemas/ErrorBody' }
+        correlationId: { type: string }
+
+    PrivacyRequestInput:
+      type: object
+      required: [kind, subjectUserId, idempotencyKey]
+      properties:
+        kind: { type: string, enum: [export, delete, rectify, guardian-change] }
+        subjectUserId: { type: string, format: uuid }
+        idempotencyKey: { type: string, minLength: 1 }
+        note: { type: string }
+
+    PrivacyVerifyInput:
+      type: object
+      properties:
+        decision: { type: string, enum: [begin, approve, reject] }
+        method: { type: string, enum: [membership, guardian] }
+        guardianEvidence: { type: string }
+        reason: { type: string }
+
+    PrivacyRequest:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string }
+        state: { type: string }
+        subjectUserId: { type: string, format: uuid }
+        idempotencyKey: { type: string }
+        requestedBy: { type: string, format: uuid }
+        verifiedAt: { type: string, format: date-time, nullable: true }
+        verifiedBy: { type: string, format: uuid, nullable: true }
+        executedAt: { type: string, format: date-time, nullable: true }
+        exportJobRef: { type: string }
+        note: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    PrivacyRequestEvent:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        fromState: { type: string }
+        toState: { type: string }
+        actorId: { type: string, format: uuid, nullable: true }
+        reason: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    PrivacyRequestEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/PrivacyRequest' }
+        correlationId: { type: string }
+
+    PrivacyRequestListEnvelope:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/PrivacyRequest' }
+        correlationId: { type: string }
+
+    PrivacyRequestDetailEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            request: { $ref: '#/components/schemas/PrivacyRequest' }
+            events:
+              type: array
+              items: { $ref: '#/components/schemas/PrivacyRequestEvent' }
+        correlationId: { type: string }
+
+    LegalHoldInput:
+      type: object
+      required: [scope, reason]
+      properties:
+        scope: { type: string, enum: [tenant, user] }
+        subjectUserId: { type: string, format: uuid }
+        reason: { type: string, minLength: 1 }
+
+    RevokeInput:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1 }
+
+    AppealInput:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1 }
+
+    LegalHold:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        scope: { type: string }
+        subjectUserId: { type: string, format: uuid, nullable: true }
+        reason: { type: string }
+        active: { type: boolean }
+        createdBy: { type: string, format: uuid, nullable: true }
+        revokedBy: { type: string, format: uuid, nullable: true }
+        revokeReason: { type: string }
+        createdAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time, nullable: true }
+
+    LegalHoldEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/LegalHold' }
+        correlationId: { type: string }
+
+    LegalHoldListEnvelope:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/LegalHold' }
+        correlationId: { type: string }
+
+    RetentionEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          additionalProperties: { type: integer }
+        correlationId: { type: string }
+
+    RetentionInput:
+      type: object
+      required: [retentionDays]
+      properties:
+        retentionDays: { type: integer, minimum: 1 }
+
+    RetentionPolicy:
+      type: object
+      properties:
+        dataCategory: { type: string }
+        retentionDays: { type: integer }
+        updatedAt: { type: string, format: date-time }
+
+    RetentionPolicyEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/RetentionPolicy' }
+        correlationId: { type: string }
+
+    SupportTicketInput:
+      type: object
+      required: [subject, body, idempotencyKey]
+      properties:
+        subject: { type: string, minLength: 1 }
+        body: { type: string, minLength: 1 }
+        idempotencyKey: { type: string, minLength: 1 }
+
+    SupportReplyInput:
+      type: object
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1 }
+        internal: { type: boolean }
+
+    SupportTicket:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        requesterId: { type: string, format: uuid }
+        subject: { type: string }
+        state: { type: string }
+        idempotencyKey: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    SupportTicketEvent:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string }
+        body: { type: string }
+        fromState: { type: string }
+        toState: { type: string }
+        actorId: { type: string, format: uuid, nullable: true }
+        createdAt: { type: string, format: date-time }
+
+    SupportTicketEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/SupportTicket' }
+        correlationId: { type: string }
+
+    SupportTicketListEnvelope:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/SupportTicket' }
+        correlationId: { type: string }
+
+    SupportTicketDetailEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            ticket: { $ref: '#/components/schemas/SupportTicket' }
+            events:
+              type: array
+              items: { $ref: '#/components/schemas/SupportTicketEvent' }
+        correlationId: { type: string }
+
+    AbuseReportInput:
+      type: object
+      required: [targetType, targetId, reasonCode]
+      properties:
+        targetType: { type: string, enum: [post, member, event] }
+        targetId: { type: string, format: uuid }
+        reasonCode: { type: string, minLength: 1 }
+        note: { type: string }
+
+    AbuseTriageInput:
+      type: object
+      required: [to]
+      properties:
+        to: { type: string, enum: [triaged, actioned, dismissed] }
+        actionNote: { type: string }
+
+    AbuseReport:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        reporterId: { type: string, format: uuid }
+        targetType: { type: string }
+        targetId: { type: string, format: uuid }
+        reasonCode: { type: string }
+        note: { type: string }
+        state: { type: string }
+        actionNote: { type: string }
+        appealCount: { type: integer }
+        appealReason: { type: string }
+        appealedBy: { type: string, format: uuid, nullable: true }
+        appealedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    AbuseReportEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/AbuseReport' }
+        correlationId: { type: string }
+
+    AbuseReportListEnvelope:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/AbuseReport' }
+        correlationId: { type: string }
+
+    SecurityIncidentInput:
+      type: object
+      required: [title, severity]
+      properties:
+        tenantId: { type: string, format: uuid }
+        title: { type: string, minLength: 1 }
+        severity: { type: string, enum: [low, medium, high, critical] }
+        summary: { type: string }
+
+    SecurityIncident:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid, nullable: true }
+        title: { type: string }
+        severity: { type: string }
+        state: { type: string }
+        summary: { type: string }
+        accessReason: { type: string }
+        accessBy: { type: string, format: uuid, nullable: true }
+        accessedAt: { type: string, format: date-time, nullable: true }
+        createdBy: { type: string, format: uuid, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    SecurityIncidentEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/SecurityIncident' }
+        correlationId: { type: string }
+
+    SecurityIncidentListEnvelope:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/SecurityIncident' }
+        correlationId: { type: string }

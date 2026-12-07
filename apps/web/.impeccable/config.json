@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "promo/dexotic-promo/compositions/scene-ui-walkthrough.html"
+        ],
+        "createdAt": "2026-12-06T03:26:46.679Z",
+        "reason": "Agent verified: viewport frame #s3-window wraps full-bleed 16:9 screenshots; all overlaid text blocks have 40-64px inset"
+      },
+      {
+        "rule": "nested-cards",
+        "value": "*",
+        "files": [
+          "promo/dexotic-promo/compositions/scene-ui-walkthrough.html"
+        ],
+        "createdAt": "2026-12-06T03:26:46.700Z",
+        "reason": "User spec requires --surface window frame (radius 16, border --line) containing the 6 sector preset cards and dashboard UI widgets"
+      }
+    ]
+  }
+}

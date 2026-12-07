@@ -1,0 +1,903 @@
+openapi: 3.1.0
+info:
+  title: Dexotic LMS — WP15 integration and automation (provisional)
+  version: 0.0.15-wp15-provisional
+  description: >
+    Provisional contract fragment for scoped service credentials, webhook
+    endpoints and deliveries, CSV import/export jobs with preview then execute,
+    and opt-out aware automation rules with idempotent runs. It is not merged
+    into the canonical `contracts/openapi/v1.yaml`; every operation remains
+    `x-provisional: true` and no G0–G5 approval is implied. Secrets appear
+    once at creation and only hashes persist. Webhook payload PII is never
+    stored; only the payload hash is. SIAKAD scope is basic CSV mapping
+    (prodi/semester/nilai) only; no national PDDikti connector is claimed.
+    The client must not treat this document as authority.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: Integration
+    description: Scoped credentials, webhooks, deliveries and CSV jobs (FR-30).
+  - name: Automation
+    description: Template rules, preview, enable and idempotent runs (FR-31).
+
+paths:
+  # ---------------------------------------------------------------------------
+  # Credentials (FR-30)
+  # ---------------------------------------------------------------------------
+  /tenants/{tenantSlug}/integrations/credentials:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [Integration]
+      operationId: listIntegrationCredentials
+      summary: List scoped credentials without secret material
+      x-provisional: true
+      responses:
+        '200':
+          description: Credentials (hash metadata only).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntegrationCredentialListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    post:
+      tags: [Integration]
+      operationId: createIntegrationCredential
+      summary: Mint a scoped credential; the secret appears once
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IntegrationCredentialInput' }
+      responses:
+        '201':
+          description: Created credential with one-time secret.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntegrationCredentialEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/integrations/credentials/{credentialId}/revoke:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/CredentialId'
+    post:
+      tags: [Integration]
+      operationId: revokeIntegrationCredential
+      summary: Revoke a credential; verification fails closed afterwards
+      x-provisional: true
+      responses:
+        '200':
+          description: Revoked.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntegrationStateEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------------------
+  # Webhooks (FR-30)
+  # ---------------------------------------------------------------------------
+  /tenants/{tenantSlug}/integrations/webhooks:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [Integration]
+      operationId: listWebhookEndpoints
+      summary: List webhook endpoints without secret material
+      x-provisional: true
+      responses:
+        '200':
+          description: Endpoints.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntegrationEndpointListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    post:
+      tags: [Integration]
+      operationId: createWebhookEndpoint
+      summary: Register a webhook endpoint; the secret appears once
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IntegrationEndpointInput' }
+      responses:
+        '201':
+          description: Created endpoint with one-time secret.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntegrationEndpointEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/integrations/webhooks/{endpointId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/EndpointId'
+    put:
+      tags: [Integration]
+      operationId: updateWebhookEndpoint
+      summary: Change URL, event filter or status
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IntegrationEndpointInput' }
+      responses:
+        '200':
+          description: Updated endpoint.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntegrationEndpointEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/integrations/webhooks/{endpointId}/deliveries:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/EndpointId'
+    post:
+      tags: [Integration]
+      operationId: queueWebhookDelivery
+      summary: Queue one outbound delivery (payload hash only)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IntegrationDeliveryInput' }
+      responses:
+        '201':
+          description: Queued delivery.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntegrationDeliveryEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/integrations/webhooks/deliveries:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [Integration]
+      operationId: listWebhookDeliveries
+      summary: List deliveries, optionally filtered by endpoint
+      x-provisional: true
+      parameters:
+        - name: endpointId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Deliveries.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntegrationDeliveryListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /tenants/{tenantSlug}/integrations/webhooks/deliveries/{deliveryId}/attempts:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/DeliveryId'
+    post:
+      tags: [Integration]
+      operationId: recordDeliveryAttempt
+      summary: Record a worker delivery attempt (manual retry hook)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IntegrationAttemptInput' }
+      responses:
+        '200':
+          description: Updated delivery.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntegrationDeliveryEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------------------
+  # CSV jobs (FR-30)
+  # ---------------------------------------------------------------------------
+  /tenants/{tenantSlug}/integrations/csv-jobs:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [Integration]
+      operationId: listCSVJobs
+      summary: List CSV import/export jobs newest first
+      x-provisional: true
+      responses:
+        '200':
+          description: Jobs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntegrationJobListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    post:
+      tags: [Integration]
+      operationId: createCSVJob
+      summary: Create an import/export job draft with mapping
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IntegrationJobInput' }
+      responses:
+        '201':
+          description: Created job.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntegrationJobEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/integrations/csv-jobs/{jobId}/preview:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/JobId'
+    post:
+      tags: [Integration]
+      operationId: previewCSVJob
+      summary: Validate rows without writing; partial errors stay per row
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IntegrationPreviewInput' }
+      responses:
+        '200':
+          description: Previewed job.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntegrationJobEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/integrations/csv-jobs/{jobId}/execute:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/JobId'
+    post:
+      tags: [Integration]
+      operationId: executeCSVJob
+      summary: Apply previewed valid rows through the owning module sink
+      x-provisional: true
+      responses:
+        '200':
+          description: Executed job.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntegrationJobEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /tenants/{tenantSlug}/integrations/csv-jobs/{jobId}/rows:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/JobId'
+    get:
+      tags: [Integration]
+      operationId: listCSVJobRows
+      summary: List per-row preview/apply results
+      x-provisional: true
+      responses:
+        '200':
+          description: Rows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntegrationRowListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------------------
+  # Automation (FR-31)
+  # ---------------------------------------------------------------------------
+  /tenants/{tenantSlug}/automations/rules:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [Automation]
+      operationId: listAutomationRules
+      summary: List automation rules
+      x-provisional: true
+      responses:
+        '200':
+          description: Rules.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutomationRuleListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    post:
+      tags: [Automation]
+      operationId: createAutomationRule
+      summary: Create a disabled-by-default template rule
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AutomationRuleInput' }
+      responses:
+        '201':
+          description: Created rule.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutomationRuleEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/automations/rules/{ruleId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/RuleId'
+    put:
+      tags: [Automation]
+      operationId: updateAutomationRule
+      summary: Change template, trigger, filter or action
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AutomationRuleInput' }
+      responses:
+        '200':
+          description: Updated rule.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutomationRuleEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/automations/rules/{ruleId}/preview:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/RuleId'
+    post:
+      tags: [Automation]
+      operationId: previewAutomationRule
+      summary: Estimate recipients before enable; never enables
+      x-provisional: true
+      responses:
+        '200':
+          description: Preview.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutomationPreviewEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/automations/rules/{ruleId}/enable:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/RuleId'
+    post:
+      tags: [Automation]
+      operationId: enableAutomationRule
+      summary: Enable a rule explicitly after preview
+      x-provisional: true
+      responses:
+        '200':
+          description: Enabled rule.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutomationRuleEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/automations/rules/{ruleId}/disable:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/RuleId'
+    post:
+      tags: [Automation]
+      operationId: disableAutomationRule
+      summary: Disable a rule
+      x-provisional: true
+      responses:
+        '200':
+          description: Disabled rule.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutomationRuleEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/automations/rules/{ruleId}/runs:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/RuleId'
+    get:
+      tags: [Automation]
+      operationId: listAutomationRuns
+      summary: List executions for a rule, newest first
+      x-provisional: true
+      responses:
+        '200':
+          description: Runs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutomationRunListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Automation]
+      operationId: recordAutomationRun
+      summary: Record one execution for an event (idempotent)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AutomationRunInput' }
+      responses:
+        '201':
+          description: Recorded run.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutomationRunEnvelope' }
+        '200':
+          description: Duplicate event; existing run returned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AutomationRunEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+
+  parameters:
+    TenantSlug:
+      name: tenantSlug
+      in: path
+      required: true
+      schema: { type: string }
+    CredentialId:
+      name: credentialId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    EndpointId:
+      name: endpointId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    DeliveryId:
+      name: deliveryId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    JobId:
+      name: jobId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    RuleId:
+      name: ruleId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Validation:
+      description: Invalid input.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Denied:
+      description: Not permitted for the verified role or scope.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    NotFound:
+      description: Resource not found in the verified tenant.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Conflict:
+      description: The resource state does not allow this change.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Unavailable:
+      description: The required resolver or sink adapter is not configured (fail closed).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  schemas:
+    ErrorBody:
+      type: object
+      properties:
+        code: { type: string }
+        message: { type: string }
+
+    ErrorEnvelope:
+      type: object
+      properties:
+        error: { $ref: '#/components/schemas/ErrorBody' }
+        correlationId: { type: string }
+
+    Scope:
+      type: object
+      properties:
+        tenantName: { type: string }
+        slug: { type: string }
+        preset: { type: string }
+        lifecycle: { type: string }
+        role: { type: string }
+
+    IntegrationCredentialInput:
+      type: object
+      required: [name, scopes, idempotencyKey]
+      properties:
+        name: { type: string, minLength: 1 }
+        scopes:
+          type: array
+          items: { type: string, enum: [import:learning, export:report, webhook:manage, automation:manage] }
+        idempotencyKey: { type: string, minLength: 1 }
+
+    IntegrationCredential:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        scopes:
+          type: array
+          items: { type: string }
+        revoked: { type: boolean }
+        idempotencyKey: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    IntegrationCredentialEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            credential: { $ref: '#/components/schemas/IntegrationCredential' }
+            secret: { type: string, description: One-time plaintext; never persisted }
+        correlationId: { type: string }
+
+    IntegrationCredentialListEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            credentials:
+              type: array
+              items: { $ref: '#/components/schemas/IntegrationCredential' }
+        correlationId: { type: string }
+
+    IntegrationStateEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            status: { type: string }
+        correlationId: { type: string }
+
+    IntegrationEndpointInput:
+      type: object
+      required: [name, url, idempotencyKey]
+      properties:
+        name: { type: string, minLength: 1 }
+        url: { type: string, format: uri }
+        events:
+          type: array
+          items: { type: string }
+        status: { type: string, enum: [active, disabled] }
+        idempotencyKey: { type: string, minLength: 1 }
+
+    IntegrationEndpoint:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        url: { type: string }
+        events:
+          type: array
+          items: { type: string }
+        status: { type: string }
+        idempotencyKey: { type: string }
+        updatedAt: { type: string, format: date-time }
+
+    IntegrationEndpointEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            endpoint: { $ref: '#/components/schemas/IntegrationEndpoint' }
+            secret: { type: string, description: One-time plaintext; never persisted }
+        correlationId: { type: string }
+
+    IntegrationEndpointListEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            endpoints:
+              type: array
+              items: { $ref: '#/components/schemas/IntegrationEndpoint' }
+        correlationId: { type: string }
+
+    IntegrationDeliveryInput:
+      type: object
+      required: [eventId]
+      properties:
+        eventId: { type: string, minLength: 1 }
+        eventType: { type: string }
+        payload:
+          type: object
+          additionalProperties: true
+          description: Hashed, never stored raw
+
+    IntegrationAttemptInput:
+      type: object
+      required: [success]
+      properties:
+        success: { type: boolean }
+        error: { type: string }
+
+    IntegrationDelivery:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        endpointId: { type: string, format: uuid }
+        eventId: { type: string }
+        eventType: { type: string }
+        status: { type: string, enum: [pending, delivered, failed] }
+        attempt: { type: integer }
+        nextRetryAt: { type: string, format: date-time }
+        lastError: { type: string }
+        idempotencyKey: { type: string }
+        updatedAt: { type: string, format: date-time }
+
+    IntegrationDeliveryEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            delivery: { $ref: '#/components/schemas/IntegrationDelivery' }
+        correlationId: { type: string }
+
+    IntegrationDeliveryListEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            deliveries:
+              type: array
+              items: { $ref: '#/components/schemas/IntegrationDelivery' }
+        correlationId: { type: string }
+
+    IntegrationJobInput:
+      type: object
+      required: [kind, entity, idempotencyKey]
+      properties:
+        kind: { type: string, enum: [import, export] }
+        entity: { type: string, enum: [users, enrollments, siakad_grades] }
+        mapping:
+          type: object
+          additionalProperties: { type: string }
+        idempotencyKey: { type: string, minLength: 1 }
+
+    IntegrationJob:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string }
+        entity: { type: string }
+        state: { type: string, enum: [draft, previewed, executing, completed, failed] }
+        totalRows: { type: integer }
+        validRows: { type: integer }
+        invalidRows: { type: integer }
+        appliedRows: { type: integer }
+        error: { type: string }
+        idempotencyKey: { type: string }
+        updatedAt: { type: string, format: date-time }
+
+    IntegrationJobEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            job: { $ref: '#/components/schemas/IntegrationJob' }
+        correlationId: { type: string }
+
+    IntegrationJobListEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            jobs:
+              type: array
+              items: { $ref: '#/components/schemas/IntegrationJob' }
+        correlationId: { type: string }
+
+    IntegrationPreviewInput:
+      type: object
+      required: [rows]
+      properties:
+        rows:
+          type: array
+          items:
+            type: object
+            additionalProperties: { type: string }
+
+    IntegrationRow:
+      type: object
+      properties:
+        rowNo: { type: integer }
+        status: { type: string }
+        error: { type: string }
+        data:
+          type: object
+          additionalProperties: { type: string }
+
+    IntegrationRowListEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            rows:
+              type: array
+              items: { $ref: '#/components/schemas/IntegrationRow' }
+        correlationId: { type: string }
+
+    AutomationRuleInput:
+      type: object
+      required: [template, triggerEvent, action, idempotencyKey]
+      properties:
+        template:
+          type: string
+          enum: [enrollment_reminder, due_date_reminder, completion_notice, certificate_delivery]
+        name: { type: string }
+        triggerEvent: { type: string, minLength: 1 }
+        filter:
+          type: object
+          additionalProperties: { type: string }
+        action: { type: string, minLength: 1 }
+        respectOptOut: { type: boolean }
+        idempotencyKey: { type: string, minLength: 1 }
+
+    AutomationRule:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        template: { type: string }
+        name: { type: string }
+        triggerEvent: { type: string }
+        filter:
+          type: object
+          additionalProperties: { type: string }
+        action: { type: string }
+        enabled: { type: boolean }
+        respectOptOut: { type: boolean }
+        updatedAt: { type: string, format: date-time }
+
+    AutomationRuleEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            rule: { $ref: '#/components/schemas/AutomationRule' }
+        correlationId: { type: string }
+
+    AutomationRuleListEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            rules:
+              type: array
+              items: { $ref: '#/components/schemas/AutomationRule' }
+        correlationId: { type: string }
+
+    AutomationPreviewEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            preview:
+              type: object
+              properties:
+                template: { type: string }
+                triggerEvent: { type: string }
+                estimatedCount: { type: integer }
+                resolved: { type: boolean }
+                note: { type: string }
+        correlationId: { type: string }
+
+    AutomationRunInput:
+      type: object
+      required: [eventId]
+      properties:
+        eventId: { type: string, minLength: 1 }
+        recipient: { type: string }
+        optedOut: { type: boolean }
+
+    AutomationRun:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        ruleId: { type: string, format: uuid }
+        eventId: { type: string }
+        status: { type: string, enum: [delivered, skipped_opt_out, skipped_disabled, failed] }
+        detail: { type: string }
+        createdAt: { type: string, format: date-time }
+
+    AutomationRunEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            run: { $ref: '#/components/schemas/AutomationRun' }
+            duplicate: { type: boolean }
+        correlationId: { type: string }
+
+    AutomationRunListEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            runs:
+              type: array
+              items: { $ref: '#/components/schemas/AutomationRun' }
+        correlationId: { type: string }

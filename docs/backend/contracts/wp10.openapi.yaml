@@ -1,0 +1,1552 @@
+openapi: 3.1.0
+info:
+  title: Dexotic LMS — WP10 school and higher education (provisional)
+  version: 0.0.10-wp10-provisional
+  description: >
+    Provisional contract fragment for the school and higher-education sectors.
+    It is not merged into the canonical `contracts/openapi/v1.yaml`; every
+    operation remains `x-provisional: true` and no G0–G5 approval is implied.
+    Business rules (tenant scope, roles, term lifecycle, report-card freeze,
+    guardian consent, SKS limits, KRS approval) are enforced server-side in Go.
+    Tuition and live-session operations fail closed with 503 until the WP07 and
+    WP08 adapters exist; the client must not treat this document as authority.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: School
+    description: K-12 academic years, terms, classes, attendance, reports, guardians.
+  - name: HigherEducation
+    description: Programs, curriculum, semesters, KRS, KHS and transcripts.
+
+paths:
+  # ---------------------------------------------------------------------------
+  # School
+  # ---------------------------------------------------------------------------
+  /tenants/{tenantSlug}/school/academic:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [School]
+      operationId: getSchoolAcademic
+      summary: Read academic years, terms and classes
+      x-provisional: true
+      responses:
+        '200':
+          description: Scoped academic workspace.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SchoolAcademicEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /tenants/{tenantSlug}/school/academic-years:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [School]
+      operationId: createAcademicYear
+      summary: Create a draft academic year (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AcademicYearInput' }
+      responses:
+        '201':
+          description: Created year.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AcademicYearEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/school/academic-years/{yearId}/transition:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/YearId'
+    post:
+      tags: [School]
+      operationId: transitionAcademicYear
+      summary: Move an academic year between lifecycle states
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransitionInput' }
+      responses:
+        '200':
+          description: Updated year.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AcademicYearEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/school/terms:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [School]
+      operationId: createTerm
+      summary: Create a term in an academic year (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TermInput' }
+      responses:
+        '201':
+          description: Created term.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TermEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/school/terms/{termId}/transition:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/TermId'
+    post:
+      tags: [School]
+      operationId: transitionTerm
+      summary: Open, close or reopen a term; reopening requires a reason
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransitionInput' }
+      responses:
+        '200':
+          description: Updated term.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TermEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/school/classes:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [School]
+      operationId: createSchoolClass
+      summary: Create a class for a term (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SchoolClassInput' }
+      responses:
+        '201':
+          description: Created class.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SchoolClassEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/school/classes/{classId}/roster:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/ClassId'
+    get:
+      tags: [School]
+      operationId: getClassRoster
+      summary: Read the class roster
+      x-provisional: true
+      responses:
+        '200':
+          description: Class and members.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RosterEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [School]
+      operationId: addRosterMember
+      summary: Enrol a learner or teacher in a class (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RosterMemberInput' }
+      responses:
+        '201':
+          description: Membership created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StateEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/school/classes/{classId}/attendance:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/ClassId'
+      - name: date
+        in: query
+        required: false
+        schema: { type: string, format: date }
+    get:
+      tags: [School]
+      operationId: getClassAttendance
+      summary: Read one day's attendance with a server-computed summary
+      x-provisional: true
+      responses:
+        '200':
+          description: Attendance view.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttendanceEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/school/attendance:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [School]
+      operationId: recordAttendance
+      summary: Record or correct attendance (teacher/admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AttendanceInput' }
+      responses:
+        '200':
+          description: Stored record.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AttendanceRecordEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/school/terms/{termId}/report-cards:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/TermId'
+    get:
+      tags: [School]
+      operationId: listReportCards
+      summary: Compute report cards from released results and attendance
+      x-provisional: true
+      responses:
+        '200':
+          description: Report cards for the term.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportCardsEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/school/terms/{termId}/report-cards/{learnerId}/publish:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/TermId'
+      - $ref: '#/components/parameters/LearnerId'
+    post:
+      tags: [School]
+      operationId: publishReportCard
+      summary: Freeze and publish one learner's report card (admin)
+      x-provisional: true
+      responses:
+        '200':
+          description: Published card with a bumped revision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportCardEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/school/promotions:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [School]
+      operationId: promoteClass
+      summary: Promote, retain or graduate a class
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PromotionInput' }
+      responses:
+        '200':
+          description: Promotion result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PromotionEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/school/guardians:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [School]
+      operationId: listGuardians
+      summary: List verified guardian relationships
+      x-provisional: true
+      responses:
+        '200':
+          description: Guardian list and consent policy.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GuardiansEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+    post:
+      tags: [School]
+      operationId: addGuardian
+      summary: Link a guardian to a learner (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GuardianInput' }
+      responses:
+        '201':
+          description: Pending relationship.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GuardianEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/school/guardians/{guardianId}/verify:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/GuardianId'
+    post:
+      tags: [School]
+      operationId: verifyGuardian
+      summary: Verify a guardian relationship (admin)
+      x-provisional: true
+      responses:
+        '200':
+          description: Verified relationship.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StateEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/school/guardians/{guardianId}/consent:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/GuardianId'
+    post:
+      tags: [School]
+      operationId: setGuardianConsent
+      summary: Record a guardian consent decision
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConsentInput' }
+      responses:
+        '200':
+          description: Consent state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StateEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/school/guardians/{guardianId}/revoke:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/GuardianId'
+    post:
+      tags: [School]
+      operationId: revokeGuardian
+      summary: Revoke a guardian relationship with a reason
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RevokeInput' }
+      responses:
+        '200':
+          description: Revoked relationship.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StateEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/school/guardian-portal:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [School]
+      operationId: getGuardianPortal
+      summary: Read a guardian's own children only
+      x-provisional: true
+      responses:
+        '200':
+          description: Children, results and tuition readiness.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GuardianPortalEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/school/tuition:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - name: learnerId
+        in: query
+        required: false
+        schema: { type: string, format: uuid }
+    get:
+      tags: [School]
+      operationId: getTuition
+      summary: Read tuition invoices (fails closed without the commerce adapter)
+      x-provisional: true
+      responses:
+        '200':
+          description: Invoice list; providerReady=false until WP07 is wired.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TuitionEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /tenants/{tenantSlug}/school/tuition/invoices:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [School]
+      operationId: createTuitionInvoice
+      summary: Create a tuition invoice (fails closed without the commerce adapter)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TuitionInvoiceInput' }
+      responses:
+        '201':
+          description: Invoice reference.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceRefEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /tenants/{tenantSlug}/school/live-sessions:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [School]
+      operationId: scheduleSchoolLiveSession
+      summary: Schedule a live class session (fails closed without the WP08 adapter)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LiveSessionInput' }
+      responses:
+        '201':
+          description: Session reference.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LiveRefEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  # ---------------------------------------------------------------------------
+  # Higher education
+  # ---------------------------------------------------------------------------
+  /tenants/{tenantSlug}/higher-education/academic:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [HigherEducation]
+      operationId: getHigherEdAcademic
+      summary: Read programs and semesters
+      x-provisional: true
+      responses:
+        '200':
+          description: Scoped academic workspace.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HigherEdAcademicEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /tenants/{tenantSlug}/higher-education/programs:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [HigherEducation]
+      operationId: createProgram
+      summary: Create a study program (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProgramInput' }
+      responses:
+        '201':
+          description: Created program.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProgramEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/higher-education/programs/{programId}/curriculum:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/ProgramId'
+    get:
+      tags: [HigherEducation]
+      operationId: getCurriculum
+      summary: Read a program's curriculum
+      x-provisional: true
+      responses:
+        '200':
+          description: Program and curriculum rows.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CurriculumEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [HigherEducation]
+      operationId: addCurriculumCourse
+      summary: Add a curriculum course with its SKS (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CurriculumCourseInput' }
+      responses:
+        '201':
+          description: Added course.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CurriculumCourseEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/higher-education/semesters:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [HigherEducation]
+      operationId: createSemester
+      summary: Create a semester with a configured SKS ceiling (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SemesterInput' }
+      responses:
+        '201':
+          description: Created semester.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SemesterEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/higher-education/semesters/{semesterId}/transition:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/SemesterId'
+    post:
+      tags: [HigherEducation]
+      operationId: transitionSemester
+      summary: Open, close or reopen a semester
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransitionInput' }
+      responses:
+        '200':
+          description: Updated semester.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SemesterEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/higher-education/semesters/{semesterId}/offerings:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/SemesterId'
+    get:
+      tags: [HigherEducation]
+      operationId: listOfferings
+      summary: List semester course offerings
+      x-provisional: true
+      responses:
+        '200':
+          description: Offerings for the semester.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OfferingsEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+    post:
+      tags: [HigherEducation]
+      operationId: createOffering
+      summary: Open a course offering; inherits curriculum SKS (admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OfferingInput' }
+      responses:
+        '201':
+          description: Created offering.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OfferingEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+
+  /tenants/{tenantSlug}/higher-education/krs:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [HigherEducation]
+      operationId: saveKRS
+      summary: Save and submit a study plan; the SKS ceiling is server-enforced
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KRSInput' }
+      responses:
+        '201':
+          description: Submitted plan.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KRSEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/higher-education/semesters/{semesterId}/krs:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/SemesterId'
+    get:
+      tags: [HigherEducation]
+      operationId: getMyKRS
+      summary: Read the caller's study plan for a semester
+      x-provisional: true
+      responses:
+        '200':
+          description: The learner's plan.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KRSEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/higher-education/krs/{krsId}/decision:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/KRSId'
+    post:
+      tags: [HigherEducation]
+      operationId: decideKRS
+      summary: Approve or reject a submitted study plan (teacher/admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KRSDecisionInput' }
+      responses:
+        '200':
+          description: Decided plan.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KRSEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/higher-education/semesters/{semesterId}/khs:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - $ref: '#/components/parameters/SemesterId'
+      - name: learnerId
+        in: query
+        required: false
+        schema: { type: string, format: uuid }
+    get:
+      tags: [HigherEducation]
+      operationId: getKHS
+      summary: Read a semester result sheet; missing scores stay null
+      x-provisional: true
+      responses:
+        '200':
+          description: Semester result sheet.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KHSEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/higher-education/transcript:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - name: programId
+        in: query
+        required: true
+        schema: { type: string, format: uuid }
+      - name: learnerId
+        in: query
+        required: true
+        schema: { type: string, format: uuid }
+      - name: format
+        in: query
+        required: false
+        schema: { type: string, enum: [json, csv], default: json }
+    get:
+      tags: [HigherEducation]
+      operationId: getTranscript
+      summary: Read or export a transcript; csv returns text/csv
+      x-provisional: true
+      responses:
+        '200':
+          description: Transcript rows, or a CSV attachment when format=csv.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TranscriptEnvelope' }
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+
+  parameters:
+    TenantSlug:
+      name: tenantSlug
+      in: path
+      required: true
+      schema: { type: string }
+    YearId:
+      name: yearId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    TermId:
+      name: termId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ClassId:
+      name: classId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    LearnerId:
+      name: learnerId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    GuardianId:
+      name: guardianId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ProgramId:
+      name: programId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    SemesterId:
+      name: semesterId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    KRSId:
+      name: krsId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Validation:
+      description: Invalid input.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Denied:
+      description: Not permitted for the verified role or scope.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    NotFound:
+      description: Resource not found in the verified tenant.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Conflict:
+      description: The resource state does not allow this change.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Unavailable:
+      description: The required provider adapter is not configured (fail closed).
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  schemas:
+    Scope:
+      type: object
+      properties:
+        tenantName: { type: string }
+        slug: { type: string }
+        preset: { type: string }
+        lifecycle: { type: string }
+        role: { type: string }
+
+    GradeBand:
+      type: object
+      required: [min, label]
+      properties:
+        min: { type: integer, minimum: 0, maximum: 100 }
+        label: { type: string }
+
+    AcademicYear:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        startsAt: { type: string, format: date }
+        endsAt: { type: string, format: date }
+        state: { type: string }
+        gradingScale:
+          type: array
+          items: { $ref: '#/components/schemas/GradeBand' }
+
+    Term:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        academicYearId: { type: string, format: uuid }
+        name: { type: string }
+        sequence: { type: integer }
+        startsAt: { type: string, format: date }
+        endsAt: { type: string, format: date }
+        state: { type: string }
+        gradingScale:
+          type: array
+          items: { $ref: '#/components/schemas/GradeBand' }
+
+    SchoolClass:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        termId: { type: string, format: uuid }
+        name: { type: string }
+        homeroomTeacherId: { type: string, format: uuid }
+        homeroomTeacher: { type: string }
+        room: { type: string }
+        capacity: { type: integer }
+        learnerCount: { type: integer }
+        subjects:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              courseId: { type: string, format: uuid }
+
+    RosterMember:
+      type: object
+      properties:
+        userId: { type: string, format: uuid }
+        displayName: { type: string }
+        email: { type: string }
+        role: { type: string }
+        state: { type: string }
+
+    AttendanceSummary:
+      type: object
+      properties:
+        present: { type: integer }
+        absent: { type: integer }
+        late: { type: integer }
+        excused: { type: integer }
+        total: { type: integer }
+
+    AttendanceRecord:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        classId: { type: string, format: uuid }
+        learnerUserId: { type: string, format: uuid }
+        learnerName: { type: string }
+        sessionDate: { type: string, format: date }
+        state: { type: string }
+        source: { type: string }
+        minutes: { type: integer }
+        correctionReason: { type: string }
+
+    ReportSubject:
+      type: object
+      properties:
+        subject: { type: string }
+        courseId: { type: string, format: uuid }
+        scorePercent: { type: integer, nullable: true }
+        grade: { type: string }
+
+    ReportCard:
+      type: object
+      properties:
+        learnerId: { type: string, format: uuid }
+        learnerName: { type: string }
+        class: { type: string }
+        state: { type: string }
+        revision: { type: integer }
+        subjects:
+          type: array
+          items: { $ref: '#/components/schemas/ReportSubject' }
+        attendance: { $ref: '#/components/schemas/AttendanceSummary' }
+        average: { type: integer, nullable: true }
+        publishedAt: { type: string, format: date-time }
+        computedAt: { type: string, format: date-time }
+
+    Guardian:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        guardianUserId: { type: string, format: uuid }
+        guardianName: { type: string }
+        learnerUserId: { type: string, format: uuid }
+        learnerName: { type: string }
+        relationship: { type: string }
+        state: { type: string }
+        consentState: { type: string }
+        consentPolicy: { type: string }
+        verifiedAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+
+    AcademicYearInput:
+      type: object
+      required: [name, startsAt, endsAt]
+      properties:
+        name: { type: string, minLength: 1 }
+        startsAt: { type: string, description: YYYY-MM-DD or RFC3339 }
+        endsAt: { type: string }
+        gradingScale:
+          type: array
+          items: { $ref: '#/components/schemas/GradeBand' }
+
+    TermInput:
+      type: object
+      required: [academicYearId, name, sequence, startsAt, endsAt]
+      properties:
+        academicYearId: { type: string, format: uuid }
+        name: { type: string, minLength: 1 }
+        sequence: { type: integer, minimum: 1 }
+        startsAt: { type: string }
+        endsAt: { type: string }
+        gradingScale:
+          type: array
+          items: { $ref: '#/components/schemas/GradeBand' }
+
+    SchoolClassInput:
+      type: object
+      required: [termId, name]
+      properties:
+        branchId: { type: string, format: uuid }
+        termId: { type: string, format: uuid }
+        name: { type: string, minLength: 1 }
+        homeroomTeacherId: { type: string, format: uuid }
+        room: { type: string }
+        capacity: { type: integer, minimum: 0 }
+        subjects:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              courseId: { type: string, format: uuid }
+
+    RosterMemberInput:
+      type: object
+      required: [userId, role]
+      properties:
+        userId: { type: string, format: uuid }
+        role: { type: string, enum: [learner, teacher] }
+
+    AttendanceInput:
+      type: object
+      required: [classId, learnerUserId, sessionDate, state]
+      properties:
+        classId: { type: string, format: uuid }
+        learnerUserId: { type: string, format: uuid }
+        sessionDate: { type: string }
+        state: { type: string, enum: [present, absent, late, excused] }
+        source: { type: string }
+        minutes: { type: integer, minimum: 0 }
+        correctionReason: { type: string }
+
+    TransitionInput:
+      type: object
+      required: [to]
+      properties:
+        to: { type: string }
+        reason: { type: string, description: Required to reopen a closed term }
+
+    PromotionInput:
+      type: object
+      required: [fromClassId, toTermId, state]
+      properties:
+        fromClassId: { type: string, format: uuid }
+        toTermId: { type: string, format: uuid }
+        toClassId: { type: string, format: uuid }
+        state: { type: string, enum: [promoted, retained, graduated] }
+        reason: { type: string }
+
+    GuardianInput:
+      type: object
+      required: [guardianUserId, learnerUserId, relationship]
+      properties:
+        guardianUserId: { type: string, format: uuid }
+        learnerUserId: { type: string, format: uuid }
+        relationship: { type: string }
+
+    ConsentInput:
+      type: object
+      required: [granted]
+      properties:
+        granted: { type: boolean }
+
+    RevokeInput:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1 }
+
+    TuitionInvoiceInput:
+      type: object
+      required: [learnerUserId, period, kind]
+      properties:
+        learnerUserId: { type: string, format: uuid }
+        period: { type: string }
+        kind: { type: string }
+        description: { type: string }
+        dueAt: { type: string }
+
+    LiveSessionInput:
+      type: object
+      required: [classId, title, startsAt, endsAt]
+      properties:
+        classId: { type: string, format: uuid }
+        title: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+
+    ProgramInput:
+      type: object
+      required: [code, name, degreeLevel]
+      properties:
+        branchId: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        degreeLevel: { type: string }
+        totalCredits: { type: integer, minimum: 0 }
+        semesterCount: { type: integer, minimum: 1 }
+
+    CurriculumCourseInput:
+      type: object
+      required: [code, title, sks]
+      properties:
+        code: { type: string }
+        title: { type: string }
+        sks: { type: integer, minimum: 1 }
+        semesterIndex: { type: integer, minimum: 1 }
+        prerequisite: { type: string }
+        required: { type: boolean }
+
+    SemesterInput:
+      type: object
+      required: [programId, code, name, startsAt, endsAt, maxSks]
+      properties:
+        programId: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        startsAt: { type: string }
+        endsAt: { type: string }
+        maxSks: { type: integer, minimum: 1 }
+        gradingScale:
+          type: array
+          items: { $ref: '#/components/schemas/GradeBand' }
+
+    OfferingInput:
+      type: object
+      properties:
+        curriculumCourseId: { type: string, format: uuid }
+        courseId: { type: string, format: uuid }
+        code: { type: string }
+        title: { type: string }
+        sks: { type: integer, minimum: 1 }
+        lecturerUserId: { type: string, format: uuid }
+        capacity: { type: integer, minimum: 0 }
+
+    KRSInput:
+      type: object
+      required: [semesterId, offeringIds]
+      properties:
+        semesterId: { type: string, format: uuid }
+        learnerUserId: { type: string, format: uuid }
+        offeringIds:
+          type: array
+          items: { type: string, format: uuid }
+        note: { type: string }
+
+    KRSDecisionInput:
+      type: object
+      required: [approve]
+      properties:
+        approve: { type: boolean }
+        reason: { type: string }
+
+    Program:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        branchId: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        degreeLevel: { type: string }
+        totalCredits: { type: integer }
+        semesterCount: { type: integer }
+        state: { type: string }
+
+    CurriculumCourse:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        programId: { type: string, format: uuid }
+        code: { type: string }
+        title: { type: string }
+        sks: { type: integer }
+        semesterIndex: { type: integer }
+        prerequisite: { type: string }
+        required: { type: boolean }
+
+    Semester:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        programId: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        startsAt: { type: string, format: date }
+        endsAt: { type: string, format: date }
+        maxSks: { type: integer }
+        gradingScale:
+          type: array
+          items: { $ref: '#/components/schemas/GradeBand' }
+        state: { type: string }
+        reopenedReason: { type: string }
+
+    Offering:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        semesterId: { type: string, format: uuid }
+        programId: { type: string, format: uuid }
+        curriculumCourseId: { type: string, format: uuid }
+        courseId: { type: string, format: uuid }
+        code: { type: string }
+        title: { type: string }
+        sks: { type: integer }
+        lecturerUserId: { type: string, format: uuid }
+        capacity: { type: integer }
+        state: { type: string }
+
+    KRS:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        semesterId: { type: string, format: uuid }
+        learnerId: { type: string, format: uuid }
+        learnerName: { type: string }
+        state: { type: string }
+        totalSks: { type: integer }
+        note: { type: string }
+        decisionReason: { type: string }
+        decidedAt: { type: string, format: date-time }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              offeringId: { type: string, format: uuid }
+              sks: { type: integer }
+
+    SemesterResult:
+      type: object
+      properties:
+        offeringId: { type: string, format: uuid }
+        code: { type: string }
+        title: { type: string }
+        sks: { type: integer }
+        scorePercent: { type: integer, nullable: true }
+        grade: { type: string }
+
+    KHS:
+      type: object
+      properties:
+        semester: { $ref: '#/components/schemas/Semester' }
+        learnerId: { type: string, format: uuid }
+        learnerName: { type: string }
+        state: { type: string }
+        totalSks: { type: integer }
+        measured: { type: integer }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/SemesterResult' }
+
+    Transcript:
+      type: object
+      properties:
+        learnerId: { type: string, format: uuid }
+        learnerName: { type: string }
+        programCode: { type: string }
+        programName: { type: string }
+        rows:
+          type: array
+          items:
+            type: object
+            properties:
+              semesterCode: { type: string }
+              semesterName: { type: string }
+              totalSks: { type: integer }
+              results:
+                type: array
+                items: { $ref: '#/components/schemas/SemesterResult' }
+
+    ErrorBody:
+      type: object
+      properties:
+        code: { type: string }
+        message: { type: string }
+
+    ErrorEnvelope:
+      type: object
+      properties:
+        error: { $ref: '#/components/schemas/ErrorBody' }
+        correlationId: { type: string }
+
+    StateEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          additionalProperties: { type: string }
+        correlationId: { type: string }
+
+    SchoolAcademicEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            years:
+              type: array
+              items: { $ref: '#/components/schemas/AcademicYear' }
+            terms:
+              type: array
+              items: { $ref: '#/components/schemas/Term' }
+            classes:
+              type: array
+              items: { $ref: '#/components/schemas/SchoolClass' }
+        correlationId: { type: string }
+
+    AcademicYearEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/AcademicYear' }
+        correlationId: { type: string }
+
+    TermEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Term' }
+        correlationId: { type: string }
+
+    SchoolClassEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/SchoolClass' }
+        correlationId: { type: string }
+
+    RosterEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            class: { $ref: '#/components/schemas/SchoolClass' }
+            members:
+              type: array
+              items: { $ref: '#/components/schemas/RosterMember' }
+        correlationId: { type: string }
+
+    AttendanceEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            class: { $ref: '#/components/schemas/SchoolClass' }
+            date: { type: string, format: date }
+            records:
+              type: array
+              items: { $ref: '#/components/schemas/AttendanceRecord' }
+            roster:
+              type: array
+              items: { $ref: '#/components/schemas/RosterMember' }
+            summary: { $ref: '#/components/schemas/AttendanceSummary' }
+        correlationId: { type: string }
+
+    AttendanceRecordEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/AttendanceRecord' }
+        correlationId: { type: string }
+
+    ReportCardsEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            term: { $ref: '#/components/schemas/Term' }
+            cards:
+              type: array
+              items: { $ref: '#/components/schemas/ReportCard' }
+        correlationId: { type: string }
+
+    ReportCardEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/ReportCard' }
+        correlationId: { type: string }
+
+    PromotionEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            promoted: { type: integer }
+            state: { type: string }
+        correlationId: { type: string }
+
+    GuardiansEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            policy: { type: string }
+            guardians:
+              type: array
+              items: { $ref: '#/components/schemas/Guardian' }
+        correlationId: { type: string }
+
+    GuardianEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Guardian' }
+        correlationId: { type: string }
+
+    GuardianPortalEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            policy: { type: string }
+            children:
+              type: array
+              items:
+                type: object
+                properties:
+                  learnerId: { type: string, format: uuid }
+                  learnerName: { type: string }
+                  class: { type: string }
+                  term: { type: string }
+                  attendance: { $ref: '#/components/schemas/AttendanceSummary' }
+                  results:
+                    type: array
+                    items: { $ref: '#/components/schemas/ReportSubject' }
+                  consent: { type: string }
+            tuitionReady: { type: boolean }
+            tuitionState: { type: string }
+            outstandingMinor: { type: integer, format: int64 }
+            currency: { type: string }
+        correlationId: { type: string }
+
+    TuitionEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            providerReady: { type: boolean }
+            invoices:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  period: { type: string }
+                  kind: { type: string }
+                  state: { type: string }
+                  amountMinor: { type: integer, format: int64 }
+                  currency: { type: string }
+                  dueAt: { type: string, format: date-time }
+        correlationId: { type: string }
+
+    InvoiceRefEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            id: { type: string }
+            state: { type: string }
+        correlationId: { type: string }
+
+    LiveRefEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            id: { type: string }
+            status: { type: string }
+        correlationId: { type: string }
+
+    HigherEdAcademicEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            scope: { $ref: '#/components/schemas/Scope' }
+            programs:
+              type: array
+              items: { $ref: '#/components/schemas/Program' }
+            semesters:
+              type: array
+              items: { $ref: '#/components/schemas/Semester' }
+        correlationId: { type: string }
+
+    ProgramEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Program' }
+        correlationId: { type: string }
+
+    CurriculumEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            program: { $ref: '#/components/schemas/Program' }
+            curriculums:
+              type: array
+              items: { $ref: '#/components/schemas/CurriculumCourse' }
+        correlationId: { type: string }
+
+    CurriculumCourseEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/CurriculumCourse' }
+        correlationId: { type: string }
+
+    SemesterEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Semester' }
+        correlationId: { type: string }
+
+    OfferingsEnvelope:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            semesterId: { type: string, format: uuid }
+            offerings:
+              type: array
+              items: { $ref: '#/components/schemas/Offering' }
+        correlationId: { type: string }
+
+    OfferingEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Offering' }
+        correlationId: { type: string }
+
+    KRSEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/KRS' }
+        correlationId: { type: string }
+
+    KHSEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/KHS' }
+        correlationId: { type: string }
+
+    TranscriptEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/Transcript' }
+        correlationId: { type: string }

@@ -1,0 +1,130 @@
+npm notice run dexotic-universal-lms@1.0.0-fe.0 build:demo
+npm notice run node tools/select-runtime.mjs demo && LMS_DEMO=1 npm run tokens && LMS_DEMO=1 npm --workspace @lms/web run build && node tools/check-prod-build.mjs --demo
+runtime: demo -> apps/web/lib/api/runtime.ts
+npm notice run dexotic-universal-lms@1.0.0-fe.0 tokens
+npm notice run node packages/design-tokens/scripts/generate.mjs
+design tokens: 135 custom properties, 9 type styles -> packages/design-tokens/dist/
+npm notice run @lms/web@1.0.0-fe.0 build
+npm notice run next build
+▲ Next.js 16.5.0 (Turbopack)
+✓ Running next.config.ts took 15ms
+
+  Creating an optimized production build ...
+✓ Compiled successfully in 623ms
+  Running TypeScript ...
+  Finished TypeScript in 2.3s ...
+  Collecting page data using 7 workers ...
+  Generating static pages using 7 workers (0/21) ...
+  Generating static pages using 7 workers (5/21) 
+  Generating static pages using 7 workers (10/21) 
+  Generating static pages using 7 workers (15/21) 
+✓ Generating static pages using 7 workers (21/21) in 207ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ○ /account/profile
+├ ○ /account/workspaces
+├ ○ /auth/sign-in
+├ ○ /dev/gallery
+├ ○ /onboarding/assisted
+├ ○ /onboarding/checklist
+├ ○ /onboarding/setup
+├ ○ /platform/billing
+├ ○ /platform/modules
+├ ○ /platform/overview
+├ ○ /platform/plans
+├ ○ /platform/settings
+├ ○ /platform/support
+├ ○ /platform/tenants
+├ ○ /platform/usage
+├ ○ /platform/white-label
+├ ƒ /s/[slug]
+├ ○ /status/access
+├ ○ /status/recovery
+├ ƒ /t/[slug]
+├ ƒ /t/[slug]/ai/authoring
+├ ƒ /t/[slug]/ai/review
+├ ƒ /t/[slug]/ai/settings
+├ ƒ /t/[slug]/automation
+├ ƒ /t/[slug]/automation/runs
+├ ƒ /t/[slug]/billing
+├ ƒ /t/[slug]/billing/usage
+├ ƒ /t/[slug]/commerce/checkout
+├ ƒ /t/[slug]/commerce/listings
+├ ƒ /t/[slug]/commerce/my-orders
+├ ƒ /t/[slug]/commerce/orders
+├ ƒ /t/[slug]/commerce/reports
+├ ƒ /t/[slug]/community
+├ ƒ /t/[slug]/community/achievements
+├ ƒ /t/[slug]/community/groups
+├ ƒ /t/[slug]/community/moderation
+├ ƒ /t/[slug]/corporate/assignments
+├ ƒ /t/[slug]/corporate/competencies
+├ ƒ /t/[slug]/corporate/groups
+├ ƒ /t/[slug]/corporate/team
+├ ƒ /t/[slug]/exams/incidents
+├ ƒ /t/[slug]/exams/sessions
+├ ƒ /t/[slug]/guardian
+├ ƒ /t/[slug]/integrations
+├ ƒ /t/[slug]/integrations/imports
+├ ƒ /t/[slug]/learn
+├ ƒ /t/[slug]/learn/ai
+├ ƒ /t/[slug]/learn/assessments/[assessmentId]/attempt
+├ ƒ /t/[slug]/learn/assessments/[assessmentId]/results
+├ ƒ /t/[slug]/learn/assignments/[assignmentId]
+├ ƒ /t/[slug]/learn/certificates
+├ ƒ /t/[slug]/learn/courses
+├ ƒ /t/[slug]/learn/notifications
+├ ƒ /t/[slug]/learn/offerings/[offeringId]
+├ ƒ /t/[slug]/learn/offerings/[offeringId]/lessons/[lessonId]
+├ ƒ /t/[slug]/learn/progress
+├ ƒ /t/[slug]/learn/schedule
+├ ƒ /t/[slug]/learning/assessments
+├ ƒ /t/[slug]/learning/assignments
+├ ƒ /t/[slug]/learning/calendar
+├ ƒ /t/[slug]/learning/certificates
+├ ƒ /t/[slug]/learning/courses
+├ ƒ /t/[slug]/learning/courses/[courseId]/builder
+├ ƒ /t/[slug]/learning/courses/[courseId]/versions
+├ ƒ /t/[slug]/learning/evaluation
+├ ƒ /t/[slug]/learning/grades
+├ ƒ /t/[slug]/learning/media
+├ ƒ /t/[slug]/learning/offerings
+├ ƒ /t/[slug]/learning/offerings/[offeringId]/enrollments
+├ ƒ /t/[slug]/learning/question-bank
+├ ƒ /t/[slug]/live/sessions
+├ ƒ /t/[slug]/live/sessions/[sessionId]/lobby
+├ ƒ /t/[slug]/live/sessions/[sessionId]/replay
+├ ƒ /t/[slug]/live/sessions/[sessionId]/review
+├ ƒ /t/[slug]/live/sessions/[sessionId]/room
+├ ƒ /t/[slug]/modules
+├ ƒ /t/[slug]/organization/branches
+├ ƒ /t/[slug]/organization/members
+├ ƒ /t/[slug]/organization/roles
+├ ƒ /t/[slug]/overview
+├ ƒ /t/[slug]/reports
+├ ƒ /t/[slug]/reports/exports
+├ ƒ /t/[slug]/school/academic
+├ ƒ /t/[slug]/school/attendance
+├ ƒ /t/[slug]/school/guardians
+├ ƒ /t/[slug]/school/report-cards
+├ ƒ /t/[slug]/school/roster
+├ ƒ /t/[slug]/school/tuition
+├ ƒ /t/[slug]/settings/audit
+├ ƒ /t/[slug]/settings/branding
+├ ƒ /t/[slug]/settings/privacy
+├ ƒ /t/[slug]/settings/white-label
+├ ƒ /t/[slug]/teach
+├ ƒ /t/[slug]/university/academic
+├ ƒ /t/[slug]/university/grades
+├ ƒ /t/[slug]/university/offerings
+└ ƒ /verify/[token]
+
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+
+prod-build check: OK (explicit demo build includes 26 mock marker hits)
+EXIT:0

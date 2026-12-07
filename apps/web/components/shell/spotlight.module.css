@@ -1,0 +1,280 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: var(--space-16) var(--space-4) var(--space-6);
+  background: var(--color-overlay);
+}
+
+.panel {
+  width: min(var(--size-prose-max), 100%);
+  max-height: 76vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-studio-line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-overlay);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--border-width) solid var(--color-studio-line);
+}
+
+.searchIcon {
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--space-1) 0;
+  background: transparent;
+  border: 0;
+  color: var(--color-ink-deep);
+  font-family: var(--font-sans);
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
+}
+
+.input::placeholder {
+  color: var(--color-text-disabled);
+}
+
+.input:focus {
+  outline: none;
+}
+
+.clearBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--size-control-sm);
+  height: var(--size-control-sm);
+  padding: 0;
+  background: transparent;
+  border: var(--border-width) solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.clearBtn:hover {
+  background: var(--color-surface-subtle);
+  border-color: var(--color-studio-line);
+  color: var(--color-ink-deep);
+}
+
+.escBtn {
+  flex: none;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.results {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: var(--space-2) 0;
+}
+
+.group + .group {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: var(--border-width) solid var(--color-border-subtle);
+}
+
+.groupLabel {
+  margin: 0;
+  padding: var(--space-1) var(--space-4) var(--space-2);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta-size);
+  line-height: var(--text-meta-line);
+  font-weight: var(--weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--size-row);
+  padding: var(--space-2) var(--space-4);
+  background: transparent;
+  border: 0;
+  border-left: var(--border-width-strong) solid transparent;
+  color: var(--color-text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-hover) var(--motion-ease-out),
+    border-color var(--motion-hover) var(--motion-ease-out);
+}
+
+.item:hover,
+.itemActive {
+  background: var(--color-surface-subtle);
+  border-left-color: var(--color-ink-deep);
+}
+
+.itemIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--size-control-sm);
+  height: var(--size-control-sm);
+  background: var(--color-surface-subtle);
+  border: var(--border-width) solid var(--color-studio-line);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+}
+
+.item:hover .itemIcon,
+.itemActive .itemIcon {
+  background: var(--color-surface);
+  color: var(--color-ink-deep);
+}
+
+.itemBody {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.itemTitle {
+  color: var(--color-ink-deep);
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
+  font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.itemSubtitle {
+  color: var(--color-text-muted);
+  font-size: var(--text-meta-size);
+  line-height: var(--text-meta-line);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.itemMeta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.itemBadge {
+  padding: 0 var(--space-2);
+  background: var(--color-info-soft);
+  border-radius: var(--radius-sm);
+  color: var(--color-info);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta-size);
+  line-height: var(--text-meta-line);
+  font-weight: var(--weight-semibold);
+}
+
+.enterHint {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta-size);
+  opacity: 0;
+}
+
+.itemActive .enterHint {
+  opacity: 1;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-8) var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
+  text-align: center;
+}
+
+.emptyButton {
+  min-height: var(--size-control-sm);
+  padding: 0 var(--space-3);
+  background: var(--color-surface-subtle);
+  border: var(--border-width) solid var(--color-studio-line);
+  border-radius: var(--radius-sm);
+  color: var(--color-ink-deep);
+  font-size: var(--text-meta-size);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.emptyButton:hover {
+  background: var(--color-surface-hover);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-top: var(--border-width) solid var(--color-studio-line);
+  background: var(--color-surface-subtle);
+  color: var(--color-text-muted);
+  font-size: var(--text-meta-size);
+  line-height: var(--text-meta-line);
+}
+
+.hints {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.hintItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.count {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 767px) {
+  .backdrop {
+    padding: var(--space-4);
+  }
+
+  .panel {
+    max-height: 84vh;
+  }
+
+  .hints,
+  .enterHint {
+    display: none;
+  }
+}

@@ -1,0 +1,65 @@
+package application
+
+import (
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+
+	identityDomain "github.com/dexotic/dexotic-lms/internal/identity/domain"
+	"github.com/dexotic/dexotic-lms/internal/shared/db"
+)
+
+// UserRepo port used by application (no concrete import).
+type UserRepo interface {
+	FindByID(ctx context.Context, id uuid.UUID) (*identityDomain.User, error)
+	FindByEmail(ctx context.Context, email string) (*identityDomain.User, error)
+	Create(ctx context.Context, u *identityDomain.User) error
+	Update(ctx context.Context, u *identityDomain.User) error
+}
+
+// SessionRepo port.
+type SessionRepo interface {
+	Create(ctx context.Context, s *identityDomain.Session) error
+	FindByID(ctx context.Context, id uuid.UUID) (*identityDomain.Session, error)
+	FindByTokenHash(ctx context.Context, hash string) (*identityDomain.Session, error)
+	Revoke(ctx context.Context, id uuid.UUID, at time.Time) error
+	RevokeByUser(ctx context.Context, userID uuid.UUID, at time.Time) error
+	Touch(ctx context.Context, id uuid.UUID, at time.Time) error
+	UpdateWorkspace(ctx context.Context, id uuid.UUID, tenantID *uuid.UUID, branchID, mode string) error
+}
+
+// PasswordResetRepo port.
+type PasswordResetRepo interface {
+	Create(ctx context.Context, p *identityDomain.PasswordReset) error
+	FindByTokenHash(ctx context.Context, hash string) (*identityDomain.PasswordReset, error)
+	MarkUsed(ctx context.Context, id uuid.UUID, at time.Time) error
+}
+
+// Repos is the unit-of-work scoped repository set.
+type Repos interface {
+	Users() UserRepo
+	Sessions() SessionRepo
+	PasswordResets() PasswordResetRepo
+}
+
+// RepoFactory binds repository implementations to an executor.
+type RepoFactory interface {
+	For(exec db.Executor) Repos
+}
+
+// Transactor runs fn in a transaction carrying the verified scope.
+type Transactor interface {
+	Do(ctx context.Context, scope db.Scope, fn func(db.Executor) error) error
+}
+
+// TenantAccess is implemented by the tenancy module so identity can verify a
+// membership before persisting tenant-scoped session state.
+type TenantAccess interface {
+	ActorCanAccessTenant(ctx context.Context, actorID, tenantID uuid.UUID) error
+}
+
+// Clock is an injectable time source.
+type Clock interface {
+	Now() time.Time
+}

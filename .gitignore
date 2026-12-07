@@ -1,0 +1,40 @@
+node_modules
+.next
+.next-live
+.next-final
+out
+dist
+*.tsbuildinfo
+.DS_Store
+.env
+.env.local
+.env.*.local
+apps/web/lib/api/runtime.ts
+apps/web/components/shell/DemoBannerSlot.tsx
+apps/web/test-results
+apps/web/playwright-report
+test-results
+playwright-report
+coverage
+
+# Go build output
+/api
+/apps/api/api
+*.exe
+
+# Local-only junk / provisional runtime data (never commit)
+/1necho
+.data/
+
+# Generated design-token output (regenerated via `npm run tokens` on CI/Vercel)
+packages/design-tokens/dist/
+
+# Local-only promo renders / agent state / test output (never commit)
+apps/web/promo/
+.opencode/
+test-results/
+
+# Evidence screenshots / large local artifacts (107MB+, keep local only)
+docs/frontend/evidence/**/screenshots/
+docs/frontend/evidence/**/*.tmp.png
+*.tmp.png

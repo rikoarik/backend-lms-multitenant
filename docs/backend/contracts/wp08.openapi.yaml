@@ -1,0 +1,369 @@
+openapi: 3.1.0
+info:
+  title: Dexotic LMS API v1 — WP08 Live (fragment)
+  version: 0.0.8-wp08-provisional
+  description: >
+    Provisional fragment for the WP08 live-learning slice. These operations are
+    not merged into contracts/openapi/v1.yaml by this work package; the lead
+    merges them after review. The Go API is the single business authority.
+    Session state is always derived server-side. Every operation carries
+    x-provisional: true until G1. Vendor SFU/RTC, recording storage and CDN
+    playback remain deferred to G1; provider-dependent operations fail closed
+    with 503 when no adapter is configured.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    TenantSlug:
+      name: tenantSlug
+      in: path
+      required: true
+      schema: { type: string }
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  schemas:
+    LiveScope:
+      type: object
+      required: [tenantName, slug, preset, lifecycle, role]
+      properties:
+        tenantName: { type: string }
+        slug: { type: string }
+        preset: { type: string }
+        lifecycle: { type: string }
+        role: { type: string }
+    LiveSession:
+      type: object
+      required: [id, title, description, state, startAt, endAt, timezone, capacity, joinedCount, recordingEnabled, hostUserId]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        state:
+          type: string
+          enum: [scheduled, live, closed, canceled]
+          description: Derived server-side; client input is never trusted.
+        startAt: { type: string, format: date-time }
+        endAt: { type: string, format: date-time }
+        timezone: { type: string }
+        capacity:
+          type: integer
+          minimum: 0
+          description: Zero means unlimited.
+        joinedCount: { type: integer, minimum: 0 }
+        recordingEnabled: { type: boolean }
+        hostUserId: { type: string, format: uuid }
+        branchId: { type: [string, "null"], format: uuid }
+        offeringId: { type: [string, "null"], format: uuid }
+        roomId: { type: string }
+        startedAt: { type: [string, "null"], format: date-time }
+        endedAt: { type: [string, "null"], format: date-time }
+        canceledAt: { type: [string, "null"], format: date-time }
+        cancelReason: { type: string }
+    LiveSessionInput:
+      type: object
+      required: [title, startAt, endAt, timezone]
+      properties:
+        title: { type: string, maxLength: 200 }
+        description: { type: string, maxLength: 2000 }
+        branchId: { type: string, format: uuid }
+        offeringId: { type: string, format: uuid }
+        startAt: { type: string, format: date-time }
+        endAt: { type: string, format: date-time }
+        timezone: { type: string }
+        capacity: { type: integer, minimum: 0, default: 0 }
+        recordingEnabled: { type: boolean, default: false }
+        hostUserId: { type: string, format: uuid, description: Defaults to the caller. }
+    LiveConsentState:
+      type: object
+      properties:
+        participation: { type: boolean }
+        recording: { type: boolean }
+    LiveParticipant:
+      type: object
+      properties:
+        userId: { type: string, format: uuid }
+        role: { type: string, enum: [host, moderator, participant] }
+        state: { type: string, enum: [invited, joined, left, removed] }
+        joinedAt: { type: [string, "null"], format: date-time }
+        leftAt: { type: [string, "null"], format: date-time }
+        lastSeenAt: { type: [string, "null"], format: date-time }
+    LiveModeration:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        actorId: { type: string, format: uuid }
+        targetUserId: { type: [string, "null"], format: uuid }
+        action:
+          type: string
+          enum: [mute, unmute, remove, restore, chat_disable, chat_enable]
+        reason: { type: string }
+        createdAt: { type: string, format: date-time }
+    LiveAttendanceEvent:
+      type: object
+      properties:
+        kind: { type: string, enum: [join, heartbeat, leave, reconnect] }
+        userId: { type: string, format: uuid }
+        occurredAt: { type: string, format: date-time }
+    LiveRecording:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        sessionId: { type: string, format: uuid }
+        assetId: { type: string, format: uuid, description: WP03 media asset reference; live stores no bytes. }
+        state: { type: string, enum: [processing, ready, failed] }
+        durationSeconds: { type: integer, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+    LiveJoinGrant:
+      type: object
+      properties:
+        scope: { $ref: "#/components/schemas/LiveScope" }
+        token: { type: string, description: Single-use opaque grant; only its hash is stored. }
+        roomToken: { type: string, description: Provider-issued, transient; never persisted. }
+        role: { type: string, enum: [host, moderator, participant] }
+        roomId: { type: string }
+        expiresAt: { type: string, format: date-time }
+    LiveReplayGrant:
+      type: object
+      properties:
+        scope: { $ref: "#/components/schemas/LiveScope" }
+        token: { type: string }
+        recordingId: { type: string, format: uuid }
+        expiresAt: { type: string, format: date-time }
+    Envelope:
+      type: object
+      required: [data]
+      properties:
+        data: {}
+        correlationId: { type: string }
+    ErrorEnvelope:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, enum: [validation, denied, not_found, conflict, quota, suspended, timeout, offline, unavailable, internal] }
+            message: { type: string }
+            correlationId: { type: string }
+            retryable: { type: boolean }
+paths:
+  /tenants/{tenantSlug}/live/sessions:
+    post:
+      operationId: scheduleLiveSession
+      summary: Schedule a live session
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LiveSessionInput" }
+      responses:
+        "201": { description: Scheduled }
+        "400": { description: Invalid schedule }
+        "403": { description: Insufficient role }
+        "503": { description: Entitlement resolver unavailable }
+    get:
+      operationId: listLiveSessions
+      summary: List live sessions for a member
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - name: branchId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Sessions with derived state and joined count }
+        "403": { description: Not a member }
+  /tenants/{tenantSlug}/live/sessions/{sessionId}:
+    get:
+      operationId: getLiveSession
+      summary: Read one live session
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200": { description: Session detail; staff also see participants, moderation and attendance }
+        "404": { description: Session not found in this tenant }
+  /tenants/{tenantSlug}/live/sessions/{sessionId}/join-token:
+    post:
+      operationId: issueLiveJoinToken
+      summary: Issue a single-use scoped join grant (consent required)
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200": { description: Join grant }
+        "403": { description: Consent missing or not a member }
+        "409": { description: Session not accepting participants or full }
+        "503": { description: RTC provider unavailable }
+  /tenants/{tenantSlug}/live/sessions/{sessionId}/consent:
+    post:
+      operationId: recordLiveConsent
+      summary: Record participation or recording consent
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, granted]
+              properties:
+                kind: { type: string, enum: [participation, recording] }
+                granted: { type: boolean }
+                noticeVersion: { type: string }
+      responses:
+        "200": { description: Consent stored }
+        "400": { description: Invalid kind }
+        "409": { description: Session canceled }
+  /tenants/{tenantSlug}/live/sessions/{sessionId}/start:
+    post:
+      operationId: startLiveSession
+      summary: Start the session (host or administrator)
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200": { description: Session live }
+        "403": { description: Not host or administrator }
+        "409": { description: Already started or closed }
+        "503": { description: RTC provider unavailable }
+  /tenants/{tenantSlug}/live/sessions/{sessionId}/end:
+    post:
+      operationId: endLiveSession
+      summary: End the session and expire presence
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200": { description: Session closed }
+        "403": { description: Not host or administrator }
+        "409": { description: Already closed or canceled }
+  /tenants/{tenantSlug}/live/sessions/{sessionId}/cancel:
+    post:
+      operationId: cancelLiveSession
+      summary: Cancel a scheduled session with a reason
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+      responses:
+        "200": { description: Session canceled }
+        "409": { description: Not a scheduled session }
+  /tenants/{tenantSlug}/live/sessions/{sessionId}/attendance:
+    post:
+      operationId: recordLiveAttendance
+      summary: Record a deduped presence event while live
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { type: string, enum: [join, heartbeat, leave, reconnect] }
+      responses:
+        "200": { description: Event recorded or deduped }
+        "403": { description: Consent missing }
+        "409": { description: Session not live, not joined, or full }
+    get:
+      operationId: getLiveAttendance
+      summary: Staff attendance snapshot
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200": { description: Participants, events and active minutes }
+        "403": { description: Staff access required }
+  /tenants/{tenantSlug}/live/sessions/{sessionId}/recordings:
+    post:
+      operationId: publishLiveRecording
+      summary: Attach a finished WP03 asset to a closed session
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assetId]
+              properties:
+                assetId: { type: string, format: uuid }
+                durationSeconds: { type: integer, minimum: 0 }
+                failed: { type: boolean }
+      responses:
+        "201": { description: Recording reference stored }
+        "409": { description: Session not closed }
+        "503": { description: Recording sink unavailable }
+  /tenants/{tenantSlug}/live/sessions/{sessionId}/replay:
+    post:
+      operationId: issueLiveReplayToken
+      summary: Issue a scoped, expiring replay grant
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/SessionId"
+      responses:
+        "200": { description: Replay grant }
+        "403": { description: Participation consent missing }
+        "404": { description: No recording }
+        "409": { description: Session not closed or recording not ready }
+  /tenants/{tenantSlug}/live/sessions/{sessionId}/moderation:
+    post:
+      operationId: moderateLiveSession
+      summary: Append a moderation action (host, teacher or administrator)
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, reason]
+              properties:
+                action: { type: string, enum: [mute, unmute, remove, restore, chat_disable, chat_enable] }
+                targetUserId: { type: string, format: uuid }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "201": { description: Action appended }
+        "400": { description: Invalid action or missing reason }
+        "403": { description: Not authorized to moderate }

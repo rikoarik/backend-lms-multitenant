@@ -1,0 +1,305 @@
+// Package postgres provides pgx implementations for tenancy and organization.
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/google/uuid"
+
+	orgDomain "github.com/dexotic/dexotic-lms/internal/organization/domain"
+	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
+	"github.com/dexotic/dexotic-lms/internal/shared/db"
+	"github.com/dexotic/dexotic-lms/internal/shared/outbox"
+	tenancyApp "github.com/dexotic/dexotic-lms/internal/tenancy/application"
+	tenancyDomain "github.com/dexotic/dexotic-lms/internal/tenancy/domain"
+)
+
+// Factory binds tenancy repositories to a scoped executor.
+type Factory struct{}
+
+func NewFactory() *Factory { return &Factory{} }
+
+func (f *Factory) For(exec db.Executor) tenancyApp.Repos { return &repos{exec: exec} }
+
+type repos struct{ exec db.Executor }
+
+func (r *repos) Tenants() tenancyApp.TenantRepo         { return &TenantRepo{exec: r.exec} }
+func (r *repos) Memberships() tenancyApp.MembershipRepo { return &MembershipRepo{exec: r.exec} }
+func (r *repos) Invitations() tenancyApp.InvitationRepo { return &InvitationRepo{exec: r.exec} }
+func (r *repos) Branches() tenancyApp.BranchRepo        { return &BranchRepo{exec: r.exec} }
+func (r *repos) Outbox() tenancyApp.OutboxPublisher     { return &Publisher{exec: r.exec} }
+
+// TenantRepo pgx impl.
+type TenantRepo struct{ exec db.Executor }
+
+func (r *TenantRepo) FindByID(ctx context.Context, id uuid.UUID) (*tenancyDomain.Tenant, error) {
+	const q = `SELECT id,slug,name,preset,lifecycle,plan_name,created_at,updated_at FROM tenants WHERE id=$1`
+	return scanTenant(r.exec.QueryRow(ctx, q, id))
+}
+
+func (r *TenantRepo) FindBySlug(ctx context.Context, slug string) (*tenancyDomain.Tenant, error) {
+	const q = `SELECT id,slug,name,preset,lifecycle,plan_name,created_at,updated_at FROM tenants WHERE slug=$1`
+	return scanTenant(r.exec.QueryRow(ctx, q, slug))
+}
+
+func scanTenant(row interface{ Scan(...any) error }) (*tenancyDomain.Tenant, error) {
+	var t tenancyDomain.Tenant
+	err := row.Scan(&t.ID, &t.Slug, &t.Name, &t.Preset, &t.Lifecycle, &t.PlanName, &t.CreatedAt, &t.UpdatedAt)
+	if err != nil {
+		return nil, db.MapError(err, "tenant not found")
+	}
+	return &t, nil
+}
+
+func (r *TenantRepo) Create(ctx context.Context, t *tenancyDomain.Tenant) error {
+	_, err := r.exec.Exec(ctx, `INSERT INTO tenants(id,slug,name,preset,lifecycle,plan_name,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		t.ID, t.Slug, t.Name, t.Preset, t.Lifecycle, t.PlanName, t.CreatedAt, t.UpdatedAt)
+	if err != nil {
+		return db.MapError(err, "failed to create tenant")
+	}
+	return nil
+}
+
+func (r *TenantRepo) Update(ctx context.Context, t *tenancyDomain.Tenant) error {
+	_, err := r.exec.Exec(ctx, `UPDATE tenants SET name=$2,preset=$3,lifecycle=$4,plan_name=$5,updated_at=$6 WHERE id=$1`,
+		t.ID, t.Name, t.Preset, t.Lifecycle, t.PlanName, t.UpdatedAt)
+	if err != nil {
+		return db.MapError(err, "failed to update tenant")
+	}
+	return nil
+}
+
+// MembershipRepo pgx impl.
+type MembershipRepo struct{ exec db.Executor }
+
+const membershipCols = `id,tenant_id,user_id,role,status,created_at`
+
+func (r *MembershipRepo) FindByID(ctx context.Context, id uuid.UUID) (*tenancyDomain.Membership, error) {
+	return scanMembership(r.exec.QueryRow(ctx, `SELECT `+membershipCols+` FROM memberships WHERE id=$1`, id))
+}
+
+func (r *MembershipRepo) FindByTenantAndUser(ctx context.Context, tenantID, userID uuid.UUID) (*tenancyDomain.Membership, error) {
+	return scanMembership(r.exec.QueryRow(ctx, `SELECT `+membershipCols+` FROM memberships WHERE tenant_id=$1 AND user_id=$2`, tenantID, userID))
+}
+
+func scanMembership(row interface{ Scan(...any) error }) (*tenancyDomain.Membership, error) {
+	var m tenancyDomain.Membership
+	err := row.Scan(&m.ID, &m.TenantID, &m.UserID, &m.Role, &m.Status, &m.CreatedAt)
+	if err != nil {
+		return nil, db.MapError(err, "membership not found")
+	}
+	return &m, nil
+}
+
+func (r *MembershipRepo) Create(ctx context.Context, m *tenancyDomain.Membership) error {
+	_, err := r.exec.Exec(ctx, `INSERT INTO memberships(id,tenant_id,user_id,role,status,created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
+		m.ID, m.TenantID, m.UserID, m.Role, m.Status, m.CreatedAt)
+	if err != nil {
+		return db.MapError(err, "failed to create membership")
+	}
+	return nil
+}
+
+func (r *MembershipRepo) ListByUser(ctx context.Context, userID uuid.UUID) ([]tenancyDomain.Membership, error) {
+	rows, err := r.exec.Query(ctx, `SELECT `+membershipCols+` FROM memberships WHERE user_id=$1 ORDER BY created_at`, userID)
+	if err != nil {
+		return nil, db.MapError(err, "failed to list memberships")
+	}
+	defer rows.Close()
+	var out []tenancyDomain.Membership
+	for rows.Next() {
+		var m tenancyDomain.Membership
+		if err := rows.Scan(&m.ID, &m.TenantID, &m.UserID, &m.Role, &m.Status, &m.CreatedAt); err != nil {
+			return nil, db.MapError(err, "failed to read membership")
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (r *MembershipRepo) ListByTenant(ctx context.Context, tenantID uuid.UUID) ([]tenancyDomain.Member, error) {
+	rows, err := r.exec.Query(ctx, `SELECT m.id, m.user_id, u.email, u.display_name, m.role, m.status, m.created_at
+		FROM memberships m JOIN users u ON u.id = m.user_id
+		WHERE m.tenant_id=$1 ORDER BY m.created_at`, tenantID)
+	if err != nil {
+		return nil, db.MapError(err, "failed to list tenant members")
+	}
+	defer rows.Close()
+	var out []tenancyDomain.Member
+	for rows.Next() {
+		var m tenancyDomain.Member
+		if err := rows.Scan(&m.MembershipID, &m.UserID, &m.Email, &m.DisplayName, &m.Role, &m.Status, &m.CreatedAt); err != nil {
+			return nil, db.MapError(err, "failed to read tenant member")
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (r *MembershipRepo) UpdateStatus(ctx context.Context, id uuid.UUID, status tenancyDomain.MembershipStatus) error {
+	_, err := r.exec.Exec(ctx, `UPDATE memberships SET status=$2 WHERE id=$1`, id, status)
+	if err != nil {
+		return db.MapError(err, "failed to update membership")
+	}
+	return nil
+}
+
+// InvitationRepo pgx impl.
+type InvitationRepo struct{ exec db.Executor }
+
+const invitationCols = `id,tenant_id,email,role,token_hash,expires_at,accepted_at,created_by,created_at`
+
+func scanInvitation(row interface{ Scan(...any) error }) (*tenancyDomain.Invitation, error) {
+	var inv tenancyDomain.Invitation
+	err := row.Scan(&inv.ID, &inv.TenantID, &inv.Email, &inv.Role, &inv.TokenHash, &inv.ExpiresAt,
+		&inv.AcceptedAt, &inv.CreatedBy, &inv.CreatedAt)
+	if err != nil {
+		return nil, db.MapError(err, "invitation not found")
+	}
+	return &inv, nil
+}
+
+func (r *InvitationRepo) FindByTokenHash(ctx context.Context, hash string) (*tenancyDomain.Invitation, error) {
+	return scanInvitation(r.exec.QueryRow(ctx, `SELECT `+invitationCols+` FROM invitations WHERE token_hash=$1`, hash))
+}
+
+func (r *InvitationRepo) FindByID(ctx context.Context, id uuid.UUID) (*tenancyDomain.Invitation, error) {
+	return scanInvitation(r.exec.QueryRow(ctx, `SELECT `+invitationCols+` FROM invitations WHERE id=$1`, id))
+}
+
+func (r *InvitationRepo) ListByTenant(ctx context.Context, tenantID uuid.UUID) ([]tenancyDomain.Invitation, error) {
+	rows, err := r.exec.Query(ctx, `SELECT `+invitationCols+` FROM invitations WHERE tenant_id=$1 ORDER BY created_at DESC`, tenantID)
+	if err != nil {
+		return nil, db.MapError(err, "failed to list invitations")
+	}
+	defer rows.Close()
+	var out []tenancyDomain.Invitation
+	for rows.Next() {
+		var inv tenancyDomain.Invitation
+		if err := rows.Scan(&inv.ID, &inv.TenantID, &inv.Email, &inv.Role, &inv.TokenHash, &inv.ExpiresAt,
+			&inv.AcceptedAt, &inv.CreatedBy, &inv.CreatedAt); err != nil {
+			return nil, db.MapError(err, "failed to read invitation")
+		}
+		out = append(out, inv)
+	}
+	return out, rows.Err()
+}
+
+func (r *InvitationRepo) Create(ctx context.Context, inv *tenancyDomain.Invitation) error {
+	_, err := r.exec.Exec(ctx, `INSERT INTO invitations(id,tenant_id,email,role,token_hash,expires_at,created_by,created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		inv.ID, inv.TenantID, inv.Email, inv.Role, inv.TokenHash, inv.ExpiresAt, inv.CreatedBy, inv.CreatedAt)
+	if err != nil {
+		return db.MapError(err, "failed to create invitation")
+	}
+	return nil
+}
+
+// MarkAccepted is conditional so concurrent redemption cannot both succeed.
+func (r *InvitationRepo) MarkAccepted(ctx context.Context, id uuid.UUID, at time.Time) error {
+	tag, err := r.exec.Exec(ctx, `UPDATE invitations SET accepted_at=$2 WHERE id=$1 AND accepted_at IS NULL`, id, at)
+	if err != nil {
+		return db.MapError(err, "failed to accept invitation")
+	}
+	if tag.RowsAffected() == 0 {
+		return apperror.New(apperror.CodeConflict, "invitation already accepted")
+	}
+	return nil
+}
+
+// BranchRepo pgx impl.
+type BranchRepo struct{ exec db.Executor }
+
+const branchCols = `id,tenant_id,code,name,status,timezone,address,created_at`
+
+func scanBranch(row interface{ Scan(...any) error }) (*orgDomain.Branch, error) {
+	var b orgDomain.Branch
+	err := row.Scan(&b.ID, &b.TenantID, &b.Code, &b.Name, &b.Status, &b.Timezone, &b.Address, &b.CreatedAt)
+	if err != nil {
+		return nil, db.MapError(err, "branch not found")
+	}
+	return &b, nil
+}
+
+func (r *BranchRepo) FindByTenantAndCode(ctx context.Context, tenantID uuid.UUID, code string) (*orgDomain.Branch, error) {
+	return scanBranch(r.exec.QueryRow(ctx, `SELECT `+branchCols+` FROM branches WHERE tenant_id=$1 AND code=$2`, tenantID, code))
+}
+
+func (r *BranchRepo) ListByTenant(ctx context.Context, tenantID uuid.UUID) ([]orgDomain.Branch, error) {
+	rows, err := r.exec.Query(ctx, `SELECT `+branchCols+` FROM branches WHERE tenant_id=$1 ORDER BY code`, tenantID)
+	if err != nil {
+		return nil, db.MapError(err, "failed to list branches")
+	}
+	defer rows.Close()
+	var out []orgDomain.Branch
+	for rows.Next() {
+		var b orgDomain.Branch
+		if err := rows.Scan(&b.ID, &b.TenantID, &b.Code, &b.Name, &b.Status, &b.Timezone, &b.Address, &b.CreatedAt); err != nil {
+			return nil, db.MapError(err, "failed to read branch")
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (r *BranchRepo) Create(ctx context.Context, b *orgDomain.Branch) error {
+	_, err := r.exec.Exec(ctx, `INSERT INTO branches(id,tenant_id,code,name,status,timezone,address,created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		b.ID, b.TenantID, b.Code, b.Name, b.Status, b.Timezone, b.Address, b.CreatedAt)
+	if err != nil {
+		return db.MapError(err, "failed to create branch")
+	}
+	return nil
+}
+
+// Publisher writes versioned events inside the caller's transaction.
+type Publisher struct{ exec db.Executor }
+
+func marshalPayload(payload map[string]any) (string, error) {
+	if payload == nil {
+		return "{}", nil
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+func (p *Publisher) appendEvent(ctx context.Context, e outbox.Event) error {
+	raw, err := marshalPayload(e.Payload)
+	if err != nil {
+		return db.MapError(err, "failed to encode outbox payload")
+	}
+	var tenant any
+	if e.TenantID != nil {
+		tenant = *e.TenantID
+	}
+	_, err = p.exec.Exec(ctx, `INSERT INTO outbox(event_id,event_type,schema_version,tenant_id,aggregate_id,aggregate_version,occurred_at,actor_ref,correlation_id,payload)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		e.EventID, e.EventType, e.SchemaVersion, tenant, e.AggregateID, e.AggregateVer, e.OccurredAt, e.ActorRef, e.CorrelationID, raw)
+	if err != nil {
+		return db.MapError(err, "failed to append outbox event")
+	}
+	return nil
+}
+
+func (p *Publisher) PublishTenantProvisioned(ctx context.Context, tenantID uuid.UUID, slug, actorRef, correlationID string) error {
+	tid := tenantID
+	return p.appendEvent(ctx, outbox.New("tenant.provisioned", 1, &tid, tenantID.String(), 1, actorRef, correlationID,
+		map[string]any{"slug": slug}))
+}
+
+func (p *Publisher) PublishMemberInvited(ctx context.Context, tenantID, invitationID uuid.UUID, email, actorRef, correlationID string) error {
+	tid := tenantID
+	return p.appendEvent(ctx, outbox.New("member.invited", 1, &tid, invitationID.String(), 1, actorRef, correlationID,
+		map[string]any{"email": email}))
+}
+
+func (p *Publisher) PublishMemberJoined(ctx context.Context, tenantID, userID uuid.UUID, actorRef, correlationID string) error {
+	tid := tenantID
+	return p.appendEvent(ctx, outbox.New("member.joined", 1, &tid, userID.String(), 1, actorRef, correlationID,
+		map[string]any{"userId": userID.String()}))
+}

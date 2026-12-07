@@ -1,0 +1,33 @@
+# FE13 six-width Playwright run (per-project, isolated demo server)
+
+Totals: 477 passed, 15 intentional skips, 0 failures.
+
+===== project: desktop =====
+  1 skipped
+  81 passed (2.6m)
+EXIT:0
+
+===== project: wide =====
+  3 skipped
+  79 passed (2.8m)
+EXIT:0
+
+===== project: tablet =====
+  3 skipped
+  79 passed (3.6m)
+EXIT:0
+
+===== project: tabletPortrait =====
+  3 skipped
+  79 passed (3.2m)
+EXIT:0
+
+===== project: small =====
+  3 skipped
+  79 passed (2.4m)
+EXIT:0
+
+===== project: mobile =====
+  2 skipped
+  80 passed (4.5m)
+EXIT:0

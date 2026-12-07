@@ -1,0 +1,548 @@
+openapi: 3.1.0
+info:
+  title: Dexotic LMS API v1 — WP07 Commerce (fragment)
+  version: 0.0.7-wp07-provisional
+  description: >
+    Provisional fragment for the WP07 tenant commerce slice. These operations
+    are not merged into contracts/openapi/v1.yaml by this work package; the lead
+    merges them after review. The Go API is the single business authority: the
+    server snapshots prices at checkout, computes refund amounts, gates refunds
+    and settlements by role, and never trusts a browser payment return.
+    Money is integer minor units with an explicit ISO-4217 currency (IDR only in
+    this release); floating point is never used. A real payment provider,
+    invoice/tax/dunning, and bank settlement remain deferred to G1, so
+    provider-dependent operations fail closed with 503 when no adapter is
+    configured. Every operation carries x-provisional: true until G1.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    TenantSlug:
+      name: tenantSlug
+      in: path
+      required: true
+      schema: { type: string }
+    ProductSlug:
+      name: productSlug
+      in: path
+      required: true
+      schema: { type: string }
+    ProductId:
+      name: productId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Provider:
+      name: provider
+      in: path
+      required: true
+      schema: { type: string }
+  schemas:
+    CommerceScope:
+      type: object
+      required: [tenantName, slug, preset, lifecycle, role]
+      properties:
+        tenantName: { type: string }
+        slug: { type: string }
+        preset: { type: string }
+        lifecycle: { type: string }
+        role: { type: string }
+    CommercePrice:
+      type: object
+      required: [amountMinor, currency]
+      properties:
+        amountMinor:
+          type: integer
+          minimum: 0
+          description: Integer minor units. IDR has zero decimals.
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+    CommerceProduct:
+      type: object
+      required: [id, offeringId, slug, title, description, status, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        offeringId: { type: string, format: uuid, description: WP04 offering reference; commerce never writes the learning schema. }
+        slug: { type: string, pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" }
+        title: { type: string }
+        description: { type: string }
+        status: { type: string, enum: [draft, active, archived] }
+        price:
+          oneOf:
+            - $ref: "#/components/schemas/CommercePrice"
+            - type: "null"
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CommerceProductInput:
+      type: object
+      required: [slug, title, status, priceMinor, currency]
+      properties:
+        offeringId: { type: string, format: uuid, description: Required on create; immutable afterwards. }
+        slug: { type: string, maxLength: 80 }
+        title: { type: string, maxLength: 160 }
+        description: { type: string, maxLength: 5000 }
+        status: { type: string, enum: [draft, active, archived] }
+        priceMinor: { type: integer, minimum: 0 }
+        currency: { type: string, example: IDR }
+    CommerceCartItem:
+      type: object
+      required: [id, productId, offeringId, title, quantity, unitAmountMinor, lineAmountMinor, currency]
+      properties:
+        id: { type: string, format: uuid }
+        productId: { type: string, format: uuid }
+        offeringId: { type: string, format: uuid }
+        title: { type: string }
+        quantity: { type: integer, minimum: 1, maximum: 999 }
+        unitAmountMinor: { type: integer, minimum: 0 }
+        lineAmountMinor: { type: integer, minimum: 0 }
+        currency: { type: string }
+    CommerceCart:
+      type: object
+      required: [items, subtotalMinor, currency]
+      properties:
+        id: { type: string, description: Empty when the buyer has no open cart. }
+        status: { type: string, enum: ["", open, converted, abandoned] }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/CommerceCartItem" }
+        subtotalMinor: { type: integer, minimum: 0 }
+        currency: { type: string }
+    CommerceCartItemInput:
+      type: object
+      required: [productId, quantity]
+      properties:
+        productId: { type: string, format: uuid }
+        quantity: { type: integer, minimum: 1, maximum: 999 }
+    CommerceQuantityInput:
+      type: object
+      required: [quantity]
+      properties:
+        quantity: { type: integer, minimum: 1, maximum: 999 }
+    CommerceOrderItem:
+      type: object
+      required: [id, productId, offeringId, title, quantity, unitAmountMinor, lineAmountMinor]
+      properties:
+        id: { type: string, format: uuid }
+        productId: { type: string, format: uuid }
+        offeringId: { type: string, format: uuid }
+        title: { type: string, description: Snapshot at checkout; later catalog edits never rewrite it. }
+        quantity: { type: integer, minimum: 1 }
+        unitAmountMinor: { type: integer, minimum: 0 }
+        lineAmountMinor: { type: integer, minimum: 0 }
+    CommercePayment:
+      type: object
+      required: [provider, intentId, status, amountMinor, currency]
+      properties:
+        provider: { type: string }
+        intentId: { type: string }
+        status: { type: string, enum: [pending, succeeded, failed, partially_refunded, refunded] }
+        amountMinor: { type: integer, minimum: 0 }
+        currency: { type: string }
+    CommerceOrder:
+      type: object
+      required: [id, userId, status, currency, totalMinor, items, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [pending, paid, fulfilled, partially_refunded, refunded, canceled]
+          description: Server-controlled state machine; illegal transitions are rejected.
+        currency: { type: string }
+        totalMinor: { type: integer, minimum: 0 }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/CommerceOrderItem" }
+        payment:
+          oneOf:
+            - $ref: "#/components/schemas/CommercePayment"
+            - type: "null"
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        paidAt: { type: [string, "null"], format: date-time }
+        fulfilledAt: { type: [string, "null"], format: date-time }
+        canceledAt: { type: [string, "null"], format: date-time }
+    CommerceCheckoutInput:
+      type: object
+      required: [idempotencyKey]
+      properties:
+        idempotencyKey:
+          type: string
+          maxLength: 128
+          description: Client-supplied once. A retry returns the same order, never a second charge.
+        provider: { type: string, description: Optional provider hint; the server default applies. }
+    CommerceCheckout:
+      type: object
+      required: [order, reused]
+      properties:
+        scope: { $ref: "#/components/schemas/CommerceScope" }
+        order: { $ref: "#/components/schemas/CommerceOrder" }
+        payment:
+          oneOf:
+            - $ref: "#/components/schemas/CommercePayment"
+            - type: "null"
+        redirectUrl: { type: string, description: Provider-hosted payment page; empty for the local stub. }
+        reused: { type: boolean, description: True when the idempotency key returned an existing order. }
+    CommerceRefundInput:
+      type: object
+      required: [reason]
+      properties:
+        orderItemId:
+          type: string
+          format: uuid
+          description: Present for a line refund; absent for a full-order refund.
+        amountMinor:
+          type: integer
+          minimum: 1
+          description: Optional echo of the server-computed amount; a mismatch is rejected.
+        reason: { type: string, maxLength: 500 }
+    CommerceRefund:
+      type: object
+      required: [id, orderId, paymentId, status, amountMinor, currency, reason, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        orderId: { type: string, format: uuid }
+        paymentId: { type: string, format: uuid }
+        orderItemId: { type: [string, "null"], format: uuid }
+        status: { type: string, enum: [pending, succeeded, failed] }
+        amountMinor: { type: integer, minimum: 1 }
+        currency: { type: string }
+        reason: { type: string }
+        providerRefundId: { type: string }
+        createdAt: { type: string, format: date-time }
+        completedAt: { type: [string, "null"], format: date-time }
+    CommerceRefundOutcome:
+      type: object
+      required: [refund, orderStatus, remainingMinor]
+      properties:
+        scope: { $ref: "#/components/schemas/CommerceScope" }
+        refund: { $ref: "#/components/schemas/CommerceRefund" }
+        orderStatus: { type: string, enum: [partially_refunded, refunded] }
+        remainingMinor: { type: integer, minimum: 0 }
+    CommerceSettlement:
+      type: object
+      required: [id, orderId, kind, reference, amountMinor, currency, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        orderId: { type: string, format: uuid }
+        paymentId: { type: [string, "null"], format: uuid }
+        refundId: { type: [string, "null"], format: uuid }
+        kind: { type: string, enum: [sale, refund, adjustment] }
+        reference: { type: string, description: Stable logical key; replay is a no-op. }
+        amountMinor: { type: integer, description: Signed; a sale is positive and a refund negative. }
+        currency: { type: string }
+        createdAt: { type: string, format: date-time }
+    CommerceSettlementSummary:
+      type: object
+      required: [currency, saleMinor, refundMinor, balanceMinor, settlementRows]
+      properties:
+        currency: { type: string }
+        saleMinor: { type: integer, minimum: 0 }
+        refundMinor: { type: integer, minimum: 0 }
+        balanceMinor: { type: integer }
+        settlementRows: { type: integer, minimum: 0 }
+    CommerceWebhookResult:
+      type: object
+      required: [status, outcome, duplicate]
+      properties:
+        status: { type: string }
+        outcome: { type: string, enum: [received, processed, ignored, rejected, ""] }
+        duplicate: { type: boolean }
+        orderId: { type: [string, "null"], format: uuid }
+    Envelope:
+      type: object
+      required: [data]
+      properties:
+        data: {}
+        correlationId: { type: string }
+    ErrorEnvelope:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, enum: [validation, denied, not_found, conflict, quota, suspended, timeout, offline, unavailable, internal] }
+            message: { type: string }
+            correlationId: { type: string }
+            retryable: { type: boolean }
+paths:
+  /storefronts/{tenantSlug}/products:
+    get:
+      operationId: listStorefrontProducts
+      summary: List the public catalog of one tenant
+      description: Anonymous. Exposes active listings only; no member data.
+      x-provisional: true
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+      responses:
+        "200": { description: Tenant identity and active products }
+        "404": { description: Unknown storefront }
+  /storefronts/{tenantSlug}/products/{productSlug}:
+    get:
+      operationId: getStorefrontProduct
+      summary: Read one public listing by slug
+      x-provisional: true
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/ProductSlug"
+      responses:
+        "200": { description: One active product }
+        "404": { description: Unknown or non-active product }
+  /storefronts/{tenantSlug}/commerce/webhooks/{provider}:
+    post:
+      operationId: receiveCommerceWebhook
+      summary: Receive a payment provider callback
+      description: >
+        Anonymous transport, but the provider adapter must verify the signature
+        and replay window before the service applies anything. Events are
+        claimed by a unique (provider, event_id) pair, so a retry is a no-op.
+        The tenant is resolved from the slug; every write runs under that tenant
+        scope. A missing provider adapter fails closed with 503.
+      x-provisional: true
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/Provider"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: Provider-defined payload, verified by the adapter. }
+      responses:
+        "200": { description: Processed, ignored, rejected or duplicate; no secrets echoed }
+        "400": { description: Malformed body }
+        "403": { description: Invalid signature }
+        "503": { description: No payment provider configured }
+  /tenants/{tenantSlug}/commerce/products:
+    get:
+      operationId: listCommerceProducts
+      summary: List the staff catalog, including drafts
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, description: Comma-separated draft, active, archived. }
+      responses:
+        "200": { description: Catalog rows with active price }
+        "403": { description: Not owner/admin or module disabled }
+    post:
+      operationId: createCommerceProduct
+      summary: Create a listing and its first price
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommerceProductInput" }
+      responses:
+        "201": { description: Product created }
+        "400": { description: Invalid slug, status, price or currency }
+        "403": { description: Not owner/admin or module disabled }
+        "409": { description: Slug already used in this tenant }
+  /tenants/{tenantSlug}/commerce/products/{productId}:
+    put:
+      operationId: updateCommerceProduct
+      summary: Edit mutable listing fields and the active price
+      description: The offering reference is immutable once created.
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/ProductId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommerceProductInput" }
+      responses:
+        "200": { description: Product updated }
+        "400": { description: Invalid input }
+        "403": { description: Not owner/admin }
+        "404": { description: Product not found in this tenant }
+        "409": { description: Attempted offering change or slug collision }
+  /tenants/{tenantSlug}/commerce/cart:
+    get:
+      operationId: getCommerceCart
+      summary: Read the caller's open cart
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+      responses:
+        "200": { description: Cart with current catalog amounts; empty when none is open }
+        "403": { description: Not a member or module disabled }
+  /tenants/{tenantSlug}/commerce/cart/items:
+    post:
+      operationId: addCommerceCartItem
+      summary: Add a product to the caller's cart
+      description: Adding the same product again sets the requested quantity, so a retry is idempotent.
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommerceCartItemInput" }
+      responses:
+        "201": { description: Updated cart }
+        "400": { description: Invalid quantity or product id }
+        "403": { description: Module disabled }
+        "404": { description: Product not found in this tenant }
+        "409": { description: Product is not active or currencies are mixed }
+  /tenants/{tenantSlug}/commerce/cart/items/{itemId}:
+    put:
+      operationId: updateCommerceCartItem
+      summary: Set one cart item quantity
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/ItemId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommerceQuantityInput" }
+      responses:
+        "200": { description: Updated cart }
+        "400": { description: Invalid quantity }
+        "404": { description: Cart or item not found }
+    delete:
+      operationId: removeCommerceCartItem
+      summary: Remove one cart item
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/ItemId"
+      responses:
+        "200": { description: Updated cart }
+        "404": { description: Cart or item not found }
+  /tenants/{tenantSlug}/commerce/checkout:
+    post:
+      operationId: createCommerceCheckout
+      summary: Snapshot the cart into an order and create a provider intent
+      description: >
+        The server snapshots title and amount from the current catalog, computes
+        the total in integer minor units, and asks the provider for an intent
+        using a stable server reference as the provider-side idempotency key. A
+        repeated idempotencyKey returns the same order with reused=true.
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommerceCheckoutInput" }
+      responses:
+        "201": { description: Order and intent created }
+        "200": { description: Existing order returned for the same key (reused=true) }
+        "400": { description: Missing idempotency key or empty cart }
+        "403": { description: Module disabled }
+        "409": { description: Cart already converted, unavailable product or mixed currencies }
+        "503": { description: Payment provider or enrollment grantor not configured }
+  /tenants/{tenantSlug}/commerce/checkout/{orderId}:
+    get:
+      operationId: getCommerceCheckoutStatus
+      summary: Read one order and its payment state
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { description: Order and payment }
+        "404": { description: Order not visible to this caller }
+  /tenants/{tenantSlug}/commerce/orders:
+    get:
+      operationId: listCommerceOrders
+      summary: List the caller's orders, or the tenant's for staff
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - name: scope
+          in: query
+          required: false
+          schema: { type: string, enum: [tenant] }
+        - name: userId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        "200": { description: Orders with items and payment }
+        "403": { description: Another buyer's orders require finance/admin/owner }
+  /tenants/{tenantSlug}/commerce/orders/{orderId}:
+    get:
+      operationId: getCommerceOrder
+      summary: Read one order
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200": { description: Order detail }
+        "404": { description: Order not found or not visible }
+  /tenants/{tenantSlug}/commerce/orders/{orderId}/refunds:
+    post:
+      operationId: refundCommerceOrder
+      summary: Refund a whole order or one line
+      description: >
+        Owner/admin only. The amount is computed server-side from stored order
+        rows: a line refund equals the line amount, a full refund uses the
+        remaining paid amount. Over-refunds and client-supplied amounts that do
+        not match are rejected. A successful refund revokes paid learning access
+        for the affected offerings and appends a negative settlement entry.
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommerceRefundInput" }
+      responses:
+        "201": { description: Refund recorded, order state and remaining amount }
+        "400": { description: Missing reason }
+        "403": { description: Not owner/admin }
+        "404": { description: Order or line not found }
+        "409": { description: Not refundable, already refunded, over-refund or amount mismatch }
+        "503": { description: Payment provider or enrollment grantor not configured }
+  /tenants/{tenantSlug}/commerce/settlements:
+    get:
+      operationId: listCommerceSettlements
+      summary: Read the tenant commerce ledger
+      description: Separate from the WP02 SaaS subscription ledger; never an invoice.
+      x-provisional: true
+      parameters:
+        - $ref: "#/components/parameters/TenantSlug"
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200 }
+      responses:
+        "200": { description: Ledger rows and sale/refund/balance summary }
+        "403": { description: Requires owner/admin }

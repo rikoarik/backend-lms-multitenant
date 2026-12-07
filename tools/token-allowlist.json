@@ -1,0 +1,13 @@
+[
+  {
+    "file": "apps/web/styles/globals.css",
+    "rule": "css-px",
+    "contains": "outline-offset",
+    "reason": "1px focus offset is a structural a11y affordance, not a reusable design decision"
+  },
+  {
+    "file": "apps/web/lib/config/branding.ts",
+    "rule": "raw-color",
+    "reason": "Contrast validator needs canonical white/dark constants; not UI styling."
+  }
+]

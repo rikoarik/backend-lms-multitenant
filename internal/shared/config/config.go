@@ -1,0 +1,132 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+
+// Config is typed startup configuration. Missing required values fail fast.
+// Secrets come from the environment/secret store only; never commit them.
+type Config struct {
+	Env             string
+	APIAddr         string
+	DatabaseURL     string
+	TestDatabaseURL string
+	LogLevel        string
+	// CORSOrigins is a comma-separated browser origin allowlist for local
+	// development. Empty means same-origin only.
+	CORSOrigins string
+	// PlatformAdminEmails is the provisional platform-operator allowlist used
+	// until the G1 platform role model is approved (ADR-004). Empty means no
+	// actor has platform access.
+	PlatformAdminEmails []string
+	// MediaStorageDir is the provisional local object-store root for WP03
+	// uploads and derived variants (ADR-005). A remote object store replaces
+	// this adapter at G1.
+	MediaStorageDir string
+}
+
+// Load reads and validates configuration. Local .env loading is done by the
+// caller (apps/api, apps/worker) via godotenv when present; this package never
+// imports provider SDKs or touches the network.
+func Load() (Config, error) {
+	cfg := Config{
+		Env:                 envOr("LMS_ENV", "development"),
+		APIAddr:             envOr("LMS_API_ADDR", ":8080"),
+		DatabaseURL:         strings.TrimSpace(os.Getenv("LMS_DATABASE_URL")),
+		TestDatabaseURL:     strings.TrimSpace(os.Getenv("LMS_TEST_DATABASE_URL")),
+		LogLevel:            envOr("LMS_LOG_LEVEL", "info"),
+		CORSOrigins:         strings.TrimSpace(os.Getenv("LMS_CORS_ORIGINS")),
+		PlatformAdminEmails: splitCSV(os.Getenv("LMS_PLATFORM_ADMIN_EMAILS")),
+		// Provisional local media root (ADR-005). Production must point this at
+		// a persistent volume when no object-store adapter is approved yet.
+		MediaStorageDir: envOr("LMS_MEDIA_STORAGE_DIR", "./.data/media"),
+	}
+	if cfg.DatabaseURL == "" {
+		// Local provisional default over the Postgres.app unix socket.
+		// Production must supply LMS_DATABASE_URL via secret store.
+		cfg.DatabaseURL = "postgres:///dexotic_lms_dev?host=/tmp&sslmode=disable"
+	}
+	if cfg.TestDatabaseURL == "" {
+		cfg.TestDatabaseURL = "postgres:///dexotic_lms_test?host=/tmp&sslmode=disable"
+	}
+	if cfg.APIAddr == "" {
+		return Config{}, fmt.Errorf("LMS_API_ADDR must not be empty")
+	}
+	switch cfg.LogLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		return Config{}, fmt.Errorf("LMS_LOG_LEVEL must be debug|info|warn|error, got %q", cfg.LogLevel)
+	}
+	if cfg.Env == "" {
+		cfg.Env = "development"
+	}
+	return cfg, nil
+}
+
+// IsProduction reports whether the process runs in a production environment.
+func (c Config) IsProduction() bool {
+	return strings.EqualFold(c.Env, "production")
+}
+
+// IsPlatformAdmin reports whether email is in the provisional platform
+// operator allowlist. Comparison is case-insensitive and the list is never
+// exposed to clients.
+func (c Config) IsPlatformAdmin(email string) bool {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return false
+	}
+	for _, candidate := range c.PlatformAdminEmails {
+		if candidate == email {
+			return true
+		}
+	}
+	return false
+}
+
+// Redacted returns cfg without secret material for logs/evidence.
+func (c Config) Redacted() map[string]string {
+	return map[string]string{
+		"env":      c.Env,
+		"apiAddr":  c.APIAddr,
+		"logLevel": c.LogLevel,
+		"dbSet":    boolStr(c.DatabaseURL != ""),
+		"testSet":  boolStr(c.TestDatabaseURL != ""),
+	}
+}
+
+func envOr(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// splitCSV normalizes a comma-separated allowlist. Empty entries are dropped
+// and values are lower-cased so duplicate casing cannot widen the list.
+func splitCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
+	for _, part := range parts {
+		value := strings.ToLower(strings.TrimSpace(part))
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	return out
+}
+
+func boolStr(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}

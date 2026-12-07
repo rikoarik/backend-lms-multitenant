@@ -1,0 +1,16 @@
+{
+  "name": "@lms/design-tokens",
+  "version": "1.0.0-fe.1",
+  "private": true,
+  "type": "module",
+  "description": "Single source of truth for Dexotic Universal LMS design tokens (web bindings).",
+  "exports": {
+    ".": "./dist/ts/tokens.ts",
+    "./values": "./dist/ts/tokens.values.ts",
+    "./css": "./dist/web/tokens.css",
+    "./manifest": "./tokens.json"
+  },
+  "scripts": {
+    "generate": "node scripts/generate.mjs"
+  }
+}

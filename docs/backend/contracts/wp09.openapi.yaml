@@ -1,0 +1,531 @@
+openapi: 3.1.0
+info:
+  title: Dexotic LMS — WP09 AI (provisional)
+  version: 0.0.9-wp09-provisional
+  description: >
+    Provisional contract fragment for the AI module. It is not merged into the
+    canonical `contracts/openapi/v1.yaml`; every operation remains
+    `x-provisional: true` and no G0–G5 approval is implied. Business rules
+    (entitlement, cap, allowlist, citations, draft-only authoring) are enforced
+    server-side in Go; the client must not treat this document as authority.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+tags:
+  - name: AI
+    description: Tenant AI policy, grounded tutor, authoring drafts and usage.
+
+paths:
+  /tenants/{tenantSlug}/ai/policy:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [AI]
+      operationId: getAIPolicy
+      summary: Read the tenant AI policy (admin only)
+      x-provisional: true
+      responses:
+        '200':
+          description: Current policy, or the fail-closed default when unset.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyEnvelope'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      tags: [AI]
+      operationId: updateAIPolicy
+      summary: Replace the tenant AI policy (admin only)
+      description: >
+        A policy never stores provider credentials. When enabled it needs a
+        non-empty model allowlist; the default model must belong to it.
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyInput'
+      responses:
+        '200':
+          description: Updated policy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyEnvelope'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /tenants/{tenantSlug}/ai/authoring/courses:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [AI]
+      operationId: authorCourseDraft
+      summary: Generate a course draft (instructor/admin)
+      description: >
+        Creates a DRAFT through the learning module port only. There is no
+        publish operation in this module; publishing stays with the owning
+        module and its approvals.
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CourseDraftInput'
+      responses:
+        '201':
+          description: Draft created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DraftEnvelope'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /tenants/{tenantSlug}/ai/authoring/questions:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [AI]
+      operationId: authorQuestionDraft
+      summary: Generate a question-bank draft (instructor/admin)
+      description: >
+        Writes a DRAFT through the assessment module port only. AI never approves,
+        publishes or grades a question.
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuestionDraftInput'
+      responses:
+        '201':
+          description: Draft created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DraftEnvelope'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /tenants/{tenantSlug}/ai/tutor:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [AI]
+      operationId: askAITutor
+      summary: Ask the grounded course tutor
+      description: >
+        Retrieval is limited to content the caller is authorized to read for the
+        tenant and course. An answer without at least one real citation is
+        replaced by an honest refusal; the response is still 200 with
+        `refused: true`.
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TutorInput'
+      responses:
+        '200':
+          description: Grounded answer or explicit refusal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TutorEnvelope'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /tenants/{tenantSlug}/ai/usage:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [AI]
+      operationId: getAIUsage
+      summary: Current-period usage and remaining cap
+      description: >
+        `limit`/`remaining` are null when the plan publishes no `ai_messages`
+        ceiling; metered AI calls then fail closed rather than running
+        unbounded.
+      x-provisional: true
+      responses:
+        '200':
+          description: Usage for the current UTC calendar month.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageEnvelope'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /tenants/{tenantSlug}/ai/feedback:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    post:
+      tags: [AI]
+      operationId: submitAIFeedback
+      summary: Rate one answer you own
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeedbackInput'
+      responses:
+        '201':
+          description: Feedback recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeedbackEnvelope'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+
+  parameters:
+    TenantSlug:
+      name: tenantSlug
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+
+  responses:
+    Validation:
+      description: Invalid input.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Denied:
+      description: Missing grant, disabled module/policy, allowlist miss or cap reached.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFound:
+      description: The referenced record does not exist in this tenant.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Conflict:
+      description: The feedback was already recorded.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unavailable:
+      description: Provider or policy dependency unavailable; fail closed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+
+  schemas:
+    Scope:
+      type: object
+      required: [tenantName, slug, preset, lifecycle, role]
+      properties:
+        tenantName: { type: string }
+        slug: { type: string }
+        preset: { type: string }
+        lifecycle: { type: string }
+        role: { type: string }
+
+    PolicyInput:
+      type: object
+      additionalProperties: false
+      required: [enabled, allowedModels, retentionDays]
+      properties:
+        enabled:
+          type: boolean
+        allowedModels:
+          type: array
+          description: Provider model identifiers; never a credential.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+        defaultModel:
+          type: string
+          maxLength: 128
+        retentionDays:
+          type: integer
+          minimum: 1
+          maximum: 3650
+        tutorInstructions:
+          type: string
+          maxLength: 4000
+        authoringInstructions:
+          type: string
+          maxLength: 4000
+
+    Policy:
+      type: object
+      required: [enabled, allowedModels, retentionDays]
+      properties:
+        enabled: { type: boolean }
+        allowedModels:
+          type: array
+          items: { type: string }
+        defaultModel: { type: string }
+        retentionDays: { type: integer }
+        tutorInstructions: { type: string }
+        authoringInstructions: { type: string }
+        updatedAt: { type: string, format: date-time }
+
+    CourseDraftInput:
+      type: object
+      additionalProperties: false
+      required: [brief]
+      properties:
+        brief:
+          type: string
+          minLength: 1
+        locale:
+          type: string
+          maxLength: 16
+        model:
+          type: string
+          maxLength: 128
+          description: Must be in the tenant allowlist or the call is denied.
+
+    QuestionDraftInput:
+      type: object
+      additionalProperties: false
+      required: [brief]
+      properties:
+        brief:
+          type: string
+          minLength: 1
+        kind:
+          type: string
+          enum: [single_choice, multiple_choice, true_false, short_answer, essay]
+        difficulty:
+          type: string
+          maxLength: 120
+        subject:
+          type: string
+          maxLength: 120
+        model:
+          type: string
+          maxLength: 128
+
+    TutorInput:
+      type: object
+      additionalProperties: false
+      required: [courseId, question]
+      properties:
+        courseId:
+          type: string
+          format: uuid
+        question:
+          type: string
+          minLength: 1
+        model:
+          type: string
+          maxLength: 128
+
+    FeedbackInput:
+      type: object
+      additionalProperties: false
+      required: [usageEventId, helpful]
+      properties:
+        usageEventId:
+          type: string
+          format: uuid
+        helpful:
+          type: boolean
+        comment:
+          type: string
+          maxLength: 2000
+
+    Citation:
+      type: object
+      required: [chunkRef]
+      properties:
+        chunkRef: { type: string }
+        sourceTitle: { type: string }
+        sourceLocator: { type: string }
+        quote: { type: string }
+
+    Draft:
+      type: object
+      required: [id, status, model, usageEventId]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          const: draft
+        model: { type: string }
+        usageEventId:
+          type: string
+          format: uuid
+        remaining:
+          type: integer
+          nullable: true
+
+    TutorAnswer:
+      type: object
+      required: [text, refused, model, usageEventId, citations]
+      properties:
+        text: { type: string }
+        refused: { type: boolean }
+        model: { type: string }
+        usageEventId:
+          type: string
+          format: uuid
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Citation'
+        remaining:
+          type: integer
+          nullable: true
+
+    Usage:
+      type: object
+      required: [periodStart, periodEnd, used, byFeature, refused, retentionDays, policyEnabled]
+      properties:
+        periodStart: { type: string, format: date-time }
+        periodEnd: { type: string, format: date-time }
+        limit:
+          type: integer
+          nullable: true
+        used: { type: integer }
+        remaining:
+          type: integer
+          nullable: true
+        byFeature:
+          type: object
+          additionalProperties:
+            type: integer
+        refused: { type: integer }
+        retentionDays: { type: integer }
+        policyEnabled: { type: boolean }
+
+    PolicyEnvelope:
+      type: object
+      required: [data, correlationId]
+      properties:
+        data:
+          type: object
+          required: [scope, policy]
+          properties:
+            scope:
+              $ref: '#/components/schemas/Scope'
+            policy:
+              $ref: '#/components/schemas/Policy'
+        correlationId: { type: string }
+
+    DraftEnvelope:
+      type: object
+      required: [data, correlationId]
+      properties:
+        data:
+          type: object
+          required: [scope, draft]
+          properties:
+            scope:
+              $ref: '#/components/schemas/Scope'
+            draft:
+              $ref: '#/components/schemas/Draft'
+        correlationId: { type: string }
+
+    TutorEnvelope:
+      type: object
+      required: [data, correlationId]
+      properties:
+        data:
+          type: object
+          required: [scope, answer]
+          properties:
+            scope:
+              $ref: '#/components/schemas/Scope'
+            answer:
+              $ref: '#/components/schemas/TutorAnswer'
+        correlationId: { type: string }
+
+    UsageEnvelope:
+      type: object
+      required: [data, correlationId]
+      properties:
+        data:
+          type: object
+          required: [scope, usage]
+          properties:
+            scope:
+              $ref: '#/components/schemas/Scope'
+            usage:
+              $ref: '#/components/schemas/Usage'
+        correlationId: { type: string }
+
+    FeedbackEnvelope:
+      type: object
+      required: [data, correlationId]
+      properties:
+        data:
+          type: object
+          required: [scope, recorded]
+          properties:
+            scope:
+              $ref: '#/components/schemas/Scope'
+            recorded: { type: boolean }
+        correlationId: { type: string }
+
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, retryable]
+          properties:
+            code:
+              type: string
+              enum: [validation, denied, not_found, conflict, unavailable, internal]
+            message: { type: string }
+            correlationId: { type: string }
+            retryable: { type: boolean }

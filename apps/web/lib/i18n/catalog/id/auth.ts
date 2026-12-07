@@ -1,0 +1,78 @@
+import type { Catalog } from "../types";
+
+/** Authentication, MFA and password recovery. */
+export const auth: Catalog = {
+  Authentication: "Autentikasi",
+  "you@example.org": "you@example.org",
+  "000000": "000000",
+  "Simulated sign-in · Step 1 of 2": "Masuk simulasi · Langkah 1 dari 2",
+  "One global account across organizations. This demo never stores or transmits credentials.":
+    "Satu akun global untuk berbagai organisasi. Demo ini tidak pernah menyimpan atau mengirim kredensial.",
+  "or continue with email": "atau lanjutkan dengan email",
+  "Hide password": "Sembunyikan kata sandi",
+  "Show password": "Tampilkan kata sandi",
+  "Forgot password": "Lupa kata sandi",
+  "Step 2 of 2 · Second factor": "Langkah 2 dari 2 · Faktor kedua",
+  "Verify and continue": "Verifikasi dan lanjutkan",
+  "Use a different account": "Gunakan akun lain",
+  "Account recovery": "Pemulihan akun",
+  "Request a reset link": "Minta tautan pengaturan ulang",
+  "Back to sign in": "Kembali ke halaman masuk",
+  "Synthetic identities only. Selecting a demo chip fills the form without signing in.":
+    "Hanya identitas sintetis. Memilih chip demo mengisi formulir tanpa langsung masuk.",
+  "DexSkill workspace preview": "Pratinjau ruang kerja DexSkill",
+  "Enter the six-digit code from your authenticator. In this demo the code is":
+    "Masukkan kode enam digit dari aplikasi autentikator. Di demo ini kodenya",
+  "no real factor is enrolled.": "tidak ada faktor asli yang terdaftar.",
+  "Demo password": "Kata sandi demo",
+  "Change password (demo)": "Ubah kata sandi (demo)",
+  "Request a new link": "Minta tautan baru",
+  "Simulated reset": "Reset simulasi",
+  "Synthetic preview": "Pratinjau sintetis",
+  "Open the reset screen (demo)": "Buka layar reset (demo)",
+  "Weekly learning activity": "Aktivitas belajar mingguan",
+  "{message} {attempts} attempt(s) left.": "{message} Sisa {attempts} percobaan.",
+  "Fill demo code 246810": "Isi kode demo 246810",
+  "For privacy, the response is the same whether or not an account exists. No email is sent in this demo.":
+    "Demi privasi, respons yang ditampilkan sama baik akun tersedia maupun tidak. Tidak ada email yang dikirim pada demo ini.",
+  "Request recorded": "Permintaan tercatat",
+  "This frontend cannot send email or reset a credential. The next screen is explicitly a demo reset surface, not proof of delivery.":
+    "Antarmuka ini tidak dapat mengirim email atau mengatur ulang kredensial. Layar berikutnya secara eksplisit merupakan tampilan reset demo, bukan bukti pengiriman.",
+  "Return to sign in": "Kembali ke halaman masuk",
+  "The demo token is": "Token demo adalah",
+  "try a wrong token, a short password or mismatched confirmation to see each error.":
+    "coba masukkan token yang salah, kata sandi terlalu pendek, atau konfirmasi yang tidak cocok untuk melihat setiap galat.",
+  "Demo token: {token}": "Token demo: {token}",
+  "Demo complete": "Demo selesai",
+  "No password, token or account was changed. A production reset requires server-side token validation, single use, expiry and audit.":
+    "Tidak ada kata sandi, token, atau akun yang diubah. Pengaturan ulang produksi memerlukan validasi token di sisi server, sekali pakai, kedaluwarsa, dan audit.",
+  "Link expired": "Tautan kedaluwarsa",
+  "Request a new link from the sign-in screen. Expired links cannot be reused; this demo does not expose any account details for an expired token.":
+    "Minta tautan baru dari layar masuk. Tautan kedaluwarsa tidak dapat digunakan lagi; demo ini tidak menampilkan detail akun apa pun untuk token yang kedaluwarsa.",
+  "“Every campus, cohort, and permission stays in one calm workspace from day one.”":
+    "“Setiap kampus, kohort, dan izin akses tertata rapi dalam satu ruang kerja sejak hari pertama.”",
+  "7-day window": "Rentang 7 hari",
+  "On track": "Sesuai jadwal",
+  "Active offerings": "Penawaran kelas aktif",
+  "Completion rate": "Tingkat penyelesaian",
+  "Growth · active": "Growth · aktif",
+  "Nusantara Institute overview": "Ringkasan Nusantara Institute",
+  "Tenant owner": "Pemilik tenant",
+  "+3.1 pts": "+3,1 poin",
+  "+2 wk": "+2 mgg",
+  "Learner mode": "Mode pembelajar",
+  "My learning workspace": "Ruang belajar saya",
+  "Learner · 2 campuses": "Pembelajar · 2 kampus",
+  "Lessons this week": "Pelajaran minggu ini",
+  "Course progress": "Progres kursus",
+  "3 active": "3 aktif",
+  "Upcoming tasks": "Tugas mendatang",
+  "Next 48h": "48 jam ke depan",
+  "Platform tenant directory": "Direktori tenant platform",
+  "Platform superadmin": "Superadmin platform",
+  "Active tenants": "Tenant aktif",
+  "6 sectors": "6 sektor",
+  "Provisioned seats": "Kursi tersedia",
+  "Open cases": "Kasus terbuka",
+  "Bounded": "Terbatas",
+};

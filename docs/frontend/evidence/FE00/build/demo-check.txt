@@ -1,0 +1,1 @@
+prod-build check: OK (explicit demo build includes 26 mock marker hits)

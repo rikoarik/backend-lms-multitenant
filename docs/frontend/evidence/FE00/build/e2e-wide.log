@@ -1,0 +1,94 @@
+npm notice run dexotic-universal-lms@1.0.0-fe.0 npx
+npm notice run 'playwright' test --project=wide --reporter=line --output=test-results-mine
+[WebServer] npm notice run dexotic-universal-lms@1.0.0-fe.0 npx
+
+[WebServer] npm notice run 'next' dev -p 3100
+
+
+Running 82 tests using 1 worker
+
+[1/82] [wide] › e2e/ai.spec.ts:39:1 › AI-01 tutor is consent-gated and never calls a model
+[2/82] [wide] › e2e/ai.spec.ts:50:1 › AI-02 authoring produces a draft that is never auto-published
+[3/82] [wide] › e2e/ai.spec.ts:64:1 › AI-03 suggestion reject requires a reason
+[4/82] [wide] › e2e/ai.spec.ts:74:1 › AI-04 settings never return a credential
+[5/82] [wide] › e2e/closure-audit.spec.ts:28:3 › 96-route closure audit (desktop) › every registered route renders without a server error
+[6/82] [wide] › e2e/closure-audit.spec.ts:60:5 › baseline accessibility and layout › a11y baseline /
+[7/82] [wide] › e2e/closure-audit.spec.ts:60:5 › baseline accessibility and layout › a11y baseline /auth/sign-in
+[8/82] [wide] › e2e/closure-audit.spec.ts:60:5 › baseline accessibility and layout › a11y baseline /account/workspaces
+[9/82] [wide] › e2e/closure-audit.spec.ts:60:5 › baseline accessibility and layout › a11y baseline /onboarding/setup
+[10/82] [wide] › e2e/closure-audit.spec.ts:60:5 › baseline accessibility and layout › a11y baseline /status/access
+[11/82] [wide] › e2e/closure-audit.spec.ts:60:5 › baseline accessibility and layout › a11y baseline /t/nusantara/overview
+[12/82] [wide] › e2e/closure-audit.spec.ts:60:5 › baseline accessibility and layout › a11y baseline /dev/gallery
+[13/82] [wide] › e2e/closure-audit.spec.ts:96:3 › baseline accessibility and layout › skip link is the first keyboard stop
+[14/82] [wide] › e2e/commerce.spec.ts:37:1 › CO-01 storefront separates price from visibility
+[15/82] [wide] › e2e/commerce.spec.ts:48:1 › CO-02 checkout never confirms a payment
+[16/82] [wide] › e2e/commerce.spec.ts:58:1 › CO-05 refund requires a reason and keeps ledgers separate
+[17/82] [wide] › e2e/commerce.spec.ts:77:1 › CO-06 export stays queued without a worker
+[18/82] [wide] › e2e/corporate.spec.ts:30:1 › CP-01 groups and onboarding path are explicit in a corporate workspace
+[19/82] [wide] › e2e/corporate.spec.ts:40:1 › CP-03 rejects a short reason with a real error and keeps the original state
+[20/82] [wide] › e2e/corporate.spec.ts:56:1 › CM-01 private feed reports a post without hiding it
+[21/82] [wide] › e2e/corporate.spec.ts:68:1 › CM-04 rejects a short reason with a real error, then records the decision
+[22/82] [wide] › e2e/corporate.spec.ts:82:1 › a preset without the module is denied instead of rendering another preset's data
+[23/82] [wide] › e2e/exams.spec.ts:28:1 › EX-01 sessions list states, eligibility and non-biometric notice
+[24/82] [wide] › e2e/exams.spec.ts:41:1 › EX-01 rejects an inverted window
+[25/82] [wide] › e2e/exams.spec.ts:51:1 › EX-02 incident monitor requires a reason and blocks re-granting an expired accommodation
+[26/82] [wide] › e2e/foundation.spec.ts:11:1 › marketing home renders real content and demo label
+[27/82] [wide] › e2e/foundation.spec.ts:23:1 › sign-in requires the simulated second factor
+[28/82] [wide] › e2e/foundation.spec.ts:42:1 › workspaces and profile show membership-scoped data
+[29/82] [wide] › e2e/foundation.spec.ts:60:1 › setup wizard validates and reaches review
+[30/82] [wide] › e2e/foundation.spec.ts:79:1 › assisted onboarding renders CSV issues and provisioning states
+[31/82] [wide] › e2e/foundation.spec.ts:91:1 › activation checklist toggles a mock item
+[32/82] [wide] › e2e/foundation.spec.ts:105:1 › system states are distinct and recoverable
+[33/82] [wide] › e2e/foundation.spec.ts:123:1 › tenant shell exposes navigation, context and demo controls
+[34/82] [wide] › e2e/foundation.spec.ts:139:1 › component gallery covers states and keyboard focus
+[35/82] [wide] › e2e/foundation.spec.ts:149:1 › simulated state selector changes the screen deterministically
+[36/82] [wide] › e2e/foundation.spec.ts:159:1 › mobile drawer keeps focus inside and Escape restores the trigger
+[37/82] [wide] › e2e/foundation.spec.ts:175:1 › reset confirmation exposes token, weak-password and mismatch errors
+[38/82] [wide] › e2e/foundation.spec.ts:195:1 › deletion validation error is visible inside the dialog
+[39/82] [wide] › e2e/foundation.spec.ts:205:1 › accepting an invitation adds the membership and disables the invitation
+[40/82] [wide] › e2e/i18n.spec.ts:4:3 › interface language › public site switches to Indonesian, sets lang and persists after reload
+[41/82] [wide] › e2e/i18n.spec.ts:19:3 › interface language › workspace shell is Indonesian and the choice survives navigation
+[42/82] [wide] › e2e/i18n.spec.ts:38:3 › interface language › account preference selects the interface language
+[43/82] [wide] › e2e/learner.spec.ts:28:1 › LE-01 learner home shows resume, tasks and activity
+[44/82] [wide] › e2e/learner.spec.ts:39:1 › LE-04 player shows offline pending completion and an AI shell that never sends
+[45/82] [wide] › e2e/learner.spec.ts:52:1 › LE-06 attempt keeps the timer server-authoritative and submits to review
+[46/82] [wide] › e2e/learner.spec.ts:65:1 › LE-07 withheld result never shows a zero score
+[47/82] [wide] › e2e/learner.spec.ts:76:1 › LE-12 public verification exposes minimum data for a valid and unknown token
+[48/82] [wide] › e2e/learning.spec.ts:28:1 › LR-01 course catalogue shows scoped courses, validation and notices
+[49/82] [wide] › e2e/learning.spec.ts:39:1 › LR-02 builder requires an explicit save and guards unsaved exit
+[50/82] [wide] › e2e/learning.spec.ts:56:1 › LR-03 version history marks published versions immutable
+[51/82] [wide] › e2e/learning.spec.ts:67:1 › LR-09 evaluation requires a reason to change a recorded grade
+[52/82] [wide] › e2e/learning.spec.ts:83:1 › LR-12 media never advances to ready without a provider
+[53/82] [wide] › e2e/learning.spec.ts:95:1 › remaining learning routes render one h1 without page overflow
+[54/82] [wide] › e2e/learning.spec.ts:114:1 › LR-13 certificates render for an owner
+[55/82] [wide] › e2e/live.spec.ts:37:1 › LV-01 session list shows states, seats and recording policy
+[56/82] [wide] › e2e/live.spec.ts:49:1 › LV-02 lobby gates join behind consent and never requests a device
+[57/82] [wide] › e2e/live.spec.ts:62:1 › LV-03 room states the token failure and never fakes media
+[58/82] [wide] › e2e/live.spec.ts:73:1 › LV-04 attendance correction requires a reason
+[59/82] [wide] › e2e/live.spec.ts:85:1 › LV-05 replay shows a transcript and no stream URL
+[60/82] [wide] › e2e/platform.spec.ts:31:1 › PL-01 overview shows defined metrics, alerts and real service health
+[61/82] [wide] › e2e/platform.spec.ts:45:1 › PL-02 lifecycle suspend needs reason, slug confirmation and re-auth copy
+[62/82] [wide] › e2e/platform.spec.ts:71:1 › PL-02/PL-07 support access rejects missing reason and self-approval, then ends a grant
+[63/82] [wide] › e2e/platform.spec.ts:99:1 › PL-05 reconciliation separates ledgers, shows pending and has no card data
+[64/82] [wide] › e2e/reporting.spec.ts:27:1 › RP-01 reports show explicit definitions and a null as not measured
+[65/82] [wide] › e2e/reporting.spec.ts:50:1 › RP-02 export stays queued and offers no download
+[66/82] [wide] › e2e/reporting.spec.ts:66:1 › IN-01 shows credentials and webhooks without a secret or a delivery
+[67/82] [wide] › e2e/reporting.spec.ts:82:1 › IN-02 maps, validates and queues an import without writing a row
+[68/82] [wide] › e2e/reporting.spec.ts:96:1 › AT-01 enabling a rule requires a reason
+[69/82] [wide] › e2e/reporting.spec.ts:111:1 › AT-02 run history names the failing step and disables retry
+[70/82] [wide] › e2e/school.spec.ts:47:1 › SC-01 academic year shows terms, classes and config rules
+[71/82] [wide] › e2e/school.spec.ts:58:1 › SC-03 attendance correction requires a reason
+[72/82] [wide] › e2e/school.spec.ts:72:1 › SC-04 report card publish is blocked while a subject is ungraded
+[73/82] [wide] › e2e/school.spec.ts:84:1 › SC-07 guardian portal shows only the linked child
+[74/82] [wide] › e2e/school.spec.ts:94:1 › HE-03 grade report shows the configured scale and refuses to lock ungraded rows
+[75/82] [wide] › e2e/school.spec.ts:105:1 › remaining school and university routes render a single h1 without overflow
+[76/82] [wide] › e2e/shell.spec.ts:15:1 › sidebar collapses to a rail, keeps accessible names and persists
+[77/82] [wide] › e2e/shell.spec.ts:39:1 › custom dropdown selects a report and moves focus back to the trigger
+[78/82] [wide] › e2e/shell.spec.ts:53:1 › lobby consent gates a real navigation into the room
+[79/82] [wide] › e2e/tenant.spec.ts:13:1 › TN-01 tenant overview shows scoped KPIs, chart, queues and checklist
+[80/82] [wide] › e2e/tenant.spec.ts:32:1 › TN-03 members search, invite dialog and scoped notice
+[81/82] [wide] › e2e/tenant.spec.ts:59:1 › TN-05 branding validates accent, guards unsaved changes and saves in demo
+[82/82] [wide] › e2e/tenant.spec.ts:80:1 › TN-07 billing separates SaaS from commerce and blocks plan commitment
+  3 skipped
+  79 passed (2.8m)
+EXIT:0

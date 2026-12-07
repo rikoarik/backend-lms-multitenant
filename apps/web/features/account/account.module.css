@@ -1,0 +1,353 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--size-ai-panel);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.aside {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.identityName {
+  color: var(--color-text-primary);
+  font-size: var(--text-h3-size);
+  font-weight: var(--text-h3-weight);
+}
+
+.identityEmail {
+  color: var(--color-text-muted);
+  font-size: var(--text-meta-size);
+}
+
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.checkStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-top: var(--space-4);
+}
+
+.sessionList {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  list-style: none;
+}
+
+.session {
+  padding: var(--space-3) var(--space-2);
+  background: transparent;
+  border: 0;
+  border-bottom: var(--border-width) solid var(--color-studio-line);
+  border-radius: var(--radius-none);
+  transition: background-color var(--motion-hover) var(--motion-ease-out);
+}
+
+.session:last-child {
+  border-bottom: 0;
+}
+
+.session:hover {
+  background: var(--color-surface-subtle);
+}
+
+.sessionHead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.sessionIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-control);
+  height: var(--size-control);
+  flex: none;
+  background: var(--color-surface-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+}
+
+.sessionBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.sessionTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  color: var(--color-text-primary);
+  font-size: var(--text-body-strong-size);
+  font-weight: var(--text-body-strong-weight);
+}
+
+.sessionMeta {
+  margin-top: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-meta-size);
+  line-height: var(--text-meta-line);
+}
+
+.dataBlock {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.dataTitle {
+  color: var(--color-text-primary);
+  font-size: var(--text-body-strong-size);
+  font-weight: var(--text-body-strong-weight);
+}
+
+.dataText {
+  max-width: var(--size-prose-max);
+  margin-top: var(--space-1);
+  color: var(--color-text-secondary);
+  font-size: var(--text-meta-size);
+  line-height: var(--text-meta-line);
+}
+
+.divider {
+  margin: var(--space-4) 0;
+  border: 0;
+  border-top: var(--border-width) solid var(--color-border-subtle);
+}
+
+.dangerZone {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.dialogField {
+  margin-top: var(--space-4);
+}
+
+.sideLink {
+  display: inline-block;
+  margin-top: var(--space-3);
+  font-size: var(--text-meta-size);
+}
+
+.sectionTitle {
+  margin-bottom: var(--space-3);
+  font-family: var(--font-display);
+  color: var(--color-ink-deep);
+  font-size: var(--text-h2-size);
+  line-height: var(--text-h2-line);
+  font-weight: var(--weight-semibold);
+}
+
+.membershipGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5);
+}
+
+.membership,
+.membershipCurrent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-6);
+  background: var(--color-surface);
+  border: var(--border-width) solid var(--color-studio-line);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+  transition:
+    box-shadow var(--motion-state) var(--motion-ease-out),
+    border-color var(--motion-hover) var(--motion-ease-out);
+}
+
+.membership:hover,
+.membershipCurrent:hover {
+  border-color: var(--color-studio-line-strong);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.membershipCurrent {
+  background: var(--color-surface-subtle);
+  border-color: var(--color-ink-deep);
+  box-shadow: none;
+}
+
+.membershipHead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.membershipHead > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.memberLogo {
+  display: grid;
+  place-items: center;
+  width: var(--size-control);
+  height: var(--size-control);
+  flex: none;
+  background: var(--color-ink-deep);
+  border-radius: var(--radius-sm);
+  color: var(--color-on-accent);
+  font-family: var(--font-display);
+  font-size: var(--text-meta-size);
+  font-weight: var(--weight-semibold);
+  box-shadow: none;
+}
+
+.membershipName {
+  font-family: var(--font-display);
+  color: var(--color-ink-deep);
+  font-size: var(--text-h3-size);
+  line-height: var(--text-h3-line);
+  font-weight: var(--weight-semibold);
+}
+
+.membershipMeta {
+  color: var(--color-text-muted);
+  font-size: var(--text-meta-size);
+  line-height: var(--text-meta-line);
+}
+
+.badgeRow {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.invitation {
+  padding: 0;
+}
+
+.invitationRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.invitationRow > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.invitationRow .actions {
+  margin-top: 0;
+}
+
+.recentList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  list-style: none;
+}
+
+.recentItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3);
+  margin: 0 calc(var(--space-3) * -1);
+  border-radius: var(--radius-md);
+  font-size: var(--text-body-size);
+  font-weight: var(--weight-medium);
+  color: var(--color-ink-deep);
+  transition: background-color var(--motion-hover) var(--motion-ease-out);
+}
+
+.recentItem:hover {
+  background: var(--color-surface-subtle);
+}
+
+.recentMeta {
+  flex: 1;
+  color: var(--color-text-muted);
+  font-size: var(--text-meta-size);
+  font-weight: var(--weight-regular);
+}
+
+@media (max-width: 1023px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  .formGrid,
+  .membershipGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sessionHead {
+    flex-wrap: wrap;
+  }
+
+  .invitationRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .invitationRow > div:first-child {
+    flex-basis: auto;
+  }
+
+  .invitationRow .actions {
+    width: 100%;
+    margin-top: var(--space-1);
+  }
+
+  .recentItem {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+  }
+
+  .recentMeta {
+    flex: none;
+  }
+}
