@@ -364,9 +364,12 @@ export const loaders: ScreenLoaderMap = {
       const cases = list.cases.map((dto) => mapCase(dto, ""));
 
       let detail: SupportCaseVM | null = null;
-      if (query?.id) {
+      // The queue's open-case selector defaults to the first row, so the panel
+      // shows that case instead of an empty detail beside a filled select.
+      const detailId = query?.id ?? cases[0]?.id;
+      if (detailId) {
         try {
-          const extra = await platformApi.supportCase(query.id);
+          const extra = await platformApi.supportCase(detailId);
           const summary =
             extra.case.summary?.trim() || "No support summary has been recorded for this case.";
           detail = mapCase(extra.case, summary);

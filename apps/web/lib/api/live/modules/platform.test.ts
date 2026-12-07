@@ -196,11 +196,15 @@ describe("PL-07 support case queue", () => {
     signIn();
     const calls = stubApi([
       { match: (p) => p.endsWith("/platform/support/cases"), body: QUEUE },
+      {
+        match: (p) => p.endsWith(`/platform/support/cases/${CASE_A.id}`),
+        body: { asOf: QUEUE.asOf, access: ACCESS, case: { ...CASE_A, summary: "" } },
+      },
     ]);
     const { loaders } = await import("@/lib/api/live/modules/platform");
     const payload = await loaders["PL-07"]!();
 
-    expect(calls.map((call) => call.path)).toHaveLength(1);
+    expect(calls).toHaveLength(2);
     expect(calls[0]?.path).toMatch(/\/platform\/support\/cases$/);
     expect(payload.cases).toHaveLength(2);
     expect(payload.cases[0]?.severityLabel).toBe("High");
@@ -210,8 +214,9 @@ describe("PL-07 support case queue", () => {
     expect(payload.table.rows).toHaveLength(2);
     expect(payload.table.rows[0]?.cells.case?.sub).toBe("Roster CSV rejected");
     expect(payload.table.rows[0]?.cells.tenant?.sub).toBe("/t/sekolah");
-    // No ?case= query: the detail pane stays empty instead of guessing a case.
-    expect(payload.detail).toBeNull();
+    // No ?case= query: the first queue row is selected so the detail pane and
+    // the case selector agree.
+    expect(payload.detail?.id).toBe(CASE_A.id);
     // Only unresolved cases are offered for a support grant.
     expect(payload.supportAccess.caseOptions.map((option) => option.id)).toEqual([CASE_A.id]);
     expect(payload.supportAccess.grants).toEqual([]);
@@ -271,7 +276,7 @@ describe("PL-07 support case queue", () => {
 
   it("renders an empty queue without an error", async () => {
     signIn();
-    stubApi([
+    const calls = stubApi([
       { match: (p) => p.endsWith("/platform/support/cases"), body: { ...QUEUE, cases: [], audit: [] } },
     ]);
     const { loaders } = await import("@/lib/api/live/modules/platform");
@@ -280,6 +285,9 @@ describe("PL-07 support case queue", () => {
     expect(payload.table.rows).toEqual([]);
     expect(payload.table.total).toBe(0);
     expect(payload.audit).toEqual([]);
+    // No case exists, so no detail request is made and none is invented.
+    expect(payload.detail).toBeNull();
+    expect(calls).toHaveLength(1);
   });
 });
 
