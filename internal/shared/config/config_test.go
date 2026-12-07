@@ -25,3 +25,21 @@ func TestIsPlatformAdminFailsClosed(t *testing.T) {
 		t.Fatal("empty allowlist must deny everyone")
 	}
 }
+
+// Production password-only sessions must never authorize platform-console
+// routes, even when LMS_PLATFORM_ADMIN_EMAILS is populated (WP16).
+func TestPlatformPolicyEmailsFailsClosedInProduction(t *testing.T) {
+	prod := Config{Env: "production", PlatformAdminEmails: splitCSV("ops@example.com")}
+	if got := prod.PlatformPolicyEmails(); got != nil {
+		t.Fatalf("production policy emails = %#v, want nil", got)
+	}
+	prodUpper := Config{Env: "PRODUCTION", PlatformAdminEmails: splitCSV("ops@example.com")}
+	if got := prodUpper.PlatformPolicyEmails(); got != nil {
+		t.Fatalf("case-varied production policy emails = %#v, want nil", got)
+	}
+	dev := Config{Env: "development", PlatformAdminEmails: splitCSV("Ops@Example.com")}
+	got := dev.PlatformPolicyEmails()
+	if len(got) != 1 || got[0] != "ops@example.com" {
+		t.Fatalf("development policy emails = %#v", got)
+	}
+}

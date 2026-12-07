@@ -85,9 +85,22 @@ func (c Config) IsProduction() bool {
 	return strings.EqualFold(c.Env, "production")
 }
 
+// PlatformPolicyEmails returns the allowlist that may authorize platform
+// console routes. Production denies every password-only session outright
+// (WP16), so the list is empty there regardless of configuration. Keeping the
+// decision here makes the fail-closed rule testable instead of living only in
+// apps/api/main.go.
+func (c Config) PlatformPolicyEmails() []string {
+	if c.IsProduction() {
+		return nil
+	}
+	return c.PlatformAdminEmails
+}
+
 // IsPlatformAdmin reports whether email is in the provisional platform
 // operator allowlist. Comparison is case-insensitive and the list is never
-// exposed to clients.
+// exposed to clients. Production platform access is decided by
+// PlatformPolicyEmails, not by this helper.
 func (c Config) IsPlatformAdmin(email string) bool {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if email == "" {
