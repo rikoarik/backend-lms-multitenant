@@ -11,7 +11,7 @@
 # - needs LMS_DATABASE_URL (managed Postgres, e.g. Neon/Supabase) + the
 #   secrets documented in .env.example.
 
-FROM golang:1.27-alpine AS build
+FROM golang:1.27.4-alpine AS build
 WORKDIR /src
 
 # Dependencies first for layer caching.
@@ -33,5 +33,9 @@ WORKDIR /app
 COPY --from=build /out/api /app/api
 USER appuser
 EXPOSE 8080
+# config.Load() defaults LMS_ENV to "development". A deployed container must not
+# run dev-only behaviour (password-only platform access, local stub providers),
+# and config.Load() requires LMS_DATABASE_URL when LMS_ENV=production.
+ENV LMS_ENV=production
 ENV LMS_MEDIA_STORAGE_DIR=/tmp/dexotic-lms-media
 CMD ["/app/api"]
