@@ -26,10 +26,26 @@ type SessionRepo interface {
 	Create(ctx context.Context, s *identityDomain.Session) error
 	FindByID(ctx context.Context, id uuid.UUID) (*identityDomain.Session, error)
 	FindByTokenHash(ctx context.Context, hash string) (*identityDomain.Session, error)
+	// ListByUser returns every session ever issued to the user, newest first.
+	// Liveness (revoked/expired) is decided by the caller with one clock.
+	ListByUser(ctx context.Context, userID uuid.UUID) ([]*identityDomain.Session, error)
 	Revoke(ctx context.Context, id uuid.UUID, at time.Time) error
 	RevokeByUser(ctx context.Context, userID uuid.UUID, at time.Time) error
 	Touch(ctx context.Context, id uuid.UUID, at time.Time) error
 	UpdateWorkspace(ctx context.Context, id uuid.UUID, tenantID *uuid.UUID, branchID, mode string) error
+}
+
+// PreferenceRepo port. An absent row means "provisional defaults", which the
+// application resolves; Get returns a not_found typed error in that case.
+type PreferenceRepo interface {
+	Get(ctx context.Context, userID uuid.UUID) (*identityDomain.Preferences, error)
+	Upsert(ctx context.Context, p *identityDomain.Preferences) error
+}
+
+// DeletionRequestRepo port.
+type DeletionRequestRepo interface {
+	Create(ctx context.Context, r *identityDomain.DeletionRequest) error
+	LatestByUser(ctx context.Context, userID uuid.UUID) (*identityDomain.DeletionRequest, error)
 }
 
 // PasswordResetRepo port.
@@ -44,6 +60,8 @@ type Repos interface {
 	Users() UserRepo
 	Sessions() SessionRepo
 	PasswordResets() PasswordResetRepo
+	Preferences() PreferenceRepo
+	DeletionRequests() DeletionRequestRepo
 }
 
 // RepoFactory binds repository implementations to an executor.

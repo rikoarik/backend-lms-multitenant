@@ -26,6 +26,7 @@ type Session struct {
 	IP             string
 	ExpiresAt      time.Time
 	RevokedAt      *time.Time
+	LastUsedAt     *time.Time
 	CreatedAt      time.Time
 	ActiveTenantID *uuid.UUID
 	ActiveBranchID string

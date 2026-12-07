@@ -32,6 +32,12 @@ func (r *repos) Sessions() identityApp.SessionRepo { return &SessionRepo{exec: r
 func (r *repos) PasswordResets() identityApp.PasswordResetRepo {
 	return &PasswordResetRepo{exec: r.exec}
 }
+func (r *repos) Preferences() identityApp.PreferenceRepo {
+	return &PreferenceRepo{exec: r.exec}
+}
+func (r *repos) DeletionRequests() identityApp.DeletionRequestRepo {
+	return &DeletionRequestRepo{exec: r.exec}
+}
 
 // UserRepo pgx impl.
 type UserRepo struct{ exec db.Executor }
@@ -98,11 +104,11 @@ func (r *SessionRepo) Create(ctx context.Context, s *identityDomain.Session) err
 	return nil
 }
 
-const sessionCols = `id,user_id,token_hash,device,ip,expires_at,revoked_at,created_at,active_tenant_id,active_branch_id,mode`
+const sessionCols = `id,user_id,token_hash,device,ip,expires_at,revoked_at,last_used_at,created_at,active_tenant_id,active_branch_id,mode`
 
 func scanSession(row pgx.Row) (*identityDomain.Session, error) {
 	var s identityDomain.Session
-	err := row.Scan(&s.ID, &s.UserID, &s.TokenHash, &s.Device, &s.IP, &s.ExpiresAt, &s.RevokedAt,
+	err := row.Scan(&s.ID, &s.UserID, &s.TokenHash, &s.Device, &s.IP, &s.ExpiresAt, &s.RevokedAt, &s.LastUsedAt,
 		&s.CreatedAt, &s.ActiveTenantID, &s.ActiveBranchID, &s.Mode)
 	if err != nil {
 		return nil, mapErr(err, "session not found")
@@ -116,6 +122,31 @@ func (r *SessionRepo) FindByID(ctx context.Context, id uuid.UUID) (*identityDoma
 
 func (r *SessionRepo) FindByTokenHash(ctx context.Context, hash string) (*identityDomain.Session, error) {
 	return scanSession(r.exec.QueryRow(ctx, `SELECT `+sessionCols+` FROM sessions WHERE token_hash=$1`, hash))
+}
+
+// ListByUser returns every session issued to the user. Ordering is most
+// recently used first, then most recently created, so the device list is
+// stable even while sessions are touched.
+func (r *SessionRepo) ListByUser(ctx context.Context, userID uuid.UUID) ([]*identityDomain.Session, error) {
+	rows, err := r.exec.Query(ctx, `SELECT `+sessionCols+` FROM sessions WHERE user_id=$1
+		ORDER BY COALESCE(last_used_at, created_at) DESC, created_at DESC`, userID)
+	if err != nil {
+		return nil, mapErr(err, "failed to list sessions")
+	}
+	defer rows.Close()
+	out := make([]*identityDomain.Session, 0, 8)
+	for rows.Next() {
+		var s identityDomain.Session
+		if err := rows.Scan(&s.ID, &s.UserID, &s.TokenHash, &s.Device, &s.IP, &s.ExpiresAt, &s.RevokedAt, &s.LastUsedAt,
+			&s.CreatedAt, &s.ActiveTenantID, &s.ActiveBranchID, &s.Mode); err != nil {
+			return nil, mapErr(err, "failed to read session")
+		}
+		out = append(out, &s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, mapErr(err, "failed to list sessions")
+	}
+	return out, nil
 }
 
 func (r *SessionRepo) Revoke(ctx context.Context, id uuid.UUID, at time.Time) error {
@@ -183,6 +214,62 @@ func (r *PasswordResetRepo) MarkUsed(ctx context.Context, id uuid.UUID, at time.
 		return mapErr(err, "failed to mark password reset used")
 	}
 	return nil
+}
+
+// PreferenceRepo pgx impl.
+type PreferenceRepo struct{ exec db.Executor }
+
+func (r *PreferenceRepo) Get(ctx context.Context, userID uuid.UUID) (*identityDomain.Preferences, error) {
+	var p identityDomain.Preferences
+	err := r.exec.QueryRow(ctx, `SELECT user_id,locale,time_zone,email_notifications,product_updates,updated_at
+		FROM user_preferences WHERE user_id=$1`, userID).
+		Scan(&p.UserID, &p.Locale, &p.TimeZone, &p.EmailNotifications, &p.ProductUpdates, &p.UpdatedAt)
+	if err != nil {
+		return nil, mapErr(err, "preferences not set")
+	}
+	return &p, nil
+}
+
+// Upsert writes the whole preference row atomically. The actor policy allows
+// only the actor's own user_id.
+func (r *PreferenceRepo) Upsert(ctx context.Context, p *identityDomain.Preferences) error {
+	_, err := r.exec.Exec(ctx, `INSERT INTO user_preferences
+		(user_id,locale,time_zone,email_notifications,product_updates,updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6)
+		ON CONFLICT (user_id) DO UPDATE SET
+			locale=EXCLUDED.locale,
+			time_zone=EXCLUDED.time_zone,
+			email_notifications=EXCLUDED.email_notifications,
+			product_updates=EXCLUDED.product_updates,
+			updated_at=EXCLUDED.updated_at`,
+		p.UserID, p.Locale, p.TimeZone, p.EmailNotifications, p.ProductUpdates, p.UpdatedAt)
+	if err != nil {
+		return mapErr(err, "failed to save preferences")
+	}
+	return nil
+}
+
+// DeletionRequestRepo pgx impl.
+type DeletionRequestRepo struct{ exec db.Executor }
+
+func (r *DeletionRequestRepo) Create(ctx context.Context, d *identityDomain.DeletionRequest) error {
+	_, err := r.exec.Exec(ctx, `INSERT INTO account_deletion_requests(id,user_id,status,requested_at)
+		VALUES ($1,$2,$3,$4)`, d.ID, d.UserID, d.Status, d.RequestedAt)
+	if err != nil {
+		return mapErr(err, "failed to record deletion request")
+	}
+	return nil
+}
+
+func (r *DeletionRequestRepo) LatestByUser(ctx context.Context, userID uuid.UUID) (*identityDomain.DeletionRequest, error) {
+	var d identityDomain.DeletionRequest
+	err := r.exec.QueryRow(ctx, `SELECT id,user_id,status,requested_at FROM account_deletion_requests
+		WHERE user_id=$1 ORDER BY requested_at DESC LIMIT 1`, userID).
+		Scan(&d.ID, &d.UserID, &d.Status, &d.RequestedAt)
+	if err != nil {
+		return nil, mapErr(err, "no deletion request")
+	}
+	return &d, nil
 }
 
 // mapErr translates driver errors into typed application errors. Unknown

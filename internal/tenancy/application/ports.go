@@ -31,8 +31,12 @@ type InvitationRepo interface {
 	FindByTokenHash(ctx context.Context, hash string) (*tenancyDomain.Invitation, error)
 	FindByID(ctx context.Context, id uuid.UUID) (*tenancyDomain.Invitation, error)
 	ListByTenant(ctx context.Context, tenantID uuid.UUID) ([]tenancyDomain.Invitation, error)
+	// ListByEmail returns invitations addressed to one verified email. RLS
+	// scopes the query to the actor's email; no tenant scope is required.
+	ListByEmail(ctx context.Context, email string) ([]tenancyDomain.Invitation, error)
 	Create(ctx context.Context, inv *tenancyDomain.Invitation) error
 	MarkAccepted(ctx context.Context, id uuid.UUID, at time.Time) error
+	MarkDeclined(ctx context.Context, id uuid.UUID, at time.Time) error
 }
 
 type BranchRepo interface {

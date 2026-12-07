@@ -15,19 +15,21 @@ export const account: Catalog = {
     "Kategori disertakan: {categories}. Ekspor produksi dikirimkan melalui tautan terautentikasi yang memiliki batas waktu.",
   "{status} · requested {at}": "{status} · diminta {at}",
   "Request export": "Minta ekspor",
-  "Deletion is blocked while you are the sole owner of a workspace. This demo only records a request; nothing is deleted.":
-    "Penghapusan diblokir selama Anda menjadi pemilik tunggal suatu ruang kerja. Demo ini hanya mencatat permintaan; tidak ada data yang dihapus.",
+  "Deletion is blocked while you are the sole owner of a workspace. This build only records a request; nothing is deleted.":
+    "Penghapusan diblokir selama Anda menjadi pemilik tunggal suatu ruang kerja. Build ini hanya mencatat permintaan; tidak ada data yang dihapus.",
   "Request deletion": "Ajukan penghapusan",
   "Status: {status} · requested {at}. An owner transfer or workspace closure may be required first.":
     "Status: {status} · diminta {at}. Pengalihan pemilik atau penutupan ruang kerja mungkin diperlukan terlebih dahulu.",
   "Manage workspaces": "Kelola ruang kerja",
-  "Session revocation, export and deletion are deterministic mock responses. They are not real security operations and do not prove account deletion.":
-    "Pencabutan sesi, ekspor, dan penghapusan merupakan respons simulasi deterministik. Ini bukan operasi keamanan nyata dan tidak membuktikan penghapusan akun.",
+  "Requests are recorded with a server status. Deletion is not executed by this build.":
+    "Permintaan dicatat dengan status dari server. Penghapusan tidak dijalankan oleh build ini.",
+  "Revoking a session invalidates that token on the server. Account export has no endpoint yet. Deleting an account only records a request; nothing is deleted until the retention and verification flow is approved.":
+    "Mencabut sesi membatalkan token tersebut di server. Ekspor akun belum memiliki endpoint. Menghapus akun hanya mencatat permintaan; tidak ada yang dihapus sampai alur retensi dan verifikasi disetujui.",
   "Use the tenant audit & support page for workspace issues. Never send passwords or full payment details.":
     "Gunakan halaman audit & dukungan tenant untuk kendala ruang kerja. Jangan pernah mengirim kata sandi atau detail pembayaran lengkap.",
-  "{device} in {location} will be signed out. In production the session token is invalidated server-side.":
-    "{device} di {location} akan dikeluarkan. Di produksi, token sesi dibatalkan di sisi server.",
-  "This demo records a request only. Type": "Demo ini hanya mencatat permintaan. Ketik",
+  "{device} in {location} will be signed out. The session token is invalidated server-side.":
+    "{device} di {location} akan dikeluarkan. Token sesi dibatalkan di sisi server.",
+  "This records a request only. Type": "Ini hanya mencatat permintaan. Ketik",
   "to confirm the acknowledgement.": "untuk mengonfirmasi persetujuan.",
   "{membershipsCount} {membershipWord} · {pendingCount} pending {invitationWord}":
     "{membershipsCount} {membershipWord} · {pendingCount} {invitationWord} menunggu",
@@ -53,7 +55,7 @@ export const account: Catalog = {
     "Ruang kerja terbaru ini bukan keanggotaan yang aktif.",
   "This account stays consistent across every organization you join. Workspace roles, branding, and permissions are managed inside each organization.":
     "Akun ini tetap sama di setiap organisasi yang Anda ikuti. Peran, branding, dan izin dikelola di dalam masing-masing organisasi.",
-  "Demo behavior": "Perilaku demo",
+  "What is real here": "Apa yang nyata di sini",
   "Press Cmd+K (or Ctrl+K) anywhere to jump to settings, switch workspaces, or find support tools.":
     "Tekan Cmd+K (atau Ctrl+K) di mana saja untuk langsung membuka pengaturan, mengganti ruang kerja, atau menemukan bantuan.",
   "Higher education": "Pendidikan tinggi",

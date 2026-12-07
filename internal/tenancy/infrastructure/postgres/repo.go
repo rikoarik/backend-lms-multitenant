@@ -149,12 +149,12 @@ func (r *MembershipRepo) UpdateStatus(ctx context.Context, id uuid.UUID, status 
 // InvitationRepo pgx impl.
 type InvitationRepo struct{ exec db.Executor }
 
-const invitationCols = `id,tenant_id,email,role,token_hash,expires_at,accepted_at,created_by,created_at`
+const invitationCols = `id,tenant_id,email,role,token_hash,expires_at,accepted_at,declined_at,created_by,created_at`
 
 func scanInvitation(row interface{ Scan(...any) error }) (*tenancyDomain.Invitation, error) {
 	var inv tenancyDomain.Invitation
 	err := row.Scan(&inv.ID, &inv.TenantID, &inv.Email, &inv.Role, &inv.TokenHash, &inv.ExpiresAt,
-		&inv.AcceptedAt, &inv.CreatedBy, &inv.CreatedAt)
+		&inv.AcceptedAt, &inv.DeclinedAt, &inv.CreatedBy, &inv.CreatedAt)
 	if err != nil {
 		return nil, db.MapError(err, "invitation not found")
 	}
@@ -179,7 +179,29 @@ func (r *InvitationRepo) ListByTenant(ctx context.Context, tenantID uuid.UUID) (
 	for rows.Next() {
 		var inv tenancyDomain.Invitation
 		if err := rows.Scan(&inv.ID, &inv.TenantID, &inv.Email, &inv.Role, &inv.TokenHash, &inv.ExpiresAt,
-			&inv.AcceptedAt, &inv.CreatedBy, &inv.CreatedAt); err != nil {
+			&inv.AcceptedAt, &inv.DeclinedAt, &inv.CreatedBy, &inv.CreatedAt); err != nil {
+			return nil, db.MapError(err, "failed to read invitation")
+		}
+		out = append(out, inv)
+	}
+	return out, rows.Err()
+}
+
+// ListByEmail returns invitations addressed to the verified actor email. The
+// invitations actor-read policy limits the result to that email.
+func (r *InvitationRepo) ListByEmail(ctx context.Context, email string) ([]tenancyDomain.Invitation, error) {
+	rows, err := r.exec.Query(ctx, `SELECT `+invitationCols+` FROM invitations
+		WHERE email=$1 AND accepted_at IS NULL AND declined_at IS NULL
+		ORDER BY created_at DESC`, email)
+	if err != nil {
+		return nil, db.MapError(err, "failed to list invitations")
+	}
+	defer rows.Close()
+	var out []tenancyDomain.Invitation
+	for rows.Next() {
+		var inv tenancyDomain.Invitation
+		if err := rows.Scan(&inv.ID, &inv.TenantID, &inv.Email, &inv.Role, &inv.TokenHash, &inv.ExpiresAt,
+			&inv.AcceptedAt, &inv.DeclinedAt, &inv.CreatedBy, &inv.CreatedAt); err != nil {
 			return nil, db.MapError(err, "failed to read invitation")
 		}
 		out = append(out, inv)
@@ -197,14 +219,30 @@ func (r *InvitationRepo) Create(ctx context.Context, inv *tenancyDomain.Invitati
 	return nil
 }
 
-// MarkAccepted is conditional so concurrent redemption cannot both succeed.
+// MarkAccepted is conditional so concurrent redemption cannot both succeed,
+// and so a declined invitation can never be accepted afterwards.
 func (r *InvitationRepo) MarkAccepted(ctx context.Context, id uuid.UUID, at time.Time) error {
-	tag, err := r.exec.Exec(ctx, `UPDATE invitations SET accepted_at=$2 WHERE id=$1 AND accepted_at IS NULL`, id, at)
+	tag, err := r.exec.Exec(ctx, `UPDATE invitations SET accepted_at=$2
+		WHERE id=$1 AND accepted_at IS NULL AND declined_at IS NULL`, id, at)
 	if err != nil {
 		return db.MapError(err, "failed to accept invitation")
 	}
 	if tag.RowsAffected() == 0 {
-		return apperror.New(apperror.CodeConflict, "invitation already accepted")
+		return apperror.New(apperror.CodeConflict, "invitation already answered")
+	}
+	return nil
+}
+
+// MarkDeclined records a refusal once. A second response or an already
+// accepted invitation reports a conflict instead of overwriting history.
+func (r *InvitationRepo) MarkDeclined(ctx context.Context, id uuid.UUID, at time.Time) error {
+	tag, err := r.exec.Exec(ctx, `UPDATE invitations SET declined_at=$2
+		WHERE id=$1 AND accepted_at IS NULL AND declined_at IS NULL`, id, at)
+	if err != nil {
+		return db.MapError(err, "failed to decline invitation")
+	}
+	if tag.RowsAffected() == 0 {
+		return apperror.New(apperror.CodeConflict, "invitation already answered")
 	}
 	return nil
 }
