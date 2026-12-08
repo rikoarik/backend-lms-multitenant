@@ -671,7 +671,9 @@ components:
       properties:
         token: { type: string }
         invitationId: { type: string, format: uuid }
-      description: Provide exactly one of token or invitationId.
+      description: >
+        Provide a token or invitationId. Accepting by invitationId requires a
+        verified account email; an invitation token may be used before email verification.
     AcceptData:
       type: object
       required: [status, tenantId, tenantSlug, tenantName, role]
@@ -1778,14 +1780,14 @@ components:
         assessmentId: { type: string, format: uuid }
         learnerUserId: { type: string, format: uuid }
         attemptNumber: { type: integer, minimum: 1 }
-        state: { type: string, enum: [in_progress, submitted, graded, expired] }
+        state: { type: string, enum: [in_progress, submitted, graded, released, withheld, expired] }
         startedAt: { type: string, format: date-time }
         deadlineAt: { type: string, format: date-time }
         submittedAt: { type: string, format: date-time }
         autosavedAt: { type: string, format: date-time }
-        objectiveScore: { type: integer }
-        manualScore: { type: integer }
-        totalScore: { type: integer }
+        objectiveScore: { type: integer, nullable: true, description: Null until released to the learner. }
+        manualScore: { type: integer, nullable: true, description: Null until released to the learner. }
+        totalScore: { type: integer, nullable: true, description: Null until released to the learner. }
         incidentFlag: { type: boolean }
         releasedAt: { type: string, format: date-time }
         answers:
@@ -1809,10 +1811,19 @@ components:
           type: array
           items:
             type: object
-            required: [questionId, value]
+            required: [questionId]
+            oneOf:
+              - required: [value]
+                not: { required: [values] }
+              - required: [values]
+                not: { required: [value] }
             properties:
               questionId: { type: string, format: uuid }
-              value: { type: string }
+              value: { type: string, description: Legacy single-value answer. }
+              values:
+                type: array
+                description: Selected option IDs or one text answer; an empty array clears the answer.
+                items: { type: string }
         flagged:
           type: array
           items: { type: string, format: uuid }
@@ -2234,7 +2245,7 @@ components:
       properties:
         scope: { $ref: '#/components/schemas/LearningScope' }
         status: { type: string, enum: [published] }
-        recipients: { type: integer, minimum: 0 }
+        recipients: { type: integer, minimum: 0, description: Number of in-app notifications delivered after preferences are applied. }
     CertificateTemplate:
       type: object
       required: [id, name, issuer, criteria, validityMonths, status]
@@ -7462,6 +7473,46 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
 
   /tenants/{tenantSlug}/learning/courses/{courseId}/draft:
+    patch:
+      summary: Update draft title and objective without replacing the outline
+      operationId: tenantsUpdateLearningDraftMetadata
+      x-provisional: true
+      parameters:
+        - name: tenantSlug
+          in: path
+          required: true
+          schema: { type: string }
+        - name: courseId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [title, objective]
+              properties:
+                title: { type: string }
+                objective: { type: string }
+      responses:
+        '200':
+          description: draft metadata saved
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/LearningCourseData' }
+                  correlationId: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
     put:
       summary: Replace the mutable working draft (published versions stay immutable)
       operationId: tenantsSaveLearningDraft
@@ -7739,6 +7790,7 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' } # prerequisite verification or paid enrollment unavailable
 
   /tenants/{tenantSlug}/learning/my-learning:
     get:
@@ -8482,6 +8534,7 @@ paths:
   /tenants/{tenantSlug}/learning/assessments/{assessmentId}/attempt:
     get:
       summary: Learner's latest sitting or nil
+      description: An unstarted assessment is visible only when published and the learner holds an active offering enrollment.
       operationId: tenantsGetAssessmentAttempt
       x-provisional: true
       parameters:
@@ -8508,6 +8561,8 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
 
   /tenants/{tenantSlug}/learning/assessments/{assessmentId}/attempts:
     post:
@@ -8642,6 +8697,7 @@ paths:
   /tenants/{tenantSlug}/learning/assessments/{assessmentId}/result:
     get:
       summary: Learner result, released or pending
+      description: Returns 404 when an eligible learner has no attempt; an unenrolled learner cannot inspect an unstarted assessment.
       operationId: tenantsGetAssessmentResult
       x-provisional: true
       parameters:
@@ -8667,6 +8723,8 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
 
   /tenants/{tenantSlug}/learning/assessments/{assessmentId}/evaluation:
     get:

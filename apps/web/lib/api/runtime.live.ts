@@ -539,14 +539,14 @@ function modeText(value: string): string {
 
 function scheduleText(startAt?: string | null, endAt?: string | null, timezone?: string): string {
   if (!startAt && !endAt) return timezone ? `Self-paced · ${timezone}` : "Self-paced";
-  return `${dateOnly(startAt)} → ${dateOnly(endAt)}`;
+  const date = (value?: string | null) => value && timezone ? wallTime(value, timezone).slice(0, 10) : dateOnly(value);
+  return `${date(startAt)} → ${date(endAt)}`;
 }
 
 /**
  * Convert a `datetime-local` wall time (no offset) into an RFC3339 instant in
  * the offering's IANA timezone. Inputs that already carry an offset are parsed
- * as-is. Invalid input falls back to the runner's interpretation so the server
- * can still reject it explicitly.
+ * as-is. Invalid wall times and timezones fail without inventing an instant.
  */
 function toInstant(value: string, timezone: string): string | undefined {
   const raw = value?.trim();
@@ -557,8 +557,7 @@ function toInstant(value: string, timezone: string): string | undefined {
   }
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(raw);
   if (!match) {
-    const parsed = new Date(raw);
-    return Number.isNaN(parsed.getTime()) ? raw : parsed.toISOString();
+    throw new PortError("error", "Enter a valid date and time.");
   }
   const [, year, month, day, hour, minute, second] = match;
   const wall = Date.UTC(
@@ -574,16 +573,39 @@ function toInstant(value: string, timezone: string): string | undefined {
     for (let i = 0; i < 2; i += 1) {
       instant = wall - zoneOffsetMs(new Date(instant), timezone);
     }
-    return new Date(instant).toISOString();
+    const result = new Date(instant);
+    if (wallTime(result.toISOString(), timezone) !== raw.slice(0, 16)) {
+      throw new Error("invalid wall time");
+    }
+    // A repeated local time at a clock change represents more than one instant.
+    // Do not choose one silently. Existing unchanged instants are preserved by
+    // the offering update path before conversion reaches this function.
+    for (let minutes = -180; minutes <= 180; minutes += 15) {
+      if (minutes !== 0 && wallTime(new Date(instant + minutes * 60_000).toISOString(), timezone) === raw.slice(0, 16)) {
+        throw new Error("ambiguous wall time");
+      }
+    }
+    return result.toISOString();
   } catch {
-    return new Date(wall).toISOString();
+    throw new PortError("error", "The date, time or timezone is invalid, ambiguous, or does not exist.");
   }
+}
+
+function wallTime(value: string, timezone: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) throw new PortError("error", "The service returned an invalid date.");
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+  });
+  const parts = formatter.formatToParts(date);
+  const part = (name: string) => parts.find((item) => item.type === name)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
 }
 
 function zoneOffsetMs(date: Date, timezone: string): number {
   const formatter = new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
-    hour12: false,
+    hourCycle: "h23",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -1039,8 +1061,8 @@ function mapOffering(
     modeLabel: modeText(dto.mode),
     cohort: dto.cohort,
     scheduleLabel: scheduleText(dto.startAt, dto.endAt, dto.timezone),
-    startAt: dto.startAt ? dto.startAt.slice(0, 16) : null,
-    endAt: dto.endAt ? dto.endAt.slice(0, 16) : null,
+    startAt: dto.startAt ? wallTime(dto.startAt, dto.timezone) : null,
+    endAt: dto.endAt ? wallTime(dto.endAt, dto.timezone) : null,
     timezone: dto.timezone,
     capacity: dto.capacity,
     enrolled: dto.enrolled,
@@ -1065,6 +1087,7 @@ function mapOfferings(
   const scope = mapLearningScope(dto.scope, session, membership);
   const offerings = dto.offerings.map((offering) => mapOffering(offering, session, membership));
   const selected = offerings.find((offering) => offering.id === selectedId) ?? null;
+  if (selectedId && !selected) throw new PortError("not_found", "The offering is no longer available.");
   const rows = offerings.map((offering) => ({
     id: offering.id,
     href: `/t/${membership.slug}/learning/offerings?id=${offering.id}`,
@@ -1085,16 +1108,15 @@ function mapOfferings(
       branch: { text: offering.branchLabel, kind: "text" as const },
     },
   }));
-  const seed = selected ?? offerings[0];
   return {
     scope,
     offerings,
     courses: dto.courses,
     selected,
     defaults: {
-      enrollmentPolicy: seed?.enrollmentPolicy || "invite",
-      accessDuration: seed?.accessDuration ?? "",
-      timezone: seed?.timezone || "UTC",
+      enrollmentPolicy: "",
+      accessDuration: "",
+      timezone: "",
     },
     table: {
       caption: "Offerings in scope",
@@ -1225,7 +1247,7 @@ function mapEnrollments(
     policies: [
       "Enrollment is atomic: capacity is reserved before a learner is added.",
       "Waitlist order is first confirmed request first; the server assigns the position.",
-      "Revocation requires a reason and keeps the audit record. It never deletes the enrollment history.",
+      "Enrollment changes retain the roster record; the API does not expose an audit trail here.",
       "Expired invitations do not create a membership or an enrollment.",
     ],
     inviteDisabledReason:
@@ -1235,13 +1257,13 @@ function mapEnrollments(
           ? "Canceled offerings cannot receive invitations."
           : undefined,
     revokePolicy:
-      "Revoking access requires a reason and is audited. The learner keeps their historical records.",
+      "Add a note to an enrollment change. The API does not expose an audit trail here.",
     notices: [
       {
         id: "notice_roster",
         tone: "info",
         title: "Roster scope",
-        description: `This roster is limited to ${offering.branchLabel}. Learners from other branches are not returned.`,
+        description: "This roster shows records returned for the selected offering.",
       },
     ],
     notes: ["Invitations are created by the Go API; the client never fabricates an enrollment."],
@@ -1249,7 +1271,7 @@ function mapEnrollments(
 }
 
 function learnerCourseStatus(percent: number): Pick<LearnerCourseVM, "status" | "statusLabel" | "tone"> {
-  if (percent >= 100) return { status: "completed", statusLabel: "Completed", tone: "success" };
+  if (percent >= 100) return { status: "completed", statusLabel: "Lessons complete", tone: "success" };
   if (percent > 0) return { status: "in_progress", statusLabel: "In progress", tone: "info" };
   return { status: "not_started", statusLabel: "Not started", tone: "neutral" };
 }
@@ -1289,10 +1311,10 @@ function mapDiscoveryItem(offering: LearningOfferingDTO, membership: MembershipV
   let disabledReason: string | undefined;
   if (prerequisite) {
     state = "locked";
-    stateLabel = "Prerequisite locked";
+    stateLabel = "Prerequisite verification unavailable";
     tone = "neutral";
     actionLabel = "Locked";
-    disabledReason = "Complete the prerequisite before enrolling.";
+    disabledReason = "Prerequisite verification is unavailable for this offering.";
   } else if (offering.capacity > 0 && offering.seatsLeft <= 0) {
     state = "full";
     stateLabel = "Full";
@@ -1339,7 +1361,7 @@ function mapMyLearning(
       states: [
         { value: "all", label: "All" },
         { value: "in_progress", label: "In progress" },
-        { value: "completed", label: "Completed" },
+        { value: "completed", label: "Lessons complete" },
         { value: "not_started", label: "Not started" },
       ],
     },
@@ -1381,9 +1403,9 @@ function mapLearnerOffering(
     disabledReason = "An invitation is required before this offering can be joined.";
   } else if (offering.coursePrerequisite?.trim()) {
     state = "denied";
-    stateLabel = "Prerequisite not met";
+    stateLabel = "Prerequisite verification unavailable";
     tone = "neutral";
-    disabledReason = "Complete the prerequisite before enrolling.";
+    disabledReason = "Prerequisite verification is unavailable for this offering.";
   } else if (offering.capacity > 0 && offering.seatsLeft <= 0) {
     state = "full";
     stateLabel = "Full — waitlist";
@@ -1499,7 +1521,7 @@ function mapPlayer(
     }),
     progress: dto.progress,
     offline: {
-      lastSyncedAt: new Date().toLocaleString(),
+      lastSyncedAt: "",
       pendingCompletion: false,
       message:
         "Progress is written to the server. This build has no offline queue, so nothing is held as a pending completion.",
@@ -1546,13 +1568,11 @@ function mapLearnerProgress(
         tone: status.tone,
         gradeLabel: null,
         gradeNote: "Grades appear only after an authorized release.",
-        certificateState: (status.status === "completed" ? "eligible" : "pending") as
-          | "eligible"
-          | "pending",
-        certificateLabel: status.status === "completed" ? "Eligible" : "Not yet eligible",
+        certificateState: "pending" as const,
+        certificateLabel: "Eligibility not verified",
       };
     });
-  const completed = courses.filter((course) => course.statusLabel === "Completed").length;
+  const completed = courses.filter((course) => course.statusLabel === "Lessons complete").length;
   return {
     scope: mapLearnerScope(dto.scope, session, membership),
     summary: {
@@ -1852,6 +1872,7 @@ function mapAssignments(
   const assignments = list.assignments.map(mapAssignmentSummary);
   const rows: RowVM[] = assignments.map((a) => ({
     id: a.id,
+    href: `/t/${membership.slug}/learning/assignments?id=${encodeURIComponent(a.id)}`,
     cells: {
       title: { text: a.title, sub: a.courseTitle, kind: "strong" },
       status: { text: a.statusLabel, kind: "badge", tone: a.tone },
@@ -2158,6 +2179,8 @@ function attemptStateOf(state: string | undefined): AttemptState {
       return "in_progress";
     case "submitted":
     case "graded":
+    case "released":
+    case "withheld":
       return "submitted";
     case "expired":
       return "expired";
@@ -2178,6 +2201,8 @@ function mapLearnerAttempt(dto: LearnerAttemptDTO, session: SessionVM, membershi
     points: answer.maxPoints,
     answered: answer.answer.length > 0,
     flagged: answer.flagged,
+    savedValues: answer.answer,
+    kind: answer.kind,
   }));
   const answered = questions.filter((question) => question.answered).length;
   const flagged = questions.filter((question) => question.flagged).length;
@@ -2224,7 +2249,7 @@ function mapLearnerAttempt(dto: LearnerAttemptDTO, session: SessionVM, membershi
         : null,
     submitPolicy: "Submitting is final; a submitted attempt cannot be edited.",
     notices: [],
-    notes: ["Answers are autosaved to the server, not to the browser."],
+    notes: ["Save your answers before reloading. Unsaved changes are lost."],
   };
 }
 
@@ -2340,8 +2365,8 @@ function mapExamSessions(
       id: item.id,
       title: item.title,
       courseTitle: item.courseTitle,
-      windowStart: item.windowStart,
-      windowEnd: item.windowEnd,
+      windowStart: wallTime(item.windowStart, item.timezone),
+      windowEnd: wallTime(item.windowEnd, item.timezone),
       timezone: item.timezone,
       poolId: item.poolId ?? "",
       poolLabel: pool?.title ?? "No pool",
@@ -2354,7 +2379,7 @@ function mapExamSessions(
       tone: toneFor(state),
       eligibilityLabel: item.eligibilityNote || "All enrolled learners",
       accommodations: 0,
-      note: `Window ${dateTimeLabel(item.windowStart)} → ${dateTimeLabel(item.windowEnd)} (${item.timezone}).`,
+      note: `Window ${wallTime(item.windowStart, item.timezone)} → ${wallTime(item.windowEnd, item.timezone)} (${item.timezone}).`,
     };
   });
   const chosen = sessions.find((item) => item.id === selectedId) ?? sessions[0] ?? null;
@@ -2363,7 +2388,7 @@ function mapExamSessions(
     cells: {
       title: { text: item.title, sub: item.courseTitle, kind: "strong" },
       state: { text: item.stateLabel, kind: "badge", tone: item.tone },
-      window: { text: `${dateOnly(item.windowStart)} → ${dateOnly(item.windowEnd)}`, kind: "text" },
+      window: { text: `${item.windowStart.slice(0, 10)} → ${item.windowEnd.slice(0, 10)}`, kind: "text" },
       registered: { text: `${item.registered} / ${item.capacity}`, kind: "mono" },
     },
   }));
@@ -3181,7 +3206,7 @@ const livePorts: AppPorts = {
         const session = await withSession(loadSession, "Your workspace could not be loaded.");
         const membership = pickMembership(session, query?.tenantSlug);
         const state = await withSession(
-          () => liveApi.learningPlayer(membership.slug, offeringId, query?.secondId),
+          () => liveApi.learningPlayer(membership.slug, offeringId, query?.secondId === "start" ? undefined : query?.secondId),
           "The lesson player could not be loaded.",
         );
         return mapPlayer(state, session, membership) as unknown as ScreenPayloads[K];
@@ -3646,7 +3671,6 @@ const livePorts: AppPorts = {
           const created = await liveApi.createLearningCourse(membership.slug, {
             title: input.title,
             objective: input.objective,
-            visibility: "private",
           });
           return {
             status: "saved",
@@ -3654,8 +3678,7 @@ const livePorts: AppPorts = {
             requestId: created.course.id,
           };
         }
-        // The draft endpoint replaces the whole authoring record, so a partial
-        // payload is merged with the current server values instead of blanking.
+        // The metadata endpoint leaves the server-owned outline unchanged.
         let title = input.title;
         let objective = input.objective;
         if (title === undefined || objective === undefined) {
@@ -3663,10 +3686,9 @@ const livePorts: AppPorts = {
           title = title ?? current.course.title;
           objective = objective ?? current.course.objective;
         }
-        const result = await liveApi.saveLearningDraft(membership.slug, input.courseId, {
+        const result = await liveApi.updateLearningDraftMetadata(membership.slug, input.courseId, {
           title: title ?? "",
           objective: objective ?? "",
-          baseVersionId: input.baseVersionId,
         });
         return {
           status: "saved",
@@ -3732,8 +3754,16 @@ const livePorts: AppPorts = {
       try {
         const session = await withSession(loadSession, "Your workspace could not be loaded.");
         const membership = pickMembership(session);
-        const startAt = toInstant(input.startAt, input.timezone);
-        const endAt = toInstant(input.endAt, input.timezone);
+        const existing = input.id
+          ? (await liveApi.learningOfferings(membership.slug)).offerings.find((offering) => offering.id === input.id)
+          : undefined;
+        if (input.id && !existing) throw new PortError("not_found", "The offering is no longer available.");
+        const instant = (value: string, original: string | null | undefined) =>
+          original && existing?.timezone === input.timezone && wallTime(original, input.timezone) === value
+            ? original
+            : toInstant(value, input.timezone);
+        const startAt = instant(input.startAt, existing?.startAt);
+        const endAt = instant(input.endAt, existing?.endAt);
         const body = {
           mode: input.mode,
           cohort: input.cohort?.trim() || undefined,
@@ -3747,11 +3777,10 @@ const livePorts: AppPorts = {
         if (input.id) {
           // Preserve the server-owned fields the form does not edit: access and
           // the stored status must not be silently downgraded by an update.
-          const current = await liveApi.learningOfferings(membership.slug);
-          const existing = current.offerings.find((offering) => offering.id === input.id);
+          if (!existing) throw new PortError("not_found", "The offering is no longer available.");
           const result = await liveApi.updateLearningOffering(membership.slug, input.id, {
             ...body,
-            access: existing?.access ?? "invite",
+            access: existing.access,
           });
           return {
             status: "saved",
@@ -3762,7 +3791,6 @@ const livePorts: AppPorts = {
         const created = await liveApi.createLearningOffering(membership.slug, {
           courseId: input.courseId,
           ...body,
-          access: "invite",
         });
         return {
           status: "saved",
@@ -3871,6 +3899,18 @@ const livePorts: AppPorts = {
           "The assignment could not be loaded.",
         );
         const assignment = current.assignment;
+        if (assignment.rubric.length !== input.rubric.length) {
+          throw new PortError("error", "The rubric changed. Reload the assignment before saving.");
+        }
+        const seenRubricIds = new Set<string>();
+        const rubric = input.rubric.map((row) => {
+          const existing = assignment.rubric.find((candidate) => row.id ? candidate.id === row.id : candidate.criterion === row.criterion);
+          if (!existing || seenRubricIds.has(existing.id) || existing.levels.length !== row.levels.length || existing.levels.some((level, index) => level.label !== row.levels[index])) {
+            throw new PortError("error", "The rubric changed. Reload the assignment before saving.");
+          }
+          seenRubricIds.add(existing.id);
+          return { id: existing.id, criterion: row.criterion, weight: row.weight, levels: existing.levels };
+        });
         const saved = await withSession(
           () =>
             liveApi.saveLearningAssignment(membership.slug, input.assignmentId, {
@@ -3881,15 +3921,8 @@ const livePorts: AppPorts = {
               dueAt: input.dueAt ? toInstant(input.dueAt, input.timezone) ?? input.dueAt : undefined,
               timezone: input.timezone,
               latePolicy: input.latePolicy,
-              feedbackMode: assignment.feedbackMode,
-              rubric: input.rubric.map((row, index) => ({
-                id:
-                  assignment.rubric.find((existing) => existing.criterion === row.criterion)?.id ||
-                  `rubric-${index + 1}`,
-                criterion: row.criterion,
-                weight: row.weight,
-                levels: row.levels.map((label) => ({ label, descriptor: "" })),
-              })),
+              feedbackMode: input.feedbackMode ?? assignment.feedbackMode,
+              rubric,
             }),
           "The assignment could not be saved.",
         );
@@ -4072,6 +4105,47 @@ const livePorts: AppPorts = {
         throw toPortError(error, "The enrollment could not be recorded.");
       }
     },
+    completeLesson: async (input) => {
+      try {
+        const session = await withSession(loadSession, "Your workspace could not be loaded.");
+        const membership = pickMembership(session);
+        await liveApi.saveLearningProgress(membership.slug, input.offeringId, { lessonId: input.lessonId, seconds: 0, complete: true });
+        return { status: "recorded", message: "Lesson completion saved." };
+      } catch (error) {
+        const failure = mutationFailure(error, "Your session expired; sign in again to save progress.");
+        if (failure) return failure;
+        throw toPortError(error, "Lesson completion could not be saved.");
+      }
+    },
+    startAttempt: async ({ assessmentId }) => {
+      try {
+        const session = await withSession(loadSession, "Your workspace could not be loaded.");
+        const membership = pickMembership(session);
+        const started = await liveApi.startLearningAttempt(membership.slug, assessmentId);
+        if (!started.attempt) throw new PortError("error", "The server did not open an attempt.", { retryable: false });
+        return { status: "recorded", message: "Attempt started." };
+      } catch (error) {
+        const failure = mutationFailure(error, "Your session expired; sign in again to start the attempt.");
+        if (failure) return failure;
+        throw toPortError(error, "The attempt could not be started.");
+      }
+    },
+    saveAttempt: async (input) => {
+      try {
+        const session = await withSession(loadSession, "Your workspace could not be loaded.");
+        const membership = pickMembership(session);
+        const current = await liveApi.learningAttempt(membership.slug, input.assessmentId);
+        if (current.attempt?.state !== "in_progress") {
+          return { status: "blocked", message: "Start an attempt before saving answers." };
+        }
+        await liveApi.saveLearningAttempt(membership.slug, current.attempt.id, { answers: input.answers, flagged: input.flagged });
+        return { status: "saved", message: "Answers saved." };
+      } catch (error) {
+        const failure = mutationFailure(error, "Your session expired; sign in again to save answers.");
+        if (failure) return failure;
+        throw toPortError(error, "Answers could not be saved.");
+      }
+    },
     submitAttempt: async (input) => {
       try {
         const session = await withSession(loadSession, "Your workspace could not be loaded.");
@@ -4080,17 +4154,10 @@ const livePorts: AppPorts = {
           () => liveApi.learningAttempt(membership.slug, input.assessmentId),
           "The attempt could not be loaded.",
         );
-        let attemptId = current.attempt?.state === "in_progress" ? current.attempt.id : "";
-        if (!attemptId) {
-          const started = await withSession(
-            () => liveApi.startLearningAttempt(membership.slug, input.assessmentId),
-            "The attempt could not be started.",
-          );
-          if (!started.attempt) {
-            throw new PortError("error", "The server did not open an attempt.", { retryable: false });
-          }
-          attemptId = started.attempt.id;
+        if (current.attempt?.state !== "in_progress") {
+          return { status: "blocked", message: "Start an attempt before submitting answers." };
         }
+        const attemptId = current.attempt.id;
         const submitted = await withSession(
           () =>
             liveApi.submitLearningAttempt(membership.slug, attemptId, {
@@ -4103,7 +4170,7 @@ const livePorts: AppPorts = {
         return {
           status: "recorded",
           message: attempt
-            ? `Attempt ${attempt.attemptNumber} submitted; ${attempt.totalScore} points recorded.`
+            ? `Attempt ${attempt.attemptNumber} submitted.`
             : "The attempt was submitted.",
           requestId: attemptId,
         };

@@ -345,3 +345,15 @@ func TestAcceptRequiresTokenOrID(t *testing.T) {
 		t.Fatalf("AcceptInvitation ran %d transactions without a token, want 0", tx.calls)
 	}
 }
+
+func TestAcceptByIDRequiresVerifiedEmail(t *testing.T) {
+	svc, tx := newService(&fakeTenantRepo{}, &fakeMembershipRepo{}, &fakeInvitationRepo{})
+	id := uuid.New()
+	_, err := svc.AcceptInvitation(context.Background(), AcceptInput{InvitationID: &id, Actor: actor()})
+	if err == nil {
+		t.Fatal("AcceptInvitation accepted an ID for an unverified email")
+	}
+	if tx.calls != 0 {
+		t.Fatalf("unverified ID acceptance ran %d transactions", tx.calls)
+	}
+}

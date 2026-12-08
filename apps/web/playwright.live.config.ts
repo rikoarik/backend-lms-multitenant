@@ -7,5 +7,8 @@ export default defineConfig({
   use: {
     ...devices["Desktop Chrome"],
     baseURL: process.env.PW_BASE_URL ?? "http://127.0.0.1:3100",
+    launchOptions: process.env.PW_CHROMIUM_EXECUTABLE_PATH
+      ? { executablePath: process.env.PW_CHROMIUM_EXECUTABLE_PATH }
+      : undefined,
   },
 });

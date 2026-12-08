@@ -23,7 +23,7 @@ func (s *Service) GrantPaidAccess(ctx context.Context, tenantID, offeringID, lea
 	now := s.now()
 	return s.tx.Do(ctx, tenantScope(learnerID, tenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		if _, err := repos.Offerings().Get(ctx, tenantID, offeringID); err != nil {
+		if _, err := repos.Offerings().GetForUpdate(ctx, tenantID, offeringID); err != nil {
 			return err
 		}
 		existing, err := repos.Enrollments().GetByOfferingLearner(ctx, tenantID, offeringID, learnerID)
@@ -60,6 +60,10 @@ func (s *Service) RevokePaidAccess(ctx context.Context, tenantID, offeringID, le
 	now := s.now()
 	return s.tx.Do(ctx, tenantScope(learnerID, tenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
+		// Coordinate paid access changes with enrollment and assessment checks.
+		if _, err := repos.Offerings().GetForUpdate(ctx, tenantID, offeringID); err != nil {
+			return err
+		}
 		existing, err := repos.Enrollments().GetByOfferingLearner(ctx, tenantID, offeringID, learnerID)
 		if err != nil {
 			if e, ok := apperror.As(err); ok && e.Code == apperror.CodeNotFound {

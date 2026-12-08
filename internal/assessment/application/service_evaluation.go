@@ -21,7 +21,7 @@ import (
 // AnswerInput is one learner answer.
 type AnswerInput struct {
 	QuestionID uuid.UUID
-	Value      string
+	Values     []string
 }
 
 // AttemptSaveInput is an autosave payload.
@@ -113,7 +113,7 @@ type SubmissionView struct {
 type LearnerAssignmentView struct {
 	Assignment  domain.Assignment
 	CourseTitle string
-	Submission *domain.Submission
+	Submission  *domain.Submission
 }
 
 // AssignmentGradesView is the staff submission list.
@@ -162,25 +162,64 @@ func (s *Service) StartAttempt(ctx context.Context, actor authn.Actor, access Wo
 	if err := s.ensureLearning(ctx, actor, access); err != nil {
 		return LearnerAttemptView{}, err
 	}
-	var out LearnerAttemptView
+	// The enrollment port opens its own transaction. Read the assessment first,
+	// release that connection, then check access before opening the write scope.
+	var courseID uuid.UUID
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
-		repos := s.repos.For(exec)
-		assessment, err := repos.Assessments().Get(ctx, access.TenantID, assessmentID)
+		assessment, err := s.repos.For(exec).Assessments().Get(ctx, access.TenantID, assessmentID)
 		if err != nil {
 			return err
 		}
 		if assessment.Status != domain.AssessmentPublished {
-			return apperror.New(apperror.CodeConflict, "this assessment is not published")
+			return apperror.New(apperror.CodeNotFound, "assessment not found")
 		}
-		offeringID, enrolled, err := s.enrollment.ActiveCourseOffering(ctx, actor, access, actor.UserID, assessment.CourseID)
+		courseID = assessment.CourseID
+		return nil
+	})
+	if err != nil {
+		return LearnerAttemptView{}, err
+	}
+	if s.enrollment == nil {
+		return LearnerAttemptView{}, apperror.New(apperror.CodeUnavailable, "enrollment verification is unavailable")
+	}
+	offeringID, enrolled, err := s.enrollment.ActiveCourseOffering(ctx, actor, access, actor.UserID, courseID)
+	if err != nil {
+		return LearnerAttemptView{}, err
+	}
+	if !enrolled {
+		return LearnerAttemptView{}, apperror.New(apperror.CodeDenied, "an active enrollment in this course is required")
+	}
+	var out LearnerAttemptView
+	exhausted := false
+	err = s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
+		repos := s.repos.For(exec)
+		// All starts for this assessment share a lock before checking the latest attempt.
+		assessment, err := repos.Assessments().GetForUpdate(ctx, access.TenantID, assessmentID)
 		if err != nil {
 			return err
 		}
-		if !enrolled {
-			return apperror.New(apperror.CodeDenied, "an active enrollment in this course is required")
+		if assessment.Status != domain.AssessmentPublished {
+			return apperror.New(apperror.CodeNotFound, "assessment not found")
+		}
+		if assessment.CourseID != courseID {
+			return apperror.New(apperror.CodeConflict, "assessment course changed while checking enrollment")
 		}
 		latest, err := repos.Attempts().Latest(ctx, access.TenantID, assessmentID, actor.UserID)
+		if err != nil {
+			if e, ok := apperror.As(err); !ok || e.Code != apperror.CodeNotFound {
+				return err
+			}
+		}
+		if err == nil {
+			latest, err = repos.Attempts().GetForUpdate(ctx, access.TenantID, latest.ID)
+			if err != nil {
+				return err
+			}
+		}
 		if err == nil && latest.State == domain.AttemptInProgress {
+			if err := s.checkAttemptEnrollment(ctx, exec, actor, access, latest, courseID); err != nil {
+				return err
+			}
 			if domain.IsExpired(*latest, s.now()) {
 				latest.State = domain.AttemptExpired
 				latest.UpdatedAt = s.now()
@@ -197,7 +236,11 @@ func (s *Service) StartAttempt(ctx context.Context, actor authn.Actor, access Wo
 			return err
 		}
 		if count >= assessment.AttemptsAllowed {
-			return apperror.New(apperror.CodeConflict, "no attempts remain for this assessment")
+			exhausted = true
+			return nil
+		}
+		if err := s.enrollment.CheckActiveOfferingInTx(ctx, exec, actor, access, offeringID, courseID); err != nil {
+			return err
 		}
 		if assessment.PoolID == nil {
 			return apperror.New(apperror.CodeConflict, "this assessment has no question pool")
@@ -242,7 +285,44 @@ func (s *Service) StartAttempt(ctx context.Context, actor authn.Actor, access Wo
 		out = s.learnerAttemptView(ctx, actor, access, *assessment, attempt)
 		return nil
 	})
+	if err == nil && exhausted {
+		return LearnerAttemptView{}, apperror.New(apperror.CodeConflict, "no attempts remain for this assessment")
+	}
+	if err == nil {
+		out.CourseTitle = s.courseTitles(ctx, actor, access, []uuid.UUID{out.Assessment.CourseID})[out.Assessment.CourseID]
+	}
 	return out, err
+}
+
+func (s *Service) checkAttemptEnrollment(ctx context.Context, exec db.Executor, actor authn.Actor, access WorkspaceAccess, attempt *domain.Attempt, courseID uuid.UUID) error {
+	if s.enrollment == nil {
+		return apperror.New(apperror.CodeUnavailable, "enrollment verification is unavailable")
+	}
+	if attempt.OfferingID == nil {
+		return apperror.New(apperror.CodeConflict, "attempt offering requires reconciliation")
+	}
+	return s.enrollment.CheckActiveOfferingInTx(ctx, exec, actor, access, *attempt.OfferingID, courseID)
+}
+
+// checkUnstartedAssessmentAccess authorizes the not-started view without
+// exposing draft rules or opening a nested transaction in the caller.
+func (s *Service) checkUnstartedAssessmentAccess(ctx context.Context, actor authn.Actor, access WorkspaceAccess, assessment domain.Assessment) error {
+	if assessment.Status != domain.AssessmentPublished {
+		return apperror.New(apperror.CodeNotFound, "assessment not found")
+	}
+	if s.enrollment == nil {
+		return apperror.New(apperror.CodeUnavailable, "enrollment verification is unavailable")
+	}
+	offeringID, enrolled, err := s.enrollment.ActiveCourseOffering(ctx, actor, access, actor.UserID, assessment.CourseID)
+	if err != nil {
+		return err
+	}
+	if !enrolled {
+		return apperror.New(apperror.CodeDenied, "an active enrollment in this course is required")
+	}
+	return s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
+		return s.enrollment.CheckActiveOfferingInTx(ctx, exec, actor, access, offeringID, assessment.CourseID)
+	})
 }
 
 // GetAttempt returns the learner's latest sitting. No attempt yields a nil
@@ -259,15 +339,21 @@ func (s *Service) GetAttempt(ctx context.Context, actor authn.Actor, access Work
 			return err
 		}
 		out.Assessment = *assessment
-		if titles := s.courseTitles(ctx, actor, access, []uuid.UUID{assessment.CourseID}); titles != nil {
-			out.CourseTitle = titles[assessment.CourseID]
-		}
 		latest, err := repos.Attempts().Latest(ctx, access.TenantID, assessmentID, actor.UserID)
 		if err != nil {
 			if typed, ok := apperror.As(err); ok && typed.Code == apperror.CodeNotFound {
 				return nil
 			}
 			return err
+		}
+		latest, err = repos.Attempts().GetForUpdate(ctx, access.TenantID, latest.ID)
+		if err != nil {
+			return err
+		}
+		if latest.State == domain.AttemptInProgress {
+			if err := s.checkAttemptEnrollment(ctx, exec, actor, access, latest, assessment.CourseID); err != nil {
+				return err
+			}
 		}
 		if latest.State == domain.AttemptInProgress && domain.IsExpired(*latest, s.now()) {
 			latest.State = domain.AttemptExpired
@@ -278,6 +364,14 @@ func (s *Service) GetAttempt(ctx context.Context, actor authn.Actor, access Work
 		out = s.learnerAttemptView(ctx, actor, access, *assessment, *latest)
 		return nil
 	})
+	if err == nil && out.Attempt == nil {
+		if accessErr := s.checkUnstartedAssessmentAccess(ctx, actor, access, out.Assessment); accessErr != nil {
+			return LearnerAttemptView{}, accessErr
+		}
+	}
+	if err == nil {
+		out.CourseTitle = s.courseTitles(ctx, actor, access, []uuid.UUID{out.Assessment.CourseID})[out.Assessment.CourseID]
+	}
 	return out, err
 }
 
@@ -289,7 +383,7 @@ func (s *Service) GetAttemptByID(ctx context.Context, actor authn.Actor, access 
 	var out LearnerAttemptView
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		attempt, err := repos.Attempts().Get(ctx, access.TenantID, attemptID)
+		attempt, err := repos.Attempts().GetForUpdate(ctx, access.TenantID, attemptID)
 		if err != nil {
 			return err
 		}
@@ -299,6 +393,11 @@ func (s *Service) GetAttemptByID(ctx context.Context, actor authn.Actor, access 
 		assessment, err := repos.Assessments().Get(ctx, access.TenantID, attempt.AssessmentID)
 		if err != nil {
 			return err
+		}
+		if attempt.State == domain.AttemptInProgress {
+			if err := s.checkAttemptEnrollment(ctx, exec, actor, access, attempt, assessment.CourseID); err != nil {
+				return err
+			}
 		}
 		if attempt.State == domain.AttemptInProgress && domain.IsExpired(*attempt, s.now()) {
 			attempt.State = domain.AttemptExpired
@@ -310,16 +409,16 @@ func (s *Service) GetAttemptByID(ctx context.Context, actor authn.Actor, access 
 		out = s.learnerAttemptView(ctx, actor, access, *assessment, *attempt)
 		return nil
 	})
+	if err == nil {
+		out.CourseTitle = s.courseTitles(ctx, actor, access, []uuid.UUID{out.Assessment.CourseID})[out.Assessment.CourseID]
+	}
 	return out, err
 }
 
 func (s *Service) learnerAttemptView(ctx context.Context, actor authn.Actor, access WorkspaceAccess, assessment domain.Assessment, attempt domain.Attempt) LearnerAttemptView {
 	view := LearnerAttemptView{Assessment: assessment, Attempt: &attempt, Paper: paperOf(attempt.Answers)}
-	if titles := s.courseTitles(ctx, actor, access, []uuid.UUID{assessment.CourseID}); titles != nil {
-		view.CourseTitle = titles[assessment.CourseID]
-	}
 	if attempt.DeadlineAt != nil {
-		remaining := int(time.Until(*attempt.DeadlineAt).Seconds())
+		remaining := int(attempt.DeadlineAt.Sub(s.now()).Seconds())
 		if remaining < 0 {
 			remaining = 0
 		}
@@ -340,6 +439,34 @@ func paperOf(answers []domain.Answer) []domain.Answer {
 	return out
 }
 
+// normalizeAttemptAnswer validates values against the immutable question snapshot.
+func normalizeAttemptAnswer(answer *domain.Answer, values []string) ([]string, error) {
+	out := make([]string, 0, len(values))
+	seen := make(map[string]bool, len(values))
+	choices := map[string]bool{}
+	for _, option := range answer.OptionsSnapshot {
+		choices[option.ID] = true
+	}
+	for _, raw := range values {
+		value := strings.TrimSpace(raw)
+		if value == "" {
+			continue
+		}
+		if seen[value] {
+			return nil, apperror.New(apperror.CodeValidation, "duplicate answer value")
+		}
+		if (answer.KindSnapshot == domain.QuestionSingleChoice || answer.KindSnapshot == domain.QuestionMultipleChoice || answer.KindSnapshot == domain.QuestionTrueFalse) && !choices[value] {
+			return nil, apperror.New(apperror.CodeValidation, "answer option is not part of the question")
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	if answer.KindSnapshot != domain.QuestionMultipleChoice && len(out) > 1 {
+		return nil, apperror.New(apperror.CodeValidation, "question accepts only one answer")
+	}
+	return out, nil
+}
+
 // SaveAttempt autosaves answers. It never extends the deadline and refuses
 // writes after expiry.
 func (s *Service) SaveAttempt(ctx context.Context, actor authn.Actor, access WorkspaceAccess, attemptID uuid.UUID, in AttemptSaveInput) (LearnerAttemptView, error) {
@@ -347,9 +474,10 @@ func (s *Service) SaveAttempt(ctx context.Context, actor authn.Actor, access Wor
 		return LearnerAttemptView{}, err
 	}
 	var out LearnerAttemptView
+	expired := false
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		attempt, err := repos.Attempts().Get(ctx, access.TenantID, attemptID)
+		attempt, err := repos.Attempts().GetForUpdate(ctx, access.TenantID, attemptID)
 		if err != nil {
 			return err
 		}
@@ -363,8 +491,18 @@ func (s *Service) SaveAttempt(ctx context.Context, actor authn.Actor, access Wor
 		if domain.IsExpired(*attempt, now) {
 			attempt.State = domain.AttemptExpired
 			attempt.UpdatedAt = now
-			_ = repos.Attempts().Update(ctx, attempt)
-			return apperror.New(apperror.CodeConflict, "the attempt time has expired")
+			if err := repos.Attempts().Update(ctx, attempt); err != nil {
+				return err
+			}
+			expired = true
+			return nil
+		}
+		assessment, err := repos.Assessments().Get(ctx, access.TenantID, attempt.AssessmentID)
+		if err != nil {
+			return err
+		}
+		if err := s.checkAttemptEnrollment(ctx, exec, actor, access, attempt, assessment.CourseID); err != nil {
+			return err
 		}
 		answers, err := repos.Attempts().ListAnswers(ctx, access.TenantID, attempt.ID)
 		if err != nil {
@@ -374,19 +512,21 @@ func (s *Service) SaveAttempt(ctx context.Context, actor authn.Actor, access Wor
 		for i := range answers {
 			byQuestion[answers[i].QuestionID] = &answers[i]
 		}
+		seenAnswers := map[uuid.UUID]bool{}
 		for _, inAnswer := range in.Answers {
+			if seenAnswers[inAnswer.QuestionID] {
+				return apperror.New(apperror.CodeValidation, "duplicate question answer")
+			}
+			seenAnswers[inAnswer.QuestionID] = true
 			a, ok := byQuestion[inAnswer.QuestionID]
 			if !ok {
 				return apperror.New(apperror.CodeValidation, "an answer does not belong to this attempt")
 			}
-			value := strings.TrimSpace(inAnswer.Value)
-			if a.KindSnapshot == domain.QuestionEssay || a.KindSnapshot == domain.QuestionShortAnswer {
-				a.Answer = []string{value}
-			} else if value == "" {
-				a.Answer = []string{}
-			} else {
-				a.Answer = []string{value}
+			values, err := normalizeAttemptAnswer(a, inAnswer.Values)
+			if err != nil {
+				return err
 			}
+			a.Answer = values
 			a.UpdatedAt = now
 			if err := repos.Attempts().UpdateAnswer(ctx, a); err != nil {
 				return err
@@ -411,10 +551,6 @@ func (s *Service) SaveAttempt(ctx context.Context, actor authn.Actor, access Wor
 		if err := repos.Attempts().Update(ctx, attempt); err != nil {
 			return err
 		}
-		assessment, err := repos.Assessments().Get(ctx, access.TenantID, attempt.AssessmentID)
-		if err != nil {
-			return err
-		}
 		attempt.Answers, err = repos.Attempts().ListAnswers(ctx, access.TenantID, attemptID)
 		if err != nil {
 			return err
@@ -422,6 +558,12 @@ func (s *Service) SaveAttempt(ctx context.Context, actor authn.Actor, access Wor
 		out = s.learnerAttemptView(ctx, actor, access, *assessment, *attempt)
 		return nil
 	})
+	if err == nil && expired {
+		return LearnerAttemptView{}, apperror.New(apperror.CodeConflict, "the attempt time has expired")
+	}
+	if err == nil {
+		out.CourseTitle = s.courseTitles(ctx, actor, access, []uuid.UUID{out.Assessment.CourseID})[out.Assessment.CourseID]
+	}
 	return out, err
 }
 
@@ -431,9 +573,10 @@ func (s *Service) SubmitAttempt(ctx context.Context, actor authn.Actor, access W
 		return LearnerAttemptView{}, err
 	}
 	var out LearnerAttemptView
+	expired := false
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		attempt, err := repos.Attempts().Get(ctx, access.TenantID, attemptID)
+		attempt, err := repos.Attempts().GetForUpdate(ctx, access.TenantID, attemptID)
 		if err != nil {
 			return err
 		}
@@ -447,8 +590,18 @@ func (s *Service) SubmitAttempt(ctx context.Context, actor authn.Actor, access W
 		if domain.IsExpired(*attempt, now) {
 			attempt.State = domain.AttemptExpired
 			attempt.UpdatedAt = now
-			_ = repos.Attempts().Update(ctx, attempt)
-			return apperror.New(apperror.CodeConflict, "the attempt time has expired")
+			if err := repos.Attempts().Update(ctx, attempt); err != nil {
+				return err
+			}
+			expired = true
+			return nil
+		}
+		assessment, err := repos.Assessments().Get(ctx, access.TenantID, attempt.AssessmentID)
+		if err != nil {
+			return err
+		}
+		if err := s.checkAttemptEnrollment(ctx, exec, actor, access, attempt, assessment.CourseID); err != nil {
+			return err
 		}
 		answers, err := repos.Attempts().ListAnswers(ctx, access.TenantID, attempt.ID)
 		if err != nil {
@@ -462,17 +615,21 @@ func (s *Service) SubmitAttempt(ctx context.Context, actor authn.Actor, access W
 		for _, id := range in.Flagged {
 			flagged[id] = true
 		}
+		seenAnswers := map[uuid.UUID]bool{}
 		for _, inAnswer := range in.Answers {
+			if seenAnswers[inAnswer.QuestionID] {
+				return apperror.New(apperror.CodeValidation, "duplicate question answer")
+			}
+			seenAnswers[inAnswer.QuestionID] = true
 			a, ok := byQuestion[inAnswer.QuestionID]
 			if !ok {
 				return apperror.New(apperror.CodeValidation, "an answer does not belong to this attempt")
 			}
-			value := strings.TrimSpace(inAnswer.Value)
-			if value == "" {
-				a.Answer = []string{}
-			} else {
-				a.Answer = []string{value}
+			values, err := normalizeAttemptAnswer(a, inAnswer.Values)
+			if err != nil {
+				return err
 			}
+			a.Answer = values
 			a.Flagged = flagged[a.QuestionID]
 			a.UpdatedAt = now
 		}
@@ -508,14 +665,16 @@ func (s *Service) SubmitAttempt(ctx context.Context, actor authn.Actor, access W
 		if err := repos.Attempts().Update(ctx, attempt); err != nil {
 			return err
 		}
-		assessment, err := repos.Assessments().Get(ctx, access.TenantID, attempt.AssessmentID)
-		if err != nil {
-			return err
-		}
 		attempt.Answers = answers
 		out = s.learnerAttemptView(ctx, actor, access, *assessment, *attempt)
 		return nil
 	})
+	if err == nil && expired {
+		return LearnerAttemptView{}, apperror.New(apperror.CodeConflict, "the attempt time has expired")
+	}
+	if err == nil {
+		out.CourseTitle = s.courseTitles(ctx, actor, access, []uuid.UUID{out.Assessment.CourseID})[out.Assessment.CourseID]
+	}
 	return out, err
 }
 
@@ -725,9 +884,6 @@ func (s *Service) GetLearnerResult(ctx context.Context, actor authn.Actor, acces
 			return err
 		}
 		out.Assessment = *assessment
-		if titles := s.courseTitles(ctx, actor, access, []uuid.UUID{assessment.CourseID}); titles != nil {
-			out.CourseTitle = titles[assessment.CourseID]
-		}
 		latest, err := repos.Attempts().Latest(ctx, access.TenantID, assessmentID, actor.UserID)
 		if err != nil {
 			if typed, ok := apperror.As(err); ok && typed.Code == apperror.CodeNotFound {
@@ -736,10 +892,26 @@ func (s *Service) GetLearnerResult(ctx context.Context, actor authn.Actor, acces
 			}
 			return err
 		}
+		if latest.State == domain.AttemptInProgress {
+			latest, err = repos.Attempts().GetForUpdate(ctx, access.TenantID, latest.ID)
+			if err != nil {
+				return err
+			}
+			if latest.State == domain.AttemptInProgress {
+				if err := s.checkAttemptEnrollment(ctx, exec, actor, access, latest, assessment.CourseID); err != nil {
+					return err
+				}
+			}
+		}
 		out.Attempt = *latest
-		out.History, err = repos.Attempts().ListForLearner(ctx, access.TenantID, actor.UserID)
+		history, err := repos.Attempts().ListForLearner(ctx, access.TenantID, actor.UserID)
 		if err != nil {
 			return err
+		}
+		for _, item := range history {
+			if item.AssessmentID == assessmentID {
+				out.History = append(out.History, item)
+			}
 		}
 		published, err := repos.Grades().PublicationExists(ctx, access.TenantID, assessmentID, actor.UserID)
 		if err != nil {
@@ -761,6 +933,15 @@ func (s *Service) GetLearnerResult(ctx context.Context, actor authn.Actor, acces
 		}
 		return nil
 	})
+	if err == nil && out.Attempt.ID == uuid.Nil {
+		if accessErr := s.checkUnstartedAssessmentAccess(ctx, actor, access, out.Assessment); accessErr != nil {
+			return LearnerResultView{}, accessErr
+		}
+		return LearnerResultView{}, apperror.New(apperror.CodeNotFound, "no assessment result is available")
+	}
+	if err == nil {
+		out.CourseTitle = s.courseTitles(ctx, actor, access, []uuid.UUID{out.Assessment.CourseID})[out.Assessment.CourseID]
+	}
 	return out, err
 }
 

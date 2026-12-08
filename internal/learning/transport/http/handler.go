@@ -35,6 +35,7 @@ func (h *Handler) TenantRoutes(r chi.Router) {
 	r.Post("/tenants/{tenantSlug}/learning/courses", h.CreateCourse)
 	r.Get("/tenants/{tenantSlug}/learning/courses/{courseId}", h.GetCourse)
 	r.Put("/tenants/{tenantSlug}/learning/courses/{courseId}/draft", h.SaveDraft)
+	r.Patch("/tenants/{tenantSlug}/learning/courses/{courseId}/draft", h.UpdateDraftMetadata)
 	r.Post("/tenants/{tenantSlug}/learning/courses/{courseId}/publish", h.Publish)
 	r.Post("/tenants/{tenantSlug}/learning/courses/{courseId}/archive", h.Archive)
 	r.Get("/tenants/{tenantSlug}/learning/courses/{courseId}/versions", h.Versions)
@@ -161,7 +162,7 @@ func courseOf(v learningApp.CourseView) courseDTO {
 		Status: string(c.Status), OwnerName: v.OwnerName, DraftRevision: c.DraftRevision,
 		SectionCount: c.SectionCount, LessonCount: c.LessonCount,
 		CurrentVersion: c.CurrentVersion,
-		CreatedAt: c.CreatedAt.UTC().Format(time.RFC3339), UpdatedAt: c.UpdatedAt.UTC().Format(time.RFC3339),
+		CreatedAt:      c.CreatedAt.UTC().Format(time.RFC3339), UpdatedAt: c.UpdatedAt.UTC().Format(time.RFC3339),
 		Sections: []sectionDTO{},
 	}
 	if c.CurrentVersionID != nil {
@@ -273,27 +274,27 @@ func versionOf(v learningApp.VersionView) versionDTO {
 }
 
 type offeringDTO struct {
-	ID               string   `json:"id"`
-	CourseID         string   `json:"courseId"`
-	CourseTitle      string   `json:"courseTitle"`
-	CourseObjective  string   `json:"courseObjective"`
-	CourseVisibility string   `json:"courseVisibility"`
-	CoursePrereq     string   `json:"coursePrerequisite"`
-	Mode             string   `json:"mode"`
-	Cohort           *string  `json:"cohort"`
-	StartAt          *string  `json:"startAt"`
-	EndAt            *string  `json:"endAt"`
-	Timezone         string   `json:"timezone"`
-	Capacity         int      `json:"capacity"`
-	Enrolled         int      `json:"enrolled"`
-	SeatsLeft        int      `json:"seatsLeft"`
-	Status           string   `json:"status"`
-	EnrollmentPolicy string   `json:"enrollmentPolicy"`
-	Access           string   `json:"access"`
-	AccessDuration   string   `json:"accessDuration"`
-	BranchID         string   `json:"branchId,omitempty"`
-	CreatedAt        string   `json:"createdAt"`
-	UpdatedAt        string   `json:"updatedAt"`
+	ID               string  `json:"id"`
+	CourseID         string  `json:"courseId"`
+	CourseTitle      string  `json:"courseTitle"`
+	CourseObjective  string  `json:"courseObjective"`
+	CourseVisibility string  `json:"courseVisibility"`
+	CoursePrereq     string  `json:"coursePrerequisite"`
+	Mode             string  `json:"mode"`
+	Cohort           *string `json:"cohort"`
+	StartAt          *string `json:"startAt"`
+	EndAt            *string `json:"endAt"`
+	Timezone         string  `json:"timezone"`
+	Capacity         int     `json:"capacity"`
+	Enrolled         int     `json:"enrolled"`
+	SeatsLeft        int     `json:"seatsLeft"`
+	Status           string  `json:"status"`
+	EnrollmentPolicy string  `json:"enrollmentPolicy"`
+	Access           string  `json:"access"`
+	AccessDuration   string  `json:"accessDuration"`
+	BranchID         string  `json:"branchId,omitempty"`
+	CreatedAt        string  `json:"createdAt"`
+	UpdatedAt        string  `json:"updatedAt"`
 }
 
 func timePtr(t *time.Time) *string {
@@ -310,7 +311,7 @@ func offeringOf(v learningApp.OfferingView) offeringDTO {
 		ID: o.ID.String(), CourseID: o.CourseID.String(), CourseTitle: v.CourseTitle,
 		CourseObjective: v.CourseObjective, CourseVisibility: v.CourseVisibility,
 		CoursePrereq: v.CoursePrerequisite,
-		Mode: string(o.Mode), Cohort: o.Cohort, StartAt: timePtr(o.StartAt), EndAt: timePtr(o.EndAt),
+		Mode:         string(o.Mode), Cohort: o.Cohort, StartAt: timePtr(o.StartAt), EndAt: timePtr(o.EndAt),
 		Timezone: o.Timezone, Capacity: o.Capacity, Enrolled: v.Enrolled, SeatsLeft: v.SeatsLeft,
 		Status: string(v.Status), EnrollmentPolicy: string(o.EnrollmentPolicy), Access: string(o.Access),
 		AccessDuration: o.AccessDuration, CreatedAt: o.CreatedAt.UTC().Format(time.RFC3339),
@@ -678,6 +679,36 @@ func (h *Handler) CreateCourse(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// UpdateDraftMetadata changes only the title and objective.
+func (h *Handler) UpdateDraftMetadata(w http.ResponseWriter, r *http.Request) {
+	access, actor, ok := h.requireAccess(w, r)
+	if !ok {
+		return
+	}
+	id, ok := parseUUID(w, r, chi.URLParam(r, "courseId"), "courseId")
+	if !ok {
+		return
+	}
+	var body struct {
+		Title     *string `json:"title"`
+		Objective *string `json:"objective"`
+	}
+	if err := httpapi.DecodeJSON(w, r, &body); err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	if body.Title == nil || body.Objective == nil {
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "title and objective required"))
+		return
+	}
+	view, err := h.svc.UpdateDraftMetadata(r.Context(), actor, access, id, *body.Title, *body.Objective)
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{"scope": scopeOf(access), "course": courseOf(view)})
+}
+
 // SaveDraft replaces the working draft.
 func (h *Handler) SaveDraft(w http.ResponseWriter, r *http.Request) {
 	access, actor, ok := h.requireAccess(w, r)
@@ -1014,11 +1045,11 @@ func (h *Handler) Player(w http.ResponseWriter, r *http.Request) {
 			"timezone": view.Offering.Timezone, "mode": string(view.Offering.Mode),
 			"instructor": view.OwnerName,
 		},
-		"course":  map[string]any{"id": view.Course.ID.String(), "title": view.Course.Title, "objective": view.Course.Objective},
-		"version": map[string]any{"id": view.Version.ID.String(), "version": view.Version.Version},
-		"section": view.Section,
-		"lesson":  lesson,
-		"outline": outline,
+		"course":   map[string]any{"id": view.Course.ID.String(), "title": view.Course.Title, "objective": view.Course.Objective},
+		"version":  map[string]any{"id": view.Version.ID.String(), "version": view.Version.Version},
+		"section":  view.Section,
+		"lesson":   lesson,
+		"outline":  outline,
 		"progress": progressOf(view.Progress),
 		"ai": map[string]any{
 			"state": "restricted", "restrictionReason": "The grounded tutor ships with the AI work package.",

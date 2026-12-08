@@ -125,6 +125,9 @@ func (c stubCourses) List(context.Context, uuid.UUID, *uuid.UUID) ([]domain.Cour
 	return c.s.courses, nil
 }
 func (stubCourses) Update(context.Context, *domain.Course) error { panic("unused") }
+func (stubCourses) UpdateMetadata(context.Context, uuid.UUID, uuid.UUID, string, string, time.Time) error {
+	return nil
+}
 func (stubCourses) ReplaceDraft(context.Context, uuid.UUID, uuid.UUID, []domain.Section) error {
 	panic("unused")
 }
@@ -158,6 +161,9 @@ func (o stubOfferings) Get(_ context.Context, _, id uuid.UUID) (*domain.Offering
 		}
 	}
 	panic("unused Get offering")
+}
+func (o stubOfferings) GetForUpdate(ctx context.Context, tenantID, id uuid.UUID) (*domain.Offering, error) {
+	return o.Get(ctx, tenantID, id)
 }
 func (o stubOfferings) List(context.Context, uuid.UUID, *uuid.UUID) ([]domain.Offering, error) {
 	return o.s.offerings, nil

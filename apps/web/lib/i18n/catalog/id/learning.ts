@@ -3,6 +3,25 @@ import type { Catalog } from "../types";
 /** Learning management and instructor tools. */
 export const learning: Catalog = {
   "New course": "Kursus baru",
+  "Open roster": "Buka daftar peserta",
+  "Enrollment changes retain the roster record; the API does not expose an audit trail here.":
+    "Perubahan pendaftaran mempertahankan catatan daftar peserta; API tidak menampilkan riwayat audit di sini.",
+  "Add a note to an enrollment change. The API does not expose an audit trail here.":
+    "Tambahkan catatan pada perubahan pendaftaran. API tidak menampilkan riwayat audit di sini.",
+  "This roster shows records returned for the selected offering.":
+    "Daftar ini menampilkan catatan yang dikembalikan untuk penawaran yang dipilih.",
+  "Describe the changes in this version.": "Jelaskan perubahan dalam versi ini.",
+  "Capacity is required.": "Kapasitas wajib diisi.",
+  "The rubric changed. Reload the assignment before saving.": "Rubrik telah berubah. Muat ulang tugas sebelum menyimpan.",
+  "Enter a valid date and time.": "Masukkan tanggal dan waktu yang valid.",
+  "The date, time or timezone is invalid, ambiguous, or does not exist.": "Tanggal, waktu, atau zona waktu tidak valid, ambigu, atau tidak tersedia.",
+  "The offering is no longer available.": "Penawaran ini tidak lagi tersedia.",
+  "The offering was saved, but its identifier was not returned. Refresh the list before trying again.":
+    "Penawaran telah disimpan, tetapi pengenalnya tidak diterima. Muat ulang daftar sebelum mencoba lagi.",
+  "The course was created, but its identifier was not returned. Refresh the catalogue before trying again.":
+    "Kursus telah dibuat, tetapi pengenalnya tidak diterima. Muat ulang katalog sebelum mencoba lagi.",
+  "Course creation could not be confirmed. Check the catalogue before trying again.":
+    "Pembuatan kursus belum dapat dikonfirmasi. Periksa katalog sebelum mencoba lagi.",
   "{count} courses in this scope.": "{count} kursus dalam cakupan ini.",
   "Open builder": "Buka penyusun",
   "Back to courses": "Kembali ke kursus",

@@ -86,11 +86,11 @@ type Course struct {
 	// an aggregate read only; the draft keeps its own revision.
 	CurrentVersion int
 	DraftRevision  int
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	PublishedAt      *time.Time
-	ArchivedAt       *time.Time
-	Sections         []Section
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	PublishedAt    *time.Time
+	ArchivedAt     *time.Time
+	Sections       []Section
 	// SectionCount and LessonCount are read-model aggregates for list screens.
 	SectionCount int
 	LessonCount  int
@@ -190,6 +190,20 @@ type VersionLesson struct {
 	Blocks          []VersionBlock `json:"blocks"`
 }
 
+// CanSelfCompleteLesson permits explicit completion only for text-only content.
+// Assessment and media completion require authoritative evidence not yet wired here.
+func CanSelfCompleteLesson(lesson VersionLesson) bool {
+	if lesson.Kind != LessonContent || len(lesson.Blocks) == 0 {
+		return false
+	}
+	for _, block := range lesson.Blocks {
+		if block.Kind != BlockHeading && block.Kind != BlockParagraph {
+			return false
+		}
+	}
+	return true
+}
+
 // VersionBlock is one block in a frozen version.
 type VersionBlock struct {
 	ID           uuid.UUID  `json:"id"`
@@ -249,6 +263,7 @@ type Offering struct {
 	ID               uuid.UUID
 	TenantID         uuid.UUID
 	CourseID         uuid.UUID
+	CourseVersionID  *uuid.UUID
 	BranchID         *uuid.UUID
 	Mode             OfferingMode
 	Cohort           *string
@@ -278,19 +293,19 @@ const (
 
 // Enrollment is one learner's seat, invitation or waitlist entry.
 type Enrollment struct {
-	ID             uuid.UUID
-	TenantID       uuid.UUID
-	OfferingID     uuid.UUID
-	LearnerUserID  *uuid.UUID
-	LearnerEmail   string
-	State          EnrollmentState
+	ID               uuid.UUID
+	TenantID         uuid.UUID
+	OfferingID       uuid.UUID
+	LearnerUserID    *uuid.UUID
+	LearnerEmail     string
+	State            EnrollmentState
 	WaitlistPosition *int
-	Note           string
-	InvitedAt      *time.Time
-	EnrolledAt     *time.Time
-	EndedAt        *time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	Note             string
+	InvitedAt        *time.Time
+	EnrolledAt       *time.Time
+	EndedAt          *time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // ProgressRecord is a learner's state for one lesson.

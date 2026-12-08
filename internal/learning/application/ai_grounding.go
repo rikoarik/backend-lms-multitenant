@@ -26,21 +26,12 @@ type GroundingChunk struct {
 // CourseGrounding reads the published content of one course for the AI tutor.
 // Access is either an authoring grant (staff) or an active enrollment in an
 // offering of that course; anything else is denied. Only the current published
-// version is used, so a draft edit cannot leak through the tutor.
+// version is used for staff; learners use the version pinned to their offering.
 func (s *Service) CourseGrounding(ctx context.Context, actor authn.Actor, access WorkspaceAccess, courseID uuid.UUID) ([]GroundingChunk, error) {
 	if err := s.ensureLearning(ctx, actor, access); err != nil {
 		return nil, err
 	}
 	staff := domain.CanManageOfferings(access.Role)
-	if !staff {
-		_, enrolled, err := s.ActiveEnrollmentForCourse(ctx, actor, access, actor.UserID, courseID)
-		if err != nil {
-			return nil, err
-		}
-		if !enrolled {
-			return nil, apperror.New(apperror.CodeDenied, "the tutor only answers from a course you are enrolled in")
-		}
-	}
 	var out []GroundingChunk
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
@@ -48,10 +39,49 @@ func (s *Service) CourseGrounding(ctx context.Context, actor authn.Actor, access
 		if err != nil {
 			return err
 		}
-		if c.CurrentVersionID == nil {
-			return apperror.New(apperror.CodeConflict, "the course has no published version")
+		var version *domain.Version
+		if staff {
+			if c.CurrentVersionID == nil {
+				return apperror.New(apperror.CodeConflict, "the course has no published version")
+			}
+			version, err = repos.Versions().Get(ctx, access.TenantID, *c.CurrentVersionID)
+		} else {
+			enrollments, listErr := repos.Enrollments().ListForLearner(ctx, access.TenantID, actor.UserID)
+			if listErr != nil {
+				return listErr
+			}
+			for _, enrollment := range enrollments {
+				if enrollment.State != domain.EnrollmentEnrolled {
+					continue
+				}
+				offering, getErr := repos.Offerings().Get(ctx, access.TenantID, enrollment.OfferingID)
+				if getErr != nil {
+					return getErr
+				}
+				if offering.CourseID != courseID {
+					continue
+				}
+				count, countErr := repos.Enrollments().CountByState(ctx, access.TenantID, offering.ID, domain.EnrollmentEnrolled)
+				if countErr != nil {
+					return countErr
+				}
+				status := domain.DerivedStatus(*offering, count, s.now())
+				if status == domain.OfferingClosed || status == domain.OfferingCanceled {
+					continue
+				}
+				candidate, versionErr := offeringVersion(ctx, repos, access.TenantID, offering)
+				if versionErr != nil {
+					return versionErr
+				}
+				if version != nil && version.ID != candidate.ID {
+					return apperror.New(apperror.CodeConflict, "tutor needs an offering when enrollments use different course versions")
+				}
+				version = candidate
+			}
+			if version == nil {
+				return apperror.New(apperror.CodeDenied, "the tutor only answers from a course you are enrolled in")
+			}
 		}
-		version, err := repos.Versions().Get(ctx, access.TenantID, *c.CurrentVersionID)
 		if err != nil {
 			return err
 		}

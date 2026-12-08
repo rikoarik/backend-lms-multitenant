@@ -17,13 +17,13 @@ import (
 // Service implements the WP05 evaluation use cases. Business rules live here
 // and in the domain package; handlers only decode input and map results.
 type Service struct {
-	repos     RepoFactory
-	tx        Transactor
-	clock     Clock
-	users     UserDirectory
-	courses   CourseDirectory
+	repos      RepoFactory
+	tx         Transactor
+	clock      Clock
+	users      UserDirectory
+	courses    CourseDirectory
 	enrollment EnrollmentGate
-	gate      ModuleGate
+	gate       ModuleGate
 }
 
 // NewService wires the assessment service.
@@ -41,6 +41,7 @@ type CourseDirectory interface {
 // EnrollmentGate checks that a learner holds an active seat in the course.
 type EnrollmentGate interface {
 	ActiveCourseOffering(ctx context.Context, actor authn.Actor, access WorkspaceAccess, learnerUserID, courseID uuid.UUID) (uuid.UUID, bool, error)
+	CheckActiveOfferingInTx(ctx context.Context, exec db.Executor, actor authn.Actor, access WorkspaceAccess, offeringID, courseID uuid.UUID) error
 }
 
 // ensureLearning enforces the entitlement step before any evaluation action.
@@ -186,11 +187,11 @@ type QuestionBankView struct {
 
 // AssessmentView adds course metadata for list screens.
 type AssessmentView struct {
-	Assessment       domain.Assessment
-	CourseTitle      string
-	PoolSize         int
-	ApprovedCount    int
-	Questions        []domain.Question
+	Assessment    domain.Assessment
+	CourseTitle   string
+	PoolSize      int
+	ApprovedCount int
+	Questions     []domain.Question
 }
 
 // AssignmentView adds roster counts for the assignment screen.

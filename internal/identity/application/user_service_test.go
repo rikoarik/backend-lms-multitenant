@@ -369,6 +369,14 @@ func TestSignInIssuesUsableSession(t *testing.T) {
 	if actor.Email != "owner@example.com" || actor.SessionID != out.User.ID && actor.SessionID == uuid.Nil {
 		t.Fatalf("resolved actor = %+v", actor)
 	}
+	if actor.EmailVerified {
+		t.Fatal("new account unexpectedly has a verified email")
+	}
+	h.users.byID[out.User.ID].EmailVerified = true
+	actor, err = h.svc.ResolveSession(context.Background(), out.Token)
+	if err != nil || !actor.EmailVerified {
+		t.Fatalf("verified account state not reflected in actor: %+v, %v", actor, err)
+	}
 }
 
 func TestSignInRejectsWrongPassword(t *testing.T) {

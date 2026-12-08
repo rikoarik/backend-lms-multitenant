@@ -40,6 +40,7 @@ type CourseRepo interface {
 	Get(ctx context.Context, tenantID, id uuid.UUID) (*domain.Course, error)
 	List(ctx context.Context, tenantID uuid.UUID, branchID *uuid.UUID) ([]domain.Course, error)
 	Update(ctx context.Context, c *domain.Course) error
+	UpdateMetadata(ctx context.Context, tenantID, courseID uuid.UUID, title, objective string, at time.Time) error
 	ReplaceDraft(ctx context.Context, tenantID, courseID uuid.UUID, sections []domain.Section) error
 	SetCurrentVersion(ctx context.Context, tenantID, courseID, versionID uuid.UUID, at time.Time) error
 	Archive(ctx context.Context, tenantID, courseID uuid.UUID, at time.Time) error
@@ -59,6 +60,7 @@ type OfferingRepo interface {
 	Create(ctx context.Context, o *domain.Offering) error
 	Update(ctx context.Context, o *domain.Offering) error
 	Get(ctx context.Context, tenantID, id uuid.UUID) (*domain.Offering, error)
+	GetForUpdate(ctx context.Context, tenantID, id uuid.UUID) (*domain.Offering, error)
 	List(ctx context.Context, tenantID uuid.UUID, courseID *uuid.UUID) ([]domain.Offering, error)
 	ListForLearner(ctx context.Context, tenantID, learnerUserID uuid.UUID) ([]domain.Offering, error)
 }

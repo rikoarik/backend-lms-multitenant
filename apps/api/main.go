@@ -288,6 +288,10 @@ func (e assessmentEnrollment) ActiveCourseOffering(ctx context.Context, actor au
 	return e.svc.ActiveEnrollmentForCourse(ctx, actor, learningAccess(access), learnerUserID, courseID)
 }
 
+func (e assessmentEnrollment) CheckActiveOfferingInTx(ctx context.Context, exec db.Executor, actor authn.Actor, access assessmentApp.WorkspaceAccess, offeringID, courseID uuid.UUID) error {
+	return e.svc.CheckActiveOfferingInTx(ctx, exec, actor, access.TenantID, offeringID, courseID)
+}
+
 func learningAccess(a assessmentApp.WorkspaceAccess) learningApp.WorkspaceAccess {
 	return learningApp.WorkspaceAccess{
 		TenantID: a.TenantID, TenantSlug: a.TenantSlug, TenantName: a.TenantName,

@@ -5,6 +5,7 @@ import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { SidebarSimple } from "@phosphor-icons/react/dist/ssr";
 import { useApp } from "@/lib/api/context";
+import { isPortError, PortError } from "@/lib/api/errors";
 import { MODE_LABEL, accountGroups, crumbs, platformGroups, tenantNavigation, type NavGroup } from "@/lib/navigation";
 import type { MembershipVM, WorkspaceMode } from "@/lib/api/types";
 import { Avatar, Badge, Segmented } from "@/components/ui/controls";
@@ -305,6 +306,8 @@ export function AppShell({ variant, children }: { variant: ShellVariant; childre
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [switchError, setSwitchError] = useState<{ slug: string; error: PortError } | null>(null);
+  const [switchAttempt, setSwitchAttempt] = useState(0);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -338,7 +341,13 @@ export function AppShell({ variant, children }: { variant: ShellVariant; childre
     if (variant !== "tenant" || !slugParam || sessionStatus !== "ready") return;
     if (!slugTenantId) return;
     if (activeMembership?.slug === slugParam) return;
-    void switchTenant(slugTenantId).catch(() => undefined);
+    let cancelled = false;
+    void switchTenant(slugTenantId).catch((error: unknown) => {
+      if (!cancelled) {
+        setSwitchError({ slug: slugParam, error: isPortError(error) ? error : new PortError("error", "The workspace could not be switched.") });
+      }
+    });
+    return () => { cancelled = true; };
   }, [
     variant,
     slugParam,
@@ -346,6 +355,7 @@ export function AppShell({ variant, children }: { variant: ShellVariant; childre
     slugTenantId,
     activeMembership?.slug,
     switchTenant,
+    switchAttempt,
   ]);
 
   useEffect(() => {
@@ -453,7 +463,7 @@ export function AppShell({ variant, children }: { variant: ShellVariant; childre
     );
   }
 
-  if (variant === "tenant" && (!activeMembership || (slugParam && !slugTenantId))) {
+  if (variant === "tenant" && ((slugParam && !slugTenantId) || (!slugParam && !activeMembership))) {
     return (
       <main id="main-content" className={styles.boot}>
         <div className={styles.stateCard}>
@@ -469,12 +479,19 @@ export function AppShell({ variant, children }: { variant: ShellVariant; childre
     );
   }
 
-  if (variant === "tenant" && slugParam && activeMembership && activeMembership.slug !== slugParam) {
+  if (variant === "tenant" && slugParam && activeMembership?.slug !== slugParam) {
     return (
       <main id="main-content" className={styles.boot}>
-        <div style={{ width: "100%", maxWidth: "var(--size-prose-max)" }}>
-          <LoadingState label={t("Switching workspace context")} rows={3} />
-        </div>
+        {switchError?.slug === slugParam ? (
+          <ErrorState code={switchError.error.code} message={switchError.error.message} headingLevel="h1" onRetry={() => {
+            setSwitchError(null);
+            setSwitchAttempt((attempt) => attempt + 1);
+          }} />
+        ) : (
+          <div style={{ width: "100%", maxWidth: "var(--size-prose-max)" }}>
+            <LoadingState label={t("Switching workspace context")} rows={3} />
+          </div>
+        )}
       </main>
     );
   }
