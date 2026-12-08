@@ -7,7 +7,8 @@ import { Card, DataTable, DefinitionList, PageHeader } from "@/components/ui/lay
 import { Checkbox, Field, Input, Select, Textarea } from "@/components/ui/forms";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { Alert, ErrorState, LoadingState } from "@/components/ui/states";
-import { usePorts, useScreenData } from "@/lib/api/context";
+import { useApp, usePorts, useScreenData } from "@/lib/api/context";
+import { isPortError } from "@/lib/api/errors";
 import { useT } from "@/lib/i18n/provider";
 import type {
   BuilderPayload,
@@ -43,6 +44,36 @@ function CoursesScreenInner() {
 
 function CoursesContent({ data }: { data: CourseCatalogPayload }) {
   const t = useT();
+  const { isDemo } = useApp();
+  const ports = usePorts();
+  const router = useRouter();
+  const [creating, setCreating] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [title, setTitle] = useState("");
+  const [objective, setObjective] = useState("");
+  const [result, setResult] = useState<LearningMutationResult | null>(null);
+
+  const create = async () => {
+    if (pending) return;
+    setPending(true);
+    setResult(null);
+    let navigating = false;
+    try {
+      const response = await ports.actions.saveCourseDraft({ courseId: "", title, objective, autosave: false });
+      if (response.status === "saved" && response.requestId) {
+        navigating = true;
+        router.push(`/t/${data.scope.slug}/learning/courses/${encodeURIComponent(response.requestId)}/builder`);
+      } else if (response.status === "saved") {
+        setResult({ status: "blocked", message: "The course was created, but its identifier was not returned. Refresh the catalogue before trying again." });
+      } else {
+        setResult(response);
+      }
+    } catch {
+      setResult({ status: "blocked", message: "Course creation could not be confirmed. Check the catalogue before trying again." });
+    } finally {
+      if (!navigating) setPending(false);
+    }
+  };
   return (
     <div className={styles.page}>
       <PageHeader
@@ -50,9 +81,9 @@ function CoursesContent({ data }: { data: CourseCatalogPayload }) {
         title="Courses"
         description="Author, version and publish learning content. Previews never expose unpublished changes to learners."
         actions={
-          <ButtonLink href={`/t/${data.scope.slug}/learning/courses/new/builder`} disabledReason={data.createDisabledReason ?? "Course creation needs the Go API in this release."}>
+          <Button onClick={() => { setResult(null); setCreating(true); }} disabledReason={data.createDisabledReason ?? (isDemo ? "Course creation needs the Go API in this release." : undefined)}>
             New course
-          </ButtonLink>
+          </Button>
         }
       />
       <ScopeBar scope={data.scope} />
@@ -101,6 +132,18 @@ function CoursesContent({ data }: { data: CourseCatalogPayload }) {
           {note}
         </Alert>
       ))}
+      <ConfirmDialog open={creating} title="New course" confirmLabel="Create course" pending={pending}
+        onCancel={() => { if (!pending) setCreating(false); }} onConfirm={() => void create()}>
+        <div className={styles.stack}>
+          <ResultAlert result={result} onDismiss={() => setResult(null)} />
+          <Field label="Course title" htmlFor="new-course-title" required>
+            <Input id="new-course-title" value={title} onChange={(event) => setTitle(event.target.value)} disabled={pending} />
+          </Field>
+          <Field label="Learning objective" htmlFor="new-course-objective">
+            <Textarea id="new-course-objective" value={objective} onChange={(event) => setObjective(event.target.value)} disabled={pending} rows={3} />
+          </Field>
+        </div>
+      </ConfirmDialog>
     </div>
   );
 }
@@ -119,11 +162,12 @@ function BuilderContent({ data }: { data: BuilderPayload }) {
   const router = useRouter();
   const [title, setTitle] = useState(data.course.title);
   const [objective, setObjective] = useState(data.course.objective);
+  const [saved, setSaved] = useState({ title: data.course.title, objective: data.course.objective });
   const [autosave, setAutosave] = useState(true);
   const [result, setResult] = useState<LearningMutationResult | null>(null);
   const [pending, setPending] = useState(false);
   const [exitOpen, setExitOpen] = useState(false);
-  const dirty = title !== data.course.title || objective !== data.course.objective;
+  const dirty = title !== saved.title || objective !== saved.objective;
 
   useEffect(() => {
     if (!dirty) return;
@@ -147,6 +191,7 @@ function BuilderContent({ data }: { data: BuilderPayload }) {
         autosave,
       });
       setResult(response);
+      if (response.status === "saved") setSaved({ title, objective });
     } catch {
       setResult({ status: "blocked", message: "The draft could not be saved." });
     } finally {
@@ -166,8 +211,8 @@ function BuilderContent({ data }: { data: BuilderPayload }) {
     <div className={styles.page}>
       <PageHeader
         eyebrow="Course builder"
-        title={data.course.title}
-        description={data.course.objective}
+        title={saved.title}
+        description={saved.objective}
         actions={
           <div className={styles.actions}>
             <Button variant="tertiary" onClick={leave}>
@@ -301,19 +346,25 @@ function BuilderContent({ data }: { data: BuilderPayload }) {
 export function VersionsScreen() {
   const params = useParams<{ slug: string; courseId: string }>();
   const { data, status, error, reload } = useScreenData("LR-03", { id: params.courseId });
+  const [result, setResult] = useState<LearningMutationResult | null>(null);
   if (status === "loading") return <Loading label="Loading course versions" />;
   if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
-  return <VersionsContent data={data} reload={reload} />;
+  return <VersionsContent data={data} reload={reload} result={result} setResult={setResult} />;
 }
 
-function VersionsContent({ data, reload }: { data: CourseVersionsPayload; reload: () => void }) {
+function VersionsContent({ data, reload, result, setResult }: {
+  data: CourseVersionsPayload;
+  reload: () => void;
+  result: LearningMutationResult | null;
+  setResult: (result: LearningMutationResult | null) => void;
+}) {
   const t = useT();
   const ports = usePorts();
+  const { isDemo } = useApp();
   const [versionId, setVersionId] = useState(data.versions.find((version) => !version.immutable)?.id ?? "");
   const [reason, setReason] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState(false);
-  const [result, setResult] = useState<LearningMutationResult | null>(null);
 
   const publish = async () => {
     setPending(true);
@@ -369,7 +420,7 @@ function VersionsContent({ data, reload }: { data: CourseVersionsPayload; reload
                   ))}
                 </Select>
               </Field>
-              <Field label="Reason" htmlFor="publish-reason" required hint="At least 8 characters; recorded in the demo audit.">
+              <Field label="Reason" htmlFor="publish-reason" required hint={isDemo ? "At least 8 characters; recorded in the demo audit." : "Describe the changes in this version."}>
                 <Textarea id="publish-reason" value={reason} onChange={(event) => setReason(event.target.value)} rows={3} />
               </Field>
               <Checkbox
@@ -381,7 +432,7 @@ function VersionsContent({ data, reload }: { data: CourseVersionsPayload; reload
               {data.publish.disabledReason ? <Alert tone="warning">{data.publish.disabledReason}</Alert> : null}
               <p className={styles.muted}>{t(data.publish.policy)}</p>
               <div className={styles.actions}>
-                <Button onClick={publish} disabled={pending} variant="primary">
+                <Button onClick={publish} disabled={pending} disabledReason={data.publish.disabledReason} variant="primary">
                   {pending ? "Publishing…" : "Publish version"}
                 </Button>
               </div>
@@ -446,31 +497,43 @@ function OfferingsScreenInner() {
   const params = useSearchParams();
   const selectedId = params.get("id") ?? undefined;
   const { data, status, error, reload } = useScreenData("LR-04", { id: selectedId });
+  const [result, setResult] = useState<LearningMutationResult | null>(null);
   if (status === "loading") return <Loading label="Loading offerings" />;
   if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
-  return <OfferingsContent data={data} />;
+  return <OfferingsContent key={JSON.stringify(data.selected)} data={data} reload={reload} result={result} setResult={setResult} />;
 }
 
-function OfferingsContent({ data }: { data: OfferingsPayload }) {
+function OfferingsContent({ data, reload, result, setResult }: {
+  data: OfferingsPayload;
+  reload: () => void;
+  result: LearningMutationResult | null;
+  setResult: (result: LearningMutationResult | null) => void;
+}) {
   const t = useT();
   const ports = usePorts();
+  const { isDemo } = useApp();
+  const router = useRouter();
   const courseOptions = data.courses;
   const selected = data.selected;
   const [courseId, setCourseId] = useState(selected?.courseId ?? courseOptions[0]?.id ?? "");
   const [mode, setMode] = useState<"instructor_led" | "self_paced" | "cohort">(selected?.mode ?? "cohort");
   const [cohort, setCohort] = useState(selected?.cohort ?? "");
-  const [startAt, setStartAt] = useState(selected?.startAt?.slice(0, 16) ?? "2027-01-11T09:00");
-  const [endAt, setEndAt] = useState(selected?.endAt?.slice(0, 16) ?? "2027-03-19T17:00");
-  const [capacity, setCapacity] = useState(selected?.capacity ?? 24);
+  const [startAt, setStartAt] = useState(selected?.startAt?.slice(0, 16) ?? (isDemo ? "2027-01-11T09:00" : ""));
+  const [endAt, setEndAt] = useState(selected?.endAt?.slice(0, 16) ?? (isDemo ? "2027-03-19T17:00" : ""));
+  const [capacity, setCapacity] = useState<number | "">(selected?.capacity ?? (isDemo ? 24 : ""));
   const [enrollmentPolicy, setEnrollmentPolicy] = useState(selected?.enrollmentPolicy ?? data.defaults.enrollmentPolicy);
   const [accessDuration, setAccessDuration] = useState(selected?.accessDuration ?? data.defaults.accessDuration);
   const [timezone, setTimezone] = useState(selected?.timezone ?? data.defaults.timezone);
   const [pending, setPending] = useState(false);
-  const [result, setResult] = useState<LearningMutationResult | null>(null);
 
   const save = async () => {
+    if (capacity === "") {
+      setResult({ status: "validation_error", message: "Capacity is required.", fields: ["capacity"] });
+      return;
+    }
     setPending(true);
     setResult(null);
+    let navigating = false;
     try {
       const response = await ports.actions.saveOffering({
         id: selected?.id,
@@ -485,10 +548,18 @@ function OfferingsContent({ data }: { data: OfferingsPayload }) {
         timezone,
       });
       setResult(response);
-    } catch {
-      setResult({ status: "blocked", message: "The offering could not be saved." });
+      if (response.status === "saved" && !isDemo) {
+        if (!selected && !response.requestId) {
+          setResult({ status: "blocked", message: "The offering was saved, but its identifier was not returned. Refresh the list before trying again." });
+        } else if (!selected && response.requestId) {
+          navigating = true;
+          router.replace(`/t/${data.scope.slug}/learning/offerings?id=${encodeURIComponent(response.requestId)}`);
+        } else reload();
+      }
+    } catch (error) {
+      setResult({ status: "blocked", message: isPortError(error) ? error.message : "The offering could not be saved." });
     } finally {
-      setPending(false);
+      if (!navigating) setPending(false);
     }
   };
 
@@ -505,13 +576,14 @@ function OfferingsContent({ data }: { data: OfferingsPayload }) {
       <ResultAlert result={result} onDismiss={() => setResult(null)} />
       <TableCard title="Offerings" description={data.scheduleNote} table={data.table}>
         <DataTable table={data.table} />
+        {selected ? <ButtonLink href={selected.rosterHref} variant="secondary">Open roster</ButtonLink> : null}
       </TableCard>
       <div className={styles.twoCol}>
         <Card title="Create or edit an offering" description={data.savePolicy}>
           <div className={styles.stack}>
             <div className={styles.formGrid}>
               <Field label="Course" htmlFor="offering-course" required>
-                <Select id="offering-course" value={courseId} onChange={(event) => setCourseId(event.target.value)}>
+                <Select id="offering-course" value={courseId} disabled={!isDemo && Boolean(selected)} onChange={(event) => setCourseId(event.target.value)}>
                   {courseOptions.map((course) => (
                     <option key={course.id} value={course.id}>
                       {course.title}
@@ -533,9 +605,9 @@ function OfferingsContent({ data }: { data: OfferingsPayload }) {
                 <Input
                   id="offering-capacity"
                   type="number"
-                  min={1}
+                  min={0}
                   value={capacity}
-                  onChange={(event) => setCapacity(Number(event.target.value))}
+                  onChange={(event) => setCapacity(event.target.value === "" ? "" : Number(event.target.value))}
                 />
               </Field>
               <Field label="Enrollment policy" htmlFor="offering-policy">
@@ -555,7 +627,7 @@ function OfferingsContent({ data }: { data: OfferingsPayload }) {
               </Field>
             </div>
             <div className={styles.actions}>
-              <Button variant="primary" onClick={save} disabled={pending}>
+              <Button variant="primary" onClick={save} disabled={pending} disabledReason={data.createDisabledReason}>
                 {pending ? "Saving…" : "Save offering"}
               </Button>
             </div>
@@ -578,19 +650,24 @@ function OfferingsContent({ data }: { data: OfferingsPayload }) {
 export function EnrollmentsScreen() {
   const params = useParams<{ slug: string; offeringId: string }>();
   const { data, status, error, reload } = useScreenData("LR-05", { id: params.offeringId });
+  const [result, setResult] = useState<LearningMutationResult | null>(null);
   if (status === "loading") return <Loading label="Loading roster" />;
   if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
-  return <EnrollmentsContent data={data} reload={reload} />;
+  return <EnrollmentsContent data={data} reload={reload} result={result} setResult={setResult} />;
 }
 
-function EnrollmentsContent({ data, reload }: { data: EnrollmentsPayload; reload: () => void }) {
+function EnrollmentsContent({ data, reload, result, setResult }: {
+  data: EnrollmentsPayload;
+  reload: () => void;
+  result: LearningMutationResult | null;
+  setResult: (result: LearningMutationResult | null) => void;
+}) {
   const t = useT();
   const ports = usePorts();
   const [email, setEmail] = useState("");
   const [reason, setReason] = useState("");
   const [intent, setIntent] = useState<"invite" | "waitlist" | "withdraw" | "revoke">("invite");
   const [pending, setPending] = useState(false);
-  const [result, setResult] = useState<LearningMutationResult | null>(null);
 
   const submit = async () => {
     setPending(true);
@@ -598,9 +675,9 @@ function EnrollmentsContent({ data, reload }: { data: EnrollmentsPayload; reload
     try {
       const response = await ports.actions.enrollMember({ offeringId: data.offering.id, learnerEmail: email, intent, reason });
       setResult(response);
-      if (response.status !== "validation_error") reload();
-    } catch {
-      setResult({ status: "blocked", message: "The enrollment change could not be recorded." });
+      if (response.status === "recorded") reload();
+    } catch (error) {
+      setResult({ status: "blocked", message: isPortError(error) ? error.message : "The enrollment change could not be recorded." });
     } finally {
       setPending(false);
     }
@@ -657,14 +734,14 @@ function EnrollmentsContent({ data, reload }: { data: EnrollmentsPayload; reload
                 </Select>
               </Field>
               <div className={styles.formGridWide}>
-                <Field label="Reason" htmlFor="enroll-reason" hint="Required for withdraw and revoke.">
+                <Field label="Reason" htmlFor="enroll-reason">
                   <Textarea id="enroll-reason" value={reason} onChange={(event) => setReason(event.target.value)} rows={2} />
                 </Field>
               </div>
             </div>
-            {data.inviteDisabledReason ? <Alert tone="warning">{data.inviteDisabledReason}</Alert> : null}
+            {intent === "invite" && data.inviteDisabledReason ? <Alert tone="warning">{data.inviteDisabledReason}</Alert> : null}
             <div className={styles.actions}>
-              <Button variant="primary" onClick={submit} disabled={pending || Boolean(data.inviteDisabledReason)}>
+              <Button variant="primary" onClick={submit} disabled={pending || (intent === "invite" && Boolean(data.inviteDisabledReason))}>
                 {pending ? "Submitting…" : "Submit enrollment change"}
               </Button>
             </div>

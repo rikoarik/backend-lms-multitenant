@@ -9,7 +9,7 @@ import (
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
 )
 
-func strptr(s string) *string { return &s }
+func strptr(s string) *string        { return &s }
 func timeptr(t time.Time) *time.Time { return &t }
 
 // validCourse returns the minimum publishable course aggregate.
@@ -365,8 +365,8 @@ func TestApplyEnrollmentTransition(t *testing.T) {
 
 func TestProgressMath(t *testing.T) {
 	cases := []struct {
-		total, done     int
-		wantDone, pct   int
+		total, done   int
+		wantDone, pct int
 	}{
 		{0, 0, 0, 0},
 		{1, 0, 0, 0},
@@ -425,5 +425,26 @@ func TestRolePolicy(t *testing.T) {
 		if CanAuthor(role) || CanPublish(role) || CanManageOfferings(role) {
 			t.Errorf("role %q must not author", role)
 		}
+	}
+}
+
+func TestCanSelfCompleteLesson(t *testing.T) {
+	cases := []struct {
+		name   string
+		lesson VersionLesson
+		want   bool
+	}{
+		{"text", VersionLesson{Kind: LessonContent, Blocks: []VersionBlock{{Kind: BlockParagraph}}}, true},
+		{"empty", VersionLesson{Kind: LessonContent}, false},
+		{"quiz lesson", VersionLesson{Kind: LessonQuiz, Blocks: []VersionBlock{{Kind: BlockParagraph}}}, false},
+		{"assessment block", VersionLesson{Kind: LessonContent, Blocks: []VersionBlock{{Kind: BlockQuiz}}}, false},
+		{"media", VersionLesson{Kind: LessonContent, Blocks: []VersionBlock{{Kind: BlockVideo}}}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := CanSelfCompleteLesson(tc.lesson); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

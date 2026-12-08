@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -50,13 +51,22 @@ func createTenant(t *testing.T, ctx context.Context, pool *pgxpool.Pool, slug st
 // are append-only at the database level.
 func TestAssessmentRLSTenantIsolation(t *testing.T) {
 	ctx := context.Background()
-	dsn := "postgres:///dexotic_lms_test?host=/tmp&sslmode=disable"
+	dsn := os.Getenv("LMS_TEST_DATABASE_URL")
+	if dsn == "" {
+		dsn = "postgres:///dexotic_lms_test?host=/tmp&sslmode=disable"
+	}
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
+		if os.Getenv("LMS_TEST_DATABASE_URL") != "" {
+			t.Fatalf("invalid configured test database: %v", err)
+		}
 		t.Skipf("pg pool: %v", err)
 	}
 	defer pool.Close()
 	if err := pool.Ping(ctx); err != nil {
+		if os.Getenv("LMS_TEST_DATABASE_URL") != "" {
+			t.Fatalf("configured test database unavailable: %v", err)
+		}
 		t.Skipf("pg ping: %v", err)
 	}
 	ensureAppRole(ctx, pool, t)
@@ -97,8 +107,8 @@ func TestAssessmentRLSTenantIsolation(t *testing.T) {
 	attemptB := uuid.New()
 	mustExec(`INSERT INTO assessment_attempts(id,tenant_id,assessment_id,learner_user_id,attempt_number,state,started_at)
 		VALUES ($1,$2,$3,$4,1,'in_progress',now())`, attemptB, tenantB, assessmentB, learnerB)
-	mustExec(`INSERT INTO attempt_answers(id,tenant_id,attempt_id,question_id,prompt_snapshot,kind_snapshot,max_points)
-		VALUES ($1,$2,$3,$4,'B question','single_choice',5)`, uuid.New(), tenantB, attemptB, questionB)
+	mustExec(`INSERT INTO attempt_answers(id,tenant_id,attempt_id,question_id,prompt_snapshot,kind_snapshot,max_points,position)
+		VALUES ($1,$2,$3,$4,'B question','single_choice',5,0)`, uuid.New(), tenantB, attemptB, questionB)
 	assignmentB := uuid.New()
 	mustExec(`INSERT INTO assignments(id,tenant_id,course_id,title) VALUES ($1,$2,$3,'B assignment')`, assignmentB, tenantB, courseB)
 	submissionB := uuid.New()

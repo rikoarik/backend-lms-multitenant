@@ -2140,6 +2140,7 @@ export interface AssessmentRulesInput {
 }
 
 export interface AssignmentRubricInput {
+  id?: string;
   criterion: string;
   weight: number;
   levels: string[];
@@ -2152,6 +2153,7 @@ export interface AssignmentInput {
   dueAt: string;
   timezone: string;
   latePolicy: string;
+  feedbackMode?: string;
   rubric: AssignmentRubricInput[];
 }
 
@@ -2376,6 +2378,8 @@ export interface AttemptQuestionVM {
   points: number;
   answered: boolean;
   flagged: boolean;
+  savedValues?: string[];
+  kind?: string;
 }
 
 export interface LearnerAttemptPayload {
@@ -2551,7 +2555,7 @@ export interface EnrollOfferingInput {
 
 export interface SubmitAttemptInput {
   assessmentId: string;
-  answers: { questionId: string; value: string }[];
+  answers: ({ questionId: string; value: string; values?: never } | { questionId: string; values: string[]; value?: never })[];
   flagged: string[];
 }
 

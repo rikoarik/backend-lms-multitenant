@@ -340,6 +340,9 @@ func (s *TenantService) AcceptInvitation(ctx context.Context, in AcceptInput) (*
 	if raw == "" && !byID {
 		return nil, apperror.New(apperror.CodeValidation, "token or invitationId required")
 	}
+	if raw == "" && !in.Actor.EmailVerified {
+		return nil, apperror.New(apperror.CodeDenied, "verified email required to accept an invitation by ID")
+	}
 	hash := ""
 	if raw != "" {
 		hash = hashToken(raw)

@@ -2,6 +2,7 @@ import type { Catalog } from "../types";
 
 /** Advanced examination and CBT. */
 export const exams: Catalog = {
+  "Questions and capacity are required.": "Jumlah soal dan kapasitas wajib diisi.",
   "{count} sessions in this scope.": "{count} sesi dalam cakupan ini.",
   "Pool holds {size}.": "Bank soal berisi {size}.",
   "{count} in this scope.": "{count} dalam cakupan ini.",

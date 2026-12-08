@@ -2020,6 +2020,9 @@ export function createDemoRuntime(): AppRuntime {
         }
         return { status: "recorded", message: "Enrollment recorded for server confirmation in this demo. No seat was reserved." };
       }),
+    completeLesson: async (): Promise<LearningMutationResult> => ({ status: "blocked", message: "Lesson completion is not recorded in this demo." }),
+    startAttempt: async (): Promise<LearningMutationResult> => ({ status: "blocked", message: "Starting an attempt is unavailable in this demo." }),
+    saveAttempt: async (): Promise<LearningMutationResult> => ({ status: "blocked", message: "Saving an attempt is unavailable in this demo." }),
     submitAttempt: async (input: SubmitAttemptInput) =>
       act<LearningMutationResult>(() => {
         const roles = activeRoles(store);

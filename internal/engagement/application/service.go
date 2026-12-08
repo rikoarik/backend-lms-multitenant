@@ -176,7 +176,22 @@ func (s *Service) PublishAnnouncement(ctx context.Context, actor authn.Actor, ac
 			return err
 		}
 		href := "/t/" + access.TenantSlug + "/learn/notifications"
+		delivered := 0
 		for _, userID := range recipients {
+			preferences, err := repos.Notifications().Preferences(ctx, access.TenantID, userID)
+			if err != nil {
+				return err
+			}
+			inApp := true // Default matches Notifications when no preference is stored.
+			for _, preference := range preferences {
+				if preference.Category == "announcement" {
+					inApp = preference.InApp
+					break
+				}
+			}
+			if !inApp {
+				continue
+			}
 			n := &domain.Notification{
 				ID: uuid.New(), TenantID: access.TenantID, UserID: userID,
 				Category: "announcement", Title: announcement.Subject, Body: announcement.Body,
@@ -185,8 +200,9 @@ func (s *Service) PublishAnnouncement(ctx context.Context, actor authn.Actor, ac
 			if err := repos.Notifications().Deliver(ctx, n); err != nil {
 				return err
 			}
+			delivered++
 		}
-		out = AnnouncementPublishResult{Recipients: len(recipients), Status: "published"}
+		out = AnnouncementPublishResult{Recipients: delivered, Status: "published"}
 		return nil
 	})
 	if err != nil {

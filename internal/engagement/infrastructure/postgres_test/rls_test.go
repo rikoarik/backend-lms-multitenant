@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -50,13 +51,22 @@ func createTenant(t *testing.T, ctx context.Context, pool *pgxpool.Pool, slug st
 // for an exact token.
 func TestEngagementRLSTenantIsolation(t *testing.T) {
 	ctx := context.Background()
-	dsn := "postgres:///dexotic_lms_test?host=/tmp&sslmode=disable"
+	dsn := os.Getenv("LMS_TEST_DATABASE_URL")
+	if dsn == "" {
+		dsn = "postgres:///dexotic_lms_test?host=/tmp&sslmode=disable"
+	}
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
+		if os.Getenv("LMS_TEST_DATABASE_URL") != "" {
+			t.Fatalf("invalid configured test database: %v", err)
+		}
 		t.Skipf("pg pool: %v", err)
 	}
 	defer pool.Close()
 	if err := pool.Ping(ctx); err != nil {
+		if os.Getenv("LMS_TEST_DATABASE_URL") != "" {
+			t.Fatalf("configured test database unavailable: %v", err)
+		}
 		t.Skipf("pg ping: %v", err)
 	}
 	ensureAppRole(ctx, pool, t)

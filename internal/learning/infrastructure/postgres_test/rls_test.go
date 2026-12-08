@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -50,13 +51,22 @@ func createTenant(t *testing.T, ctx context.Context, pool *pgxpool.Pool, slug st
 // scope reads nothing.
 func TestLearningRLSTenantIsolation(t *testing.T) {
 	ctx := context.Background()
-	dsn := "postgres:///dexotic_lms_test?host=/tmp&sslmode=disable"
+	dsn := os.Getenv("LMS_TEST_DATABASE_URL")
+	if dsn == "" {
+		dsn = "postgres:///dexotic_lms_test?host=/tmp&sslmode=disable"
+	}
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
+		if os.Getenv("LMS_TEST_DATABASE_URL") != "" {
+			t.Fatalf("invalid configured test database: %v", err)
+		}
 		t.Skipf("pg pool: %v", err)
 	}
 	defer pool.Close()
 	if err := pool.Ping(ctx); err != nil {
+		if os.Getenv("LMS_TEST_DATABASE_URL") != "" {
+			t.Fatalf("configured test database unavailable: %v", err)
+		}
 		t.Skipf("pg ping: %v", err)
 	}
 	ensureAppRole(ctx, pool, t)
@@ -114,9 +124,13 @@ func TestLearningRLSTenantIsolation(t *testing.T) {
 		t.Fatalf("seed block: %v", err)
 	}
 	offeringID := uuid.New()
+	offeringVersionID := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO course_versions(id,tenant_id,course_id,version,content) VALUES ($1,$2,$3,1,'{"sections":[]}'::jsonb)`, offeringVersionID, tenantB, otherID); err != nil {
+		t.Fatalf("seed offering version: %v", err)
+	}
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO course_offerings(id,tenant_id,course_id,mode,access,status) VALUES ($1,$2,$3,'self_paced','open','active')`,
-		offeringID, tenantB, otherID); err != nil {
+		`INSERT INTO course_offerings(id,tenant_id,course_id,course_version_id,mode,access,status) VALUES ($1,$2,$3,$4,'self_paced','open','active')`,
+		offeringID, tenantB, otherID, offeringVersionID); err != nil {
 		t.Fatalf("seed offering: %v", err)
 	}
 	enrollmentID := uuid.New()
@@ -255,7 +269,7 @@ func TestLearningRLSTenantIsolation(t *testing.T) {
 	}
 	versionID := uuid.New()
 	if _, err := tx4.Exec(ctx,
-		`INSERT INTO course_versions(id,tenant_id,course_id,version,content) VALUES ($1,$2,$3,1,'{"sections":[]}'::jsonb)`,
+		`INSERT INTO course_versions(id,tenant_id,course_id,version,content) VALUES ($1,$2,$3,2,'{"sections":[]}'::jsonb)`,
 		versionID, tenantB, otherID); err != nil {
 		t.Fatalf("seed version: %v", err)
 	}

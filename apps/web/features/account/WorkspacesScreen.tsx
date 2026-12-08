@@ -76,7 +76,7 @@ function WorkspacesContent({ data, reload, onNotice }: { data: WorkspacesPayload
   const { t, locale } = useI18n();
   const ports = usePorts();
   const router = useRouter();
-  const { activeMembership, switchTenant, busy } = useApp();
+  const { activeMembership, switchTenant, busy, isDemo } = useApp();
   const [pendingInvite, setPendingInvite] = useState<string | null>(null);
 
   const openWorkspace = async (membership: MembershipVM) => {
@@ -119,11 +119,14 @@ function WorkspacesContent({ data, reload, onNotice }: { data: WorkspacesPayload
     <div className={styles.page}>
       <PageHeader
         title="Workspaces & invitations"
-        description={t("{membershipsCount} {membershipWord} · {pendingCount} pending {invitationWord}", {
+        description={isDemo ? t("{membershipsCount} {membershipWord} · {pendingCount} pending {invitationWord}", {
           membershipsCount: data.memberships.length,
           membershipWord: data.memberships.length === 1 ? t("membership") : t("memberships"),
           pendingCount,
           invitationWord: pendingCount === 1 ? t("invitation") : t("invitations"),
+        }) : t("{membershipsCount} {membershipWord}", {
+          membershipsCount: data.memberships.length,
+          membershipWord: data.memberships.length === 1 ? t("membership") : t("memberships"),
         })}
         actions={
           <ButtonLink href="/onboarding/setup" variant="primary" icon="plus">
@@ -245,7 +248,9 @@ function WorkspacesContent({ data, reload, onNotice }: { data: WorkspacesPayload
             </Card>
           ))}
           {data.invitations.length === 0 ? (
-            <p className={styles.dataText}>{t("No invitations. New invitations appear after an administrator verifies your email.")}</p>
+            <p className={styles.dataText}>{t(isDemo
+              ? "No invitations. New invitations appear after an administrator verifies your email."
+              : "Invitations cannot be listed yet. Contact your workspace administrator for an invitation.")}</p>
           ) : null}
         </div>
       </section>

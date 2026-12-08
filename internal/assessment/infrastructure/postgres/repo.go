@@ -91,9 +91,9 @@ FROM question_bank_questions`
 
 func scanQuestion(row interface{ Scan(dest ...any) error }) (*assessmentDomain.Question, error) {
 	var (
-		q         assessmentDomain.Question
-		options   []byte
-		correct   []byte
+		q          assessmentDomain.Question
+		options    []byte
+		correct    []byte
 		acceptable []byte
 	)
 	if err := row.Scan(&q.ID, &q.TenantID, &q.BranchID, &q.CourseID, &q.Kind, &q.Prompt,
@@ -394,6 +394,16 @@ func (r *AssessmentRepo) Get(ctx context.Context, tenantID, id uuid.UUID) (*asse
 	return a, nil
 }
 
+// GetForUpdate serializes starts for this assessment until the transaction ends.
+func (r *AssessmentRepo) GetForUpdate(ctx context.Context, tenantID, id uuid.UUID) (*assessmentDomain.Assessment, error) {
+	row := r.exec.QueryRow(ctx, assessmentSelect+` WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, id)
+	a, err := scanAssessment(row)
+	if err != nil {
+		return nil, db.MapError(err, "assessment not found")
+	}
+	return a, nil
+}
+
 func (r *AssessmentRepo) List(ctx context.Context, tenantID uuid.UUID, courseID *uuid.UUID) ([]assessmentDomain.Assessment, error) {
 	query := assessmentSelect + ` WHERE tenant_id=$1`
 	args := []any{tenantID}
@@ -474,6 +484,21 @@ WHERE tenant_id=$1 AND id=$2`,
 
 func (r *AttemptRepo) Get(ctx context.Context, tenantID, id uuid.UUID) (*assessmentDomain.Attempt, error) {
 	row := r.exec.QueryRow(ctx, attemptSelect+` WHERE tenant_id=$1 AND id=$2`, tenantID, id)
+	a, err := scanAttempt(row)
+	if err != nil {
+		return nil, db.MapError(err, "attempt not found")
+	}
+	answers, err := r.ListAnswers(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	a.Answers = answers
+	return a, nil
+}
+
+// GetForUpdate serializes state and answer changes for one attempt.
+func (r *AttemptRepo) GetForUpdate(ctx context.Context, tenantID, id uuid.UUID) (*assessmentDomain.Attempt, error) {
+	row := r.exec.QueryRow(ctx, attemptSelect+` WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, id)
 	a, err := scanAttempt(row)
 	if err != nil {
 		return nil, db.MapError(err, "attempt not found")
@@ -591,13 +616,13 @@ func (r *AttemptRepo) ReplaceAnswers(ctx context.Context, tenantID, attemptID uu
 		if _, err := r.exec.Exec(ctx, `
 INSERT INTO attempt_answers (id, tenant_id, attempt_id, question_id, prompt_snapshot,
   kind_snapshot, options_snapshot, correct_snapshot, acceptable_snapshot, max_points,
-  answer, flagged, awarded_points, feedback, graded_by, graded_at, created_at, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+  answer, flagged, awarded_points, feedback, graded_by, graded_at, created_at, updated_at, position)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
 ON CONFLICT (attempt_id, question_id) DO UPDATE SET
   answer=excluded.answer, flagged=excluded.flagged, updated_at=excluded.updated_at`,
 			a.ID, tenantID, attemptID, a.QuestionID, a.PromptSnapshot, a.KindSnapshot,
 			options, correct, acceptable, a.MaxPoints, answer, a.Flagged, a.AwardedPoints,
-			a.Feedback, nullUUID(a.GradedBy), a.GradedAt, a.CreatedAt, a.UpdatedAt); err != nil {
+			a.Feedback, nullUUID(a.GradedBy), a.GradedAt, a.CreatedAt, a.UpdatedAt, i); err != nil {
 			return db.MapError(err, "attempt answer not found")
 		}
 	}
@@ -610,7 +635,7 @@ SELECT id, tenant_id, attempt_id, question_id, prompt_snapshot, kind_snapshot,
        options_snapshot, correct_snapshot, acceptable_snapshot, max_points, answer,
        flagged, awarded_points, feedback, graded_by, graded_at, created_at, updated_at
 FROM attempt_answers WHERE tenant_id=$1 AND attempt_id=$2
-ORDER BY created_at, id`, tenantID, attemptID)
+ORDER BY position`, tenantID, attemptID)
 	if err != nil {
 		return nil, db.MapError(err, "attempt answers not found")
 	}

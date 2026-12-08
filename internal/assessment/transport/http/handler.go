@@ -180,21 +180,21 @@ func rubricInput(rows []rubricRowDTO) []assessmentDomain.RubricRow {
 }
 
 type questionDTO struct {
-	ID                string        `json:"id"`
-	Kind              string        `json:"kind"`
-	Prompt            string        `json:"prompt"`
-	Options           []optionDTO   `json:"options"`
-	CorrectOptions    []string      `json:"correctOptions,omitempty"`
-	AcceptableAnswers []string      `json:"acceptableAnswers,omitempty"`
-	Points            int           `json:"points"`
-	Subject           string        `json:"subject"`
-	Difficulty        string        `json:"difficulty"`
-	Status            string        `json:"status"`
-	Explanation       string        `json:"explanation"`
-	PoolIDs           []string      `json:"poolIds"`
-	CourseID          *string       `json:"courseId,omitempty"`
-	CreatedAt         string        `json:"createdAt"`
-	UpdatedAt         string        `json:"updatedAt"`
+	ID                string      `json:"id"`
+	Kind              string      `json:"kind"`
+	Prompt            string      `json:"prompt"`
+	Options           []optionDTO `json:"options"`
+	CorrectOptions    []string    `json:"correctOptions,omitempty"`
+	AcceptableAnswers []string    `json:"acceptableAnswers,omitempty"`
+	Points            int         `json:"points"`
+	Subject           string      `json:"subject"`
+	Difficulty        string      `json:"difficulty"`
+	Status            string      `json:"status"`
+	Explanation       string      `json:"explanation"`
+	PoolIDs           []string    `json:"poolIds"`
+	CourseID          *string     `json:"courseId,omitempty"`
+	CreatedAt         string      `json:"createdAt"`
+	UpdatedAt         string      `json:"updatedAt"`
 }
 
 func questionOf(v assessmentApp.QuestionView) questionDTO {
@@ -274,21 +274,21 @@ func assessmentOf(v assessmentApp.AssessmentView) assessmentDTO {
 }
 
 type assignmentDTO struct {
-	ID           string        `json:"id"`
-	CourseID     string        `json:"courseId"`
-	CourseTitle  string        `json:"courseTitle"`
-	Title        string        `json:"title"`
-	Instructions string        `json:"instructions"`
-	Status       string        `json:"status"`
-	DueAt        *string       `json:"dueAt,omitempty"`
-	Timezone     string        `json:"timezone"`
-	LatePolicy   string        `json:"latePolicy"`
-	FeedbackMode string        `json:"feedbackMode"`
+	ID           string         `json:"id"`
+	CourseID     string         `json:"courseId"`
+	CourseTitle  string         `json:"courseTitle"`
+	Title        string         `json:"title"`
+	Instructions string         `json:"instructions"`
+	Status       string         `json:"status"`
+	DueAt        *string        `json:"dueAt,omitempty"`
+	Timezone     string         `json:"timezone"`
+	LatePolicy   string         `json:"latePolicy"`
+	FeedbackMode string         `json:"feedbackMode"`
 	Rubric       []rubricRowDTO `json:"rubric"`
-	Submitted    int           `json:"submitted"`
-	Graded       int           `json:"graded"`
-	CreatedAt    string        `json:"createdAt"`
-	UpdatedAt    string        `json:"updatedAt"`
+	Submitted    int            `json:"submitted"`
+	Graded       int            `json:"graded"`
+	CreatedAt    string         `json:"createdAt"`
+	UpdatedAt    string         `json:"updatedAt"`
 }
 
 func assignmentOf(v assessmentApp.AssignmentView) assignmentDTO {
@@ -303,30 +303,32 @@ func assignmentOf(v assessmentApp.AssignmentView) assignmentDTO {
 }
 
 type answerDTO struct {
-	ID             string   `json:"id"`
-	QuestionID     string   `json:"questionId"`
-	Prompt         string   `json:"prompt"`
-	Kind           string   `json:"kind"`
-	Options        []optionDTO `json:"options"`
-	Answer         []string `json:"answer"`
-	Flagged        bool     `json:"flagged"`
-	MaxPoints      int      `json:"maxPoints"`
-	Awarded        *int     `json:"awarded,omitempty"`
-	Feedback       string   `json:"feedback"`
-	CorrectAnswer  []string `json:"correctAnswer,omitempty"`
-	Acceptable     []string `json:"acceptableAnswers,omitempty"`
+	ID            string      `json:"id"`
+	QuestionID    string      `json:"questionId"`
+	Prompt        string      `json:"prompt"`
+	Kind          string      `json:"kind"`
+	Options       []optionDTO `json:"options"`
+	Answer        []string    `json:"answer"`
+	Flagged       bool        `json:"flagged"`
+	MaxPoints     int         `json:"maxPoints"`
+	Awarded       *int        `json:"awarded,omitempty"`
+	Feedback      string      `json:"feedback"`
+	CorrectAnswer []string    `json:"correctAnswer,omitempty"`
+	Acceptable    []string    `json:"acceptableAnswers,omitempty"`
 }
 
 func answerOf(a assessmentDomain.Answer, includeKey bool) answerDTO {
 	out := answerDTO{
 		ID: a.ID.String(), QuestionID: a.QuestionID.String(), Prompt: a.PromptSnapshot,
 		Kind: string(a.KindSnapshot), Options: []optionDTO{}, Answer: append([]string{}, a.Answer...),
-		Flagged: a.Flagged, MaxPoints: a.MaxPoints, Awarded: a.AwardedPoints, Feedback: a.Feedback,
+		Flagged: a.Flagged, MaxPoints: a.MaxPoints,
 	}
 	for _, option := range a.OptionsSnapshot {
 		out.Options = append(out.Options, optionDTO{ID: option.ID, Label: option.Label})
 	}
 	if includeKey {
+		out.Awarded = a.AwardedPoints
+		out.Feedback = a.Feedback
 		out.CorrectAnswer = a.CorrectSnapshot
 		out.Acceptable = a.AcceptableSnapshot
 	}
@@ -334,20 +336,20 @@ func answerOf(a assessmentDomain.Answer, includeKey bool) answerDTO {
 }
 
 type attemptDTO struct {
-	ID             string     `json:"id"`
-	AssessmentID   string     `json:"assessmentId"`
-	LearnerUserID  string     `json:"learnerUserId"`
-	AttemptNumber  int        `json:"attemptNumber"`
-	State          string     `json:"state"`
-	StartedAt      string     `json:"startedAt"`
-	DeadlineAt     *string    `json:"deadlineAt,omitempty"`
-	SubmittedAt    *string    `json:"submittedAt,omitempty"`
-	AutosavedAt    *string    `json:"autosavedAt,omitempty"`
-	ObjectiveScore int        `json:"objectiveScore"`
-	ManualScore    int        `json:"manualScore"`
-	TotalScore     int        `json:"totalScore"`
-	IncidentFlag   bool       `json:"incidentFlag"`
-	ReleasedAt     *string    `json:"releasedAt,omitempty"`
+	ID             string      `json:"id"`
+	AssessmentID   string      `json:"assessmentId"`
+	LearnerUserID  string      `json:"learnerUserId"`
+	AttemptNumber  int         `json:"attemptNumber"`
+	State          string      `json:"state"`
+	StartedAt      string      `json:"startedAt"`
+	DeadlineAt     *string     `json:"deadlineAt,omitempty"`
+	SubmittedAt    *string     `json:"submittedAt,omitempty"`
+	AutosavedAt    *string     `json:"autosavedAt,omitempty"`
+	ObjectiveScore *int        `json:"objectiveScore"`
+	ManualScore    *int        `json:"manualScore"`
+	TotalScore     *int        `json:"totalScore"`
+	IncidentFlag   bool        `json:"incidentFlag"`
+	ReleasedAt     *string     `json:"releasedAt,omitempty"`
 	Answers        []answerDTO `json:"answers"`
 }
 
@@ -356,9 +358,11 @@ func attemptOf(a assessmentDomain.Attempt, includeKey bool) attemptDTO {
 		ID: a.ID.String(), AssessmentID: a.AssessmentID.String(), LearnerUserID: a.LearnerUserID.String(),
 		AttemptNumber: a.AttemptNumber, State: string(a.State), StartedAt: timeString(a.StartedAt),
 		DeadlineAt: timePtr(a.DeadlineAt), SubmittedAt: timePtr(a.SubmittedAt),
-		AutosavedAt: timePtr(a.AutosavedAt), ObjectiveScore: a.ObjectiveScore,
-		ManualScore: a.ManualScore, TotalScore: a.TotalScore, IncidentFlag: a.IncidentFlag,
+		AutosavedAt: timePtr(a.AutosavedAt), IncidentFlag: a.IncidentFlag,
 		ReleasedAt: timePtr(a.ReleasedAt), Answers: []answerDTO{},
+	}
+	if includeKey {
+		out.ObjectiveScore, out.ManualScore, out.TotalScore = &a.ObjectiveScore, &a.ManualScore, &a.TotalScore
 	}
 	for _, answer := range a.Answers {
 		out.Answers = append(out.Answers, answerOf(answer, includeKey))
@@ -398,17 +402,17 @@ func (h *Handler) QuestionBank(w http.ResponseWriter, r *http.Request) {
 }
 
 type questionInputDTO struct {
-	CourseID          *string       `json:"courseId"`
-	Kind              string        `json:"kind"`
-	Prompt            string        `json:"prompt"`
-	Options           []optionDTO   `json:"options"`
-	CorrectOptions    []string      `json:"correctOptions"`
-	AcceptableAnswers []string      `json:"acceptableAnswers"`
-	Points            int           `json:"points"`
-	Subject           string        `json:"subject"`
-	Difficulty        string        `json:"difficulty"`
-	Status            string        `json:"status"`
-	Explanation       string        `json:"explanation"`
+	CourseID          *string     `json:"courseId"`
+	Kind              string      `json:"kind"`
+	Prompt            string      `json:"prompt"`
+	Options           []optionDTO `json:"options"`
+	CorrectOptions    []string    `json:"correctOptions"`
+	AcceptableAnswers []string    `json:"acceptableAnswers"`
+	Points            int         `json:"points"`
+	Subject           string      `json:"subject"`
+	Difficulty        string      `json:"difficulty"`
+	Status            string      `json:"status"`
+	Explanation       string      `json:"explanation"`
 }
 
 func (d questionInputDTO) toInput() (assessmentApp.QuestionInput, error) {
@@ -809,8 +813,9 @@ func (h *Handler) GetAttemptByID(w http.ResponseWriter, r *http.Request) {
 
 type attemptSaveDTO struct {
 	Answers []struct {
-		QuestionID string `json:"questionId"`
-		Value      string `json:"value"`
+		QuestionID string    `json:"questionId"`
+		Value      *string   `json:"value"`
+		Values     *[]string `json:"values"`
 	} `json:"answers"`
 	Flagged []string `json:"flagged"`
 }
@@ -822,7 +827,16 @@ func (d attemptSaveDTO) toInput() (assessmentApp.AttemptSaveInput, error) {
 		if err != nil || id == uuid.Nil {
 			return in, apperror.New(apperror.CodeValidation, "answers[].questionId must be a valid id")
 		}
-		in.Answers = append(in.Answers, assessmentApp.AnswerInput{QuestionID: id, Value: answer.Value})
+		if (answer.Value == nil) == (answer.Values == nil) {
+			return in, apperror.New(apperror.CodeValidation, "supply exactly one of value or values")
+		}
+		values := []string{}
+		if answer.Value != nil {
+			values = append(values, *answer.Value)
+		} else {
+			values = *answer.Values
+		}
+		in.Answers = append(in.Answers, assessmentApp.AnswerInput{QuestionID: id, Values: values})
 	}
 	for _, raw := range d.Flagged {
 		id, err := uuid.Parse(strings.TrimSpace(raw))
@@ -890,9 +904,9 @@ func (h *Handler) SubmitAttempt(w http.ResponseWriter, r *http.Request) {
 
 func learnerAttemptPayload(access assessmentApp.WorkspaceAccess, view assessmentApp.LearnerAttemptView) map[string]any {
 	payload := map[string]any{
-		"scope":      scopeOf(access),
-		"assessment": assessmentOf(assessmentApp.AssessmentView{Assessment: view.Assessment, CourseTitle: view.CourseTitle}),
-		"paper":      []answerDTO{},
+		"scope":            scopeOf(access),
+		"assessment":       assessmentOf(assessmentApp.AssessmentView{Assessment: view.Assessment, CourseTitle: view.CourseTitle}),
+		"paper":            []answerDTO{},
 		"secondsRemaining": view.SecondsRemaining,
 	}
 	answers := make([]answerDTO, 0, len(view.Paper))
@@ -928,7 +942,7 @@ func (h *Handler) LearnerResult(w http.ResponseWriter, r *http.Request) {
 	}
 	history := make([]attemptDTO, 0, len(view.History))
 	for _, attempt := range view.History {
-		history = append(history, attemptOf(attempt, false))
+		history = append(history, attemptOf(attempt, attempt.ReleasedAt != nil))
 	}
 	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{
 		"scope":      scopeOf(access),
@@ -998,12 +1012,12 @@ func evaluationPayload(access assessmentApp.WorkspaceAccess, detail assessmentAp
 		answers = append(answers, answerOf(a, true))
 	}
 	return map[string]any{
-		"scope":         scopeOf(access),
-		"item":          evaluationItemPayload(detail.Item),
-		"answers":       answers,
-		"totalPoints":   detail.TotalPoints,
-		"feedback":      detail.Feedback,
-		"gradeChanged":  detail.GradeChanged,
+		"scope":        scopeOf(access),
+		"item":         evaluationItemPayload(detail.Item),
+		"answers":      answers,
+		"totalPoints":  detail.TotalPoints,
+		"feedback":     detail.Feedback,
+		"gradeChanged": detail.GradeChanged,
 	}
 }
 
@@ -1167,15 +1181,15 @@ func (h *Handler) ListAssignments(w http.ResponseWriter, r *http.Request) {
 }
 
 type assignmentInputDTO struct {
-	CourseID     string          `json:"courseId"`
-	Title        string          `json:"title"`
-	Instructions string          `json:"instructions"`
-	Status       string          `json:"status"`
-	DueAt        *string         `json:"dueAt"`
-	Timezone     string          `json:"timezone"`
-	LatePolicy   string          `json:"latePolicy"`
-	FeedbackMode string          `json:"feedbackMode"`
-	Rubric       []rubricRowDTO  `json:"rubric"`
+	CourseID     string         `json:"courseId"`
+	Title        string         `json:"title"`
+	Instructions string         `json:"instructions"`
+	Status       string         `json:"status"`
+	DueAt        *string        `json:"dueAt"`
+	Timezone     string         `json:"timezone"`
+	LatePolicy   string         `json:"latePolicy"`
+	FeedbackMode string         `json:"feedbackMode"`
+	Rubric       []rubricRowDTO `json:"rubric"`
 }
 
 func (d assignmentInputDTO) toInput() (assessmentApp.AssignmentInput, error) {
@@ -1417,21 +1431,21 @@ func (h *Handler) ListExamSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 type sessionDTO struct {
-	ID             string  `json:"id"`
-	Title          string  `json:"title"`
-	CourseID       string  `json:"courseId"`
-	CourseTitle    string  `json:"courseTitle"`
-	PoolID         *string `json:"poolId,omitempty"`
-	QuestionCount  int     `json:"questionCount"`
-	Capacity       int     `json:"capacity"`
-	Registered     int     `json:"registered"`
-	WindowStart    string  `json:"windowStart"`
-	WindowEnd      string  `json:"windowEnd"`
-	Timezone       string  `json:"timezone"`
-	State          string  `json:"state"`
-	EligibilityNote string `json:"eligibilityNote"`
-	CreatedAt      string  `json:"createdAt"`
-	UpdatedAt      string  `json:"updatedAt"`
+	ID              string  `json:"id"`
+	Title           string  `json:"title"`
+	CourseID        string  `json:"courseId"`
+	CourseTitle     string  `json:"courseTitle"`
+	PoolID          *string `json:"poolId,omitempty"`
+	QuestionCount   int     `json:"questionCount"`
+	Capacity        int     `json:"capacity"`
+	Registered      int     `json:"registered"`
+	WindowStart     string  `json:"windowStart"`
+	WindowEnd       string  `json:"windowEnd"`
+	Timezone        string  `json:"timezone"`
+	State           string  `json:"state"`
+	EligibilityNote string  `json:"eligibilityNote"`
+	CreatedAt       string  `json:"createdAt"`
+	UpdatedAt       string  `json:"updatedAt"`
 }
 
 func sessionOf(v assessmentApp.SessionView) sessionDTO {
@@ -1446,14 +1460,14 @@ func sessionOf(v assessmentApp.SessionView) sessionDTO {
 }
 
 type sessionInputDTO struct {
-	CourseTitle   string  `json:"courseTitle"`
-	PoolID        string  `json:"poolId"`
-	Title         string  `json:"title"`
-	QuestionCount int     `json:"questionCount"`
-	Capacity      int     `json:"capacity"`
-	WindowStart   string  `json:"windowStart"`
-	WindowEnd     string  `json:"windowEnd"`
-	Timezone      string  `json:"timezone"`
+	CourseTitle   string `json:"courseTitle"`
+	PoolID        string `json:"poolId"`
+	Title         string `json:"title"`
+	QuestionCount int    `json:"questionCount"`
+	Capacity      int    `json:"capacity"`
+	WindowStart   string `json:"windowStart"`
+	WindowEnd     string `json:"windowEnd"`
+	Timezone      string `json:"timezone"`
 }
 
 func (h *Handler) ScheduleExamSession(w http.ResponseWriter, r *http.Request) {
@@ -1531,22 +1545,22 @@ func (h *Handler) RecordExamIncident(w http.ResponseWriter, r *http.Request) {
 }
 
 type incidentDTO struct {
-	ID                    string  `json:"id"`
-	SessionID             string  `json:"sessionId"`
-	SessionName           string  `json:"sessionName"`
-	LearnerUserID         string  `json:"learnerUserId"`
-	LearnerName           string  `json:"learnerName"`
-	Signal                string  `json:"signal"`
-	OccurredAt            string  `json:"occurredAt"`
-	DurationSeconds       int     `json:"durationSeconds"`
-	State                 string  `json:"state"`
-	AccommodationMinutes  int     `json:"accommodationMinutes"`
+	ID                     string  `json:"id"`
+	SessionID              string  `json:"sessionId"`
+	SessionName            string  `json:"sessionName"`
+	LearnerUserID          string  `json:"learnerUserId"`
+	LearnerName            string  `json:"learnerName"`
+	Signal                 string  `json:"signal"`
+	OccurredAt             string  `json:"occurredAt"`
+	DurationSeconds        int     `json:"durationSeconds"`
+	State                  string  `json:"state"`
+	AccommodationMinutes   int     `json:"accommodationMinutes"`
 	AccommodationGrantedAt *string `json:"accommodationGrantedAt,omitempty"`
 	AccommodationExpiresAt *string `json:"accommodationExpiresAt,omitempty"`
-	Decision              *string `json:"decision,omitempty"`
-	DecisionReason        string  `json:"decisionReason"`
-	DecidedAt             *string `json:"decidedAt,omitempty"`
-	CreatedAt             string  `json:"createdAt"`
+	Decision               *string `json:"decision,omitempty"`
+	DecisionReason         string  `json:"decisionReason"`
+	DecidedAt              *string `json:"decidedAt,omitempty"`
+	CreatedAt              string  `json:"createdAt"`
 }
 
 func incidentOf(v assessmentApp.IncidentView, withHistory bool) map[string]any {

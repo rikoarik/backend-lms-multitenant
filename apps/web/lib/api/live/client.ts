@@ -642,9 +642,9 @@ export interface AttemptDTO {
   deadlineAt?: string;
   submittedAt?: string;
   autosavedAt?: string;
-  objectiveScore: number;
-  manualScore: number;
-  totalScore: number;
+  objectiveScore: number | null;
+  manualScore: number | null;
+  totalScore: number | null;
   incidentFlag: boolean;
   releasedAt?: string;
   answers: AttemptAnswerDTO[];
@@ -1101,6 +1101,10 @@ export const liveApi = {
       `/tenants/${encodeURIComponent(slug)}/learning/courses`,
       input,
     ),
+  updateLearningDraftMetadata: (slug: string, courseId: string, input: { title: string; objective: string }) =>
+    api.patch<{ scope: LearningScopeDTO; course: LearningCourseDTO }>(
+      `/tenants/${encodeURIComponent(slug)}/learning/courses/${encodeURIComponent(courseId)}/draft`, input,
+    ),
   saveLearningDraft: (
     slug: string,
     courseId: string,
@@ -1145,7 +1149,7 @@ export const liveApi = {
       timezone: string;
       capacity: number;
       enrollmentPolicy: string;
-      access: string;
+      access?: string;
       accessDuration?: string;
       branchId?: string;
     },
@@ -1283,12 +1287,12 @@ export const liveApi = {
       `/tenants/${encodeURIComponent(slug)}/learning/assessments/${encodeURIComponent(assessmentId)}/attempts`,
       {},
     ),
-  saveLearningAttempt: (slug: string, attemptId: string, input: { answers: { questionId: string; value: string }[]; flagged: string[] }) =>
+  saveLearningAttempt: (slug: string, attemptId: string, input: { answers: ({ questionId: string; value: string; values?: never } | { questionId: string; values: string[]; value?: never })[]; flagged: string[] }) =>
     api.put<LearnerAttemptDTO>(
       `/tenants/${encodeURIComponent(slug)}/learning/attempts/${encodeURIComponent(attemptId)}`,
       input,
     ),
-  submitLearningAttempt: (slug: string, attemptId: string, input: { answers: { questionId: string; value: string }[]; flagged: string[] }) =>
+  submitLearningAttempt: (slug: string, attemptId: string, input: { answers: ({ questionId: string; value: string; values?: never } | { questionId: string; values: string[]; value?: never })[]; flagged: string[] }) =>
     api.post<LearnerAttemptDTO>(
       `/tenants/${encodeURIComponent(slug)}/learning/attempts/${encodeURIComponent(attemptId)}/submit`,
       input,

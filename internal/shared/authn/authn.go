@@ -15,10 +15,11 @@ type ctxKey struct{}
 
 // Actor is the authenticated principal for a request.
 type Actor struct {
-	UserID      uuid.UUID
-	Email       string
-	DisplayName string
-	SessionID   uuid.UUID
+	UserID        uuid.UUID
+	Email         string
+	EmailVerified bool
+	DisplayName   string
+	SessionID     uuid.UUID
 }
 
 // WithActor injects the verified actor into a request context.

@@ -42,6 +42,9 @@ export const account: Catalog = {
   "Your account exists globally but has no active organization membership. Use an invitation or create a workspace.":
     "Akun Anda ada secara global tetapi belum memiliki keanggotaan organisasi yang aktif. Gunakan undangan atau buat ruang kerja baru.",
   "Invitations": "Undangan",
+  "{membershipsCount} {membershipWord}": "{membershipsCount} {membershipWord}",
+  "Invitations cannot be listed yet. Contact your workspace administrator for an invitation.":
+    "Undangan belum dapat ditampilkan. Hubungi administrator ruang kerja Anda untuk mendapatkan undangan.",
   "Invited by {by} as {role} · expires {at}": "Diundang oleh {by} sebagai {role} · berlaku hingga {at}",
   "Accept": "Terima",
   "Decline": "Tolak",

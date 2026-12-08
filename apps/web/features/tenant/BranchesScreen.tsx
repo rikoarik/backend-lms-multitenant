@@ -25,14 +25,36 @@ const EMPTY_FORM: BranchForm = { name: "", code: "", capacity: "", status: "acti
 
 export function BranchesScreen() {
   const { data, status, error, reload } = useScreenData("TN-02");
+  const { isDemo, refreshSession } = useApp();
+  const [result, setResult] = useState<TenantMutationResult | null>(null);
   if (status === "loading") return <LoadingState label="Loading branches" />;
   if (status === "error" || !data) {
     return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} headingLevel="h1" />;
   }
-  return <BranchesContent data={data} />;
+  return (
+    <BranchesContent
+      data={data}
+      result={result}
+      setResult={setResult}
+      onSaved={async () => {
+        if (isDemo) return;
+        reload();
+        try {
+          await refreshSession();
+        } catch {
+          setResult({ status: "blocked", message: "The branch was created, but the workspace selector could not be refreshed. Reload the page to update it." });
+        }
+      }}
+    />
+  );
 }
 
-function BranchesContent({ data }: { data: BranchesPayload }) {
+function BranchesContent({ data, result, setResult, onSaved }: {
+  data: BranchesPayload;
+  result: TenantMutationResult | null;
+  setResult: (result: TenantMutationResult | null) => void;
+  onSaved: () => Promise<void>;
+}) {
   const t = useT();
   const { isDemo } = useApp();
   const ports = usePorts();
@@ -40,7 +62,6 @@ function BranchesContent({ data }: { data: BranchesPayload }) {
   const [form, setForm] = useState<BranchForm | null>(null);
   const [editTarget, setEditTarget] = useState("");
   const [pending, setPending] = useState(false);
-  const [result, setResult] = useState<TenantMutationResult | null>(null);
 
   const openCreate = () => {
     setResult(null);
@@ -74,6 +95,7 @@ function BranchesContent({ data }: { data: BranchesPayload }) {
       });
       setResult(response);
       if (response.status !== "validation_error") setForm(null);
+      if (response.status === "saved") await onSaved();
     } catch {
       setResult({ status: "blocked", message: "The branch change could not be submitted." });
     } finally {

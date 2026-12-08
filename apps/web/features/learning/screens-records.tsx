@@ -6,7 +6,8 @@ import { Badge, Button, ButtonLink, Progress } from "@/components/ui/controls";
 import { Card, DataTable, DefinitionList, PageHeader } from "@/components/ui/layout";
 import { Field, Input, Select, Textarea } from "@/components/ui/forms";
 import { Alert, EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
-import { usePorts, useScreenData } from "@/lib/api/context";
+import { useApp, usePorts, useScreenData } from "@/lib/api/context";
+import { isPortError } from "@/lib/api/errors";
 import { useT } from "@/lib/i18n/provider";
 import type {
   AssessmentsPayload,
@@ -292,14 +293,21 @@ export function AssignmentsScreen() {
 function AssignmentsScreenInner() {
   const params = useSearchParams();
   const { data, status, error, reload } = useScreenData("LR-08", { id: params.get("id") ?? undefined });
+  const [result, setResult] = useState<LearningMutationResult | null>(null);
   if (status === "loading") return <Loading label="Loading assignments" />;
   if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
-  return <AssignmentsContent data={data} />;
+  return <AssignmentsContent key={JSON.stringify(data.editor)} data={data} reload={reload} result={result} setResult={setResult} />;
 }
 
-function AssignmentsContent({ data }: { data: AssignmentsPayload }) {
+function AssignmentsContent({ data, reload, result, setResult }: {
+  data: AssignmentsPayload;
+  reload: () => void;
+  result: LearningMutationResult | null;
+  setResult: (result: LearningMutationResult | null) => void;
+}) {
   const t = useT();
   const ports = usePorts();
+  const { isDemo } = useApp();
   const editor = data.editor;
   const [title, setTitle] = useState(editor?.title ?? "");
   const [instructions, setInstructions] = useState(editor?.instructions ?? "");
@@ -307,7 +315,6 @@ function AssignmentsContent({ data }: { data: AssignmentsPayload }) {
   const [feedbackMode, setFeedbackMode] = useState(editor?.feedbackMode ?? "");
   const [rubric, setRubric] = useState(editor?.rubric ?? []);
   const [pending, setPending] = useState(false);
-  const [result, setResult] = useState<LearningMutationResult | null>(null);
   const total = rubric.reduce((sum, row) => sum + row.weight, 0);
   const weightsValid = Math.round(total * 100) / 100 === 100;
 
@@ -323,15 +330,18 @@ function AssignmentsContent({ data }: { data: AssignmentsPayload }) {
         dueAt: editor.dueAt,
         timezone: editor.timezone,
         latePolicy,
+        feedbackMode,
         rubric: rubric.map((row) => ({
+          id: row.id,
           criterion: row.criterion,
           weight: row.weight,
           levels: row.levels.map((level) => level.label),
         })),
       });
       setResult(response);
-    } catch {
-      setResult({ status: "blocked", message: "The assignment could not be saved." });
+      if (response.status === "saved" && !isDemo) reload();
+    } catch (error) {
+      setResult({ status: "blocked", message: isPortError(error) ? error.message : "The assignment could not be saved." });
     } finally {
       setPending(false);
     }

@@ -139,8 +139,10 @@ func TestCorporateRLSTenantIsolation(t *testing.T) {
 	mustExec(`INSERT INTO course_lessons(id,tenant_id,course_id,section_id,position,title,required)
 		VALUES ($1,$2,$3,$4,0,'Video',true)`, lessonB, tenantB, courseB, sectionB)
 	offeringB := uuid.New()
-	mustExec(`INSERT INTO course_offerings(id,tenant_id,course_id,mode,status) VALUES ($1,$2,$3,'self_paced','active')`,
-		offeringB, tenantB, courseB)
+	versionB := uuid.New()
+	mustExec(`INSERT INTO course_versions(id,tenant_id,course_id,version,content) VALUES ($1,$2,$3,1,'{"sections":[]}'::jsonb)`, versionB, tenantB, courseB)
+	mustExec(`INSERT INTO course_offerings(id,tenant_id,course_id,course_version_id,mode,status) VALUES ($1,$2,$3,$4,'self_paced','active')`,
+		offeringB, tenantB, courseB, versionB)
 	enrollmentB := uuid.New()
 	mustExec(`INSERT INTO course_enrollments(id,tenant_id,offering_id,learner_user_id,learner_email,state)
 		VALUES ($1,$2,$3,$4,$5,'enrolled')`, enrollmentB, tenantB, offeringB, learnerB, "corp-learner-"+suffix+"@example.com")

@@ -301,6 +301,46 @@ func (s *Service) CreateCourse(ctx context.Context, actor authn.Actor, access Wo
 	return CourseView{Course: course, OwnerName: actor.DisplayName}, nil
 }
 
+// UpdateDraftMetadata changes only metadata edited by the web builder; lesson
+// structure and other course settings remain owned by the existing draft.
+func (s *Service) UpdateDraftMetadata(ctx context.Context, actor authn.Actor, access WorkspaceAccess, courseID uuid.UUID, title, objective string) (CourseView, error) {
+	if !domain.CanAuthor(access.Role) {
+		return CourseView{}, apperror.New(apperror.CodeDenied, "editing courses requires an instructor or organization administrator")
+	}
+	if err := s.ensureLearning(ctx, actor, access); err != nil {
+		return CourseView{}, err
+	}
+	var out CourseView
+	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
+		repo := s.repos.For(exec).Courses()
+		course, err := repo.Get(ctx, access.TenantID, courseID)
+		if err != nil {
+			return err
+		}
+		if course.Status == domain.CourseArchived {
+			return apperror.New(apperror.CodeConflict, "archived courses cannot be edited")
+		}
+		course.Title, course.Objective = title, objective
+		if err := domain.NormalizeCourse(course); err != nil {
+			return err
+		}
+		if err := repo.UpdateMetadata(ctx, access.TenantID, courseID, course.Title, course.Objective, s.now()); err != nil {
+			return err
+		}
+		course, err = repo.Get(ctx, access.TenantID, courseID)
+		if err != nil {
+			return err
+		}
+		course.SectionCount, course.LessonCount = domain.CountContent(course.Sections)
+		out.Course = *course
+		return nil
+	})
+	if err == nil && out.Course.OwnerUserID != nil {
+		out.OwnerName = s.displayNames(ctx, access.TenantID, distinctIDs(out.Course.OwnerUserID))[*out.Course.OwnerUserID]
+	}
+	return out, err
+}
+
 // SaveDraft replaces the working draft. Published versions are never touched;
 // editing always continues from the mutable draft.
 func (s *Service) SaveDraft(ctx context.Context, actor authn.Actor, access WorkspaceAccess, courseID uuid.UUID, in CourseInput) (CourseView, error) {
@@ -564,9 +604,10 @@ func (s *Service) CreateOffering(ctx context.Context, actor authn.Actor, access 
 		if err != nil {
 			return err
 		}
-		if c.Status != domain.CoursePublished {
+		if c.Status != domain.CoursePublished || c.CurrentVersionID == nil {
 			return apperror.New(apperror.CodeConflict, "only a published course can be scheduled")
 		}
+		o.CourseVersionID = c.CurrentVersionID
 		courseTitle = c.Title
 		o.Status = initialOfferingStatus(o, now)
 		return repos.Offerings().Create(ctx, &o)
@@ -704,11 +745,32 @@ func (s *Service) ApplyEnrollment(ctx context.Context, actor authn.Actor, access
 	if (action == domain.ActionInvite || action == domain.ActionRevoke) && !manager {
 		return EnrollmentView{}, apperror.New(apperror.CodeDenied, "inviting or revoking learners requires course administration")
 	}
+	// The identity directory uses its own tenant transaction. Resolve it before
+	// locking the offering so a one-connection pool cannot deadlock here.
+	var userID *uuid.UUID
+	if self {
+		id := actor.UserID
+		userID = &id
+	} else {
+		if s.users == nil {
+			return EnrollmentView{}, apperror.New(apperror.CodeUnavailable, "the identity directory is not configured")
+		}
+		ref, lookupErr := s.users.LookupByEmail(ctx, access.TenantID, email)
+		if lookupErr != nil {
+			if e, ok := apperror.As(lookupErr); !ok || e.Code != apperror.CodeNotFound {
+				return EnrollmentView{}, lookupErr
+			}
+		} else if ref != nil {
+			id := ref.ID
+			userID = &id
+		}
+	}
 	now := s.now()
 	var out EnrollmentView
 	err = s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		o, err := repos.Offerings().Get(ctx, access.TenantID, offeringID)
+		// Serialize seat counts, transitions and waitlist positions for this offering.
+		o, err := repos.Offerings().GetForUpdate(ctx, access.TenantID, offeringID)
 		if err != nil {
 			return err
 		}
@@ -721,6 +783,20 @@ func (s *Service) ApplyEnrollment(ctx context.Context, actor authn.Actor, access
 		if gerr != nil {
 			if e, ok := apperror.As(gerr); !ok || e.Code != apperror.CodeNotFound {
 				return gerr
+			}
+		}
+		if existing != nil && existing.LearnerUserID != nil && userID != nil && *existing.LearnerUserID != *userID {
+			return apperror.New(apperror.CodeConflict, "enrollment belongs to a different account")
+		}
+		if action == domain.ActionEnroll {
+			version, err := offeringVersion(ctx, repos, access.TenantID, o)
+			if err != nil {
+				return err
+			}
+			// The stored prerequisite is free text, not a verifiable graph. Do not
+			// grant new access until the backend can evaluate it authoritatively.
+			if strings.TrimSpace(version.Content.Prerequisite) != "" {
+				return apperror.New(apperror.CodeUnavailable, "prerequisite verification is unavailable for this offering")
 			}
 		}
 		if action == domain.ActionEnroll && o.Access == domain.AccessPaid {
@@ -738,11 +814,6 @@ func (s *Service) ApplyEnrollment(ctx context.Context, actor authn.Actor, access
 			if o.Access != domain.AccessOpen || o.EnrollmentPolicy != domain.PolicyOpen {
 				return apperror.New(apperror.CodeDenied, "this offering is invitation only")
 			}
-		}
-		userID := (*uuid.UUID)(nil)
-		if ref, uerr := s.users.LookupByEmail(ctx, access.TenantID, email); uerr == nil && ref != nil {
-			id := ref.ID
-			userID = &id
 		}
 		state, terr := domain.ApplyEnrollmentTransition(enrollmentState(existing), action)
 		if terr != nil {
@@ -779,7 +850,9 @@ func (s *Service) ApplyEnrollment(ctx context.Context, actor authn.Actor, access
 			existing = &e
 		} else {
 			existing.State = state
-			existing.LearnerUserID = userID
+			if userID != nil {
+				existing.LearnerUserID = userID
+			}
 			existing.UpdatedAt = now
 			if note != "" {
 				existing.Note = strings.TrimSpace(note)
@@ -904,6 +977,45 @@ func (s *Service) ActiveEnrollmentForCourse(ctx context.Context, actor authn.Act
 	return offeringID, ok, nil
 }
 
+// CheckActiveOfferingInTx verifies a learner's seat while holding the offering
+// lock used by enrollment transitions. The caller supplies its tenant-scoped
+// transaction after resolving membership and entitlement; no nested pool is opened.
+func (s *Service) CheckActiveOfferingInTx(ctx context.Context, exec db.Executor, actor authn.Actor, tenantID, offeringID, courseID uuid.UUID) error {
+	if actor.UserID == uuid.Nil || tenantID == uuid.Nil || offeringID == uuid.Nil {
+		return apperror.New(apperror.CodeDenied, "an active enrollment is required")
+	}
+	repos := s.repos.For(exec)
+	offering, err := repos.Offerings().GetForUpdate(ctx, tenantID, offeringID)
+	if err != nil {
+		return err
+	}
+	if courseID != uuid.Nil && offering.CourseID != courseID {
+		return apperror.New(apperror.CodeDenied, "offering does not match the course")
+	}
+	if _, err := offeringVersion(ctx, repos, tenantID, offering); err != nil {
+		return err
+	}
+	enrollment, err := repos.Enrollments().GetByOfferingLearner(ctx, tenantID, offeringID, actor.UserID)
+	if err != nil {
+		if e, ok := apperror.As(err); ok && e.Code == apperror.CodeNotFound {
+			return apperror.New(apperror.CodeDenied, "an active enrollment is required")
+		}
+		return err
+	}
+	if enrollment.State != domain.EnrollmentEnrolled {
+		return apperror.New(apperror.CodeDenied, "an active enrollment is required")
+	}
+	count, err := repos.Enrollments().CountByState(ctx, tenantID, offeringID, domain.EnrollmentEnrolled)
+	if err != nil {
+		return err
+	}
+	status := domain.DerivedStatus(*offering, count, s.now())
+	if status == domain.OfferingClosed || status == domain.OfferingCanceled {
+		return apperror.New(apperror.CodeDenied, "the offering is not active")
+	}
+	return nil
+}
+
 // CourseByTitle resolves an exact course title inside the verified tenant. It
 // exists for cross-module scheduling surfaces that let staff name a course;
 // ambiguity is rejected rather than guessed.
@@ -946,6 +1058,20 @@ func (s *Service) CourseByTitle(ctx context.Context, actor authn.Actor, access W
 }
 
 // MyLearning returns the learner's enrollments plus open discovery offerings.
+func offeringVersion(ctx context.Context, repos Repos, tenantID uuid.UUID, offering *domain.Offering) (*domain.Version, error) {
+	if offering.CourseVersionID == nil {
+		return nil, apperror.New(apperror.CodeConflict, "offering version requires reconciliation")
+	}
+	version, err := repos.Versions().Get(ctx, tenantID, *offering.CourseVersionID)
+	if err != nil {
+		return nil, err
+	}
+	if version.CourseID != offering.CourseID || version.TenantID != tenantID {
+		return nil, apperror.New(apperror.CodeConflict, "offering version does not match its course")
+	}
+	return version, nil
+}
+
 func (s *Service) MyLearning(ctx context.Context, actor authn.Actor, access WorkspaceAccess) (MyLearningView, error) {
 	if err := s.ensureLearning(ctx, actor, access); err != nil {
 		return MyLearningView{}, err
@@ -964,7 +1090,7 @@ func (s *Service) MyLearning(ctx context.Context, actor authn.Actor, access Work
 			if err != nil {
 				return err
 			}
-			course, err := repos.Courses().Get(ctx, access.TenantID, offering.CourseID)
+			version, err := offeringVersion(ctx, repos, access.TenantID, offering)
 			if err != nil {
 				return err
 			}
@@ -974,11 +1100,7 @@ func (s *Service) MyLearning(ctx context.Context, actor authn.Actor, access Work
 			}
 			enrolledOfferingIDs[offering.ID] = true
 			summary := domain.ProgressSummary{}
-			if e.State == domain.EnrollmentEnrolled && course.CurrentVersionID != nil {
-				version, err := repos.Versions().Get(ctx, access.TenantID, *course.CurrentVersionID)
-				if err != nil {
-					return err
-				}
+			if e.State == domain.EnrollmentEnrolled {
 				progress, err := repos.Progress().ListForEnrollment(ctx, access.TenantID, e.ID)
 				if err != nil {
 					return err
@@ -995,8 +1117,8 @@ func (s *Service) MyLearning(ctx context.Context, actor authn.Actor, access Work
 				Enrollment: e, LearnerName: actor.DisplayName, Progress: summary,
 			})
 			out.Offerings = append(out.Offerings, OfferingView{
-				Offering: *offering, CourseTitle: course.Title, CourseObjective: course.Objective,
-				CourseVisibility: string(course.Visibility), CoursePrerequisite: course.Prerequisite,
+				Offering: *offering, CourseTitle: version.Content.Title, CourseObjective: version.Content.Objective,
+				CourseVisibility: string(version.Content.Visibility), CoursePrerequisite: version.Content.Prerequisite,
 				Enrolled: enrolled, Status: domain.DerivedStatus(*offering, enrolled, now),
 				SeatsLeft: domain.SeatsRemaining(*offering, enrolled),
 			})
@@ -1024,12 +1146,19 @@ func (s *Service) MyLearning(ctx context.Context, actor authn.Actor, access Work
 			if err != nil {
 				return err
 			}
-			if course.Status != domain.CoursePublished || course.Visibility == domain.VisibilityPrivate {
+			if course.Status != domain.CoursePublished {
+				continue
+			}
+			version, err := offeringVersion(ctx, repos, access.TenantID, &o)
+			if err != nil {
+				return err
+			}
+			if version.Content.Visibility == domain.VisibilityPrivate {
 				continue
 			}
 			out.Discovery = append(out.Discovery, OfferingView{
-				Offering: o, CourseTitle: course.Title, CourseObjective: course.Objective,
-				CourseVisibility: string(course.Visibility), CoursePrerequisite: course.Prerequisite,
+				Offering: o, CourseTitle: version.Content.Title, CourseObjective: version.Content.Objective,
+				CourseVisibility: string(version.Content.Visibility), CoursePrerequisite: version.Content.Prerequisite,
 				Enrolled: enrolled, Status: status,
 				SeatsLeft: domain.SeatsRemaining(o, enrolled),
 			})
@@ -1066,14 +1195,12 @@ func (s *Service) Player(ctx context.Context, actor authn.Actor, access Workspac
 		if err != nil {
 			return err
 		}
-		if course.CurrentVersionID == nil {
-			return apperror.New(apperror.CodeConflict, "the course has no published version")
-		}
 		ownerID = course.OwnerUserID
-		version, err := repos.Versions().Get(ctx, access.TenantID, *course.CurrentVersionID)
+		version, err := offeringVersion(ctx, repos, access.TenantID, offering)
 		if err != nil {
 			return err
 		}
+		course.Title, course.Objective = version.Content.Title, version.Content.Objective
 		progress, err := repos.Progress().ListForEnrollment(ctx, access.TenantID, enrollment.ID)
 		if err != nil {
 			return err
@@ -1160,19 +1287,16 @@ func (s *Service) SaveProgress(ctx context.Context, actor authn.Actor, access Wo
 		if enrollment.State != domain.EnrollmentEnrolled {
 			return apperror.New(apperror.CodeDenied, "the enrollment is not active")
 		}
-		course, err := repos.Courses().Get(ctx, access.TenantID, offering.CourseID)
+		version, err := offeringVersion(ctx, repos, access.TenantID, offering)
 		if err != nil {
 			return err
 		}
-		if course.CurrentVersionID == nil {
-			return apperror.New(apperror.CodeConflict, "the course has no published version")
-		}
-		version, err := repos.Versions().Get(ctx, access.TenantID, *course.CurrentVersionID)
-		if err != nil {
-			return err
-		}
-		if _, lesson := findLesson(version.Content, lessonID); lesson == nil {
+		_, lesson := findLesson(version.Content, lessonID)
+		if lesson == nil {
 			return apperror.New(apperror.CodeNotFound, "the lesson is not part of the published version")
+		}
+		if complete && !domain.CanSelfCompleteLesson(*lesson) {
+			return apperror.New(apperror.CodeDenied, "lesson completion requires verified activity")
 		}
 		record, err := repos.Progress().Get(ctx, access.TenantID, enrollment.ID, lessonID)
 		if err != nil {

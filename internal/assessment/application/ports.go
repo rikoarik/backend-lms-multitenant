@@ -57,6 +57,7 @@ type AssessmentRepo interface {
 	Create(ctx context.Context, a *domain.Assessment) error
 	Update(ctx context.Context, a *domain.Assessment) error
 	Get(ctx context.Context, tenantID, id uuid.UUID) (*domain.Assessment, error)
+	GetForUpdate(ctx context.Context, tenantID, id uuid.UUID) (*domain.Assessment, error)
 	List(ctx context.Context, tenantID uuid.UUID, courseID *uuid.UUID) ([]domain.Assessment, error)
 }
 
@@ -65,6 +66,7 @@ type AttemptRepo interface {
 	Create(ctx context.Context, a *domain.Attempt) error
 	Update(ctx context.Context, a *domain.Attempt) error
 	Get(ctx context.Context, tenantID, id uuid.UUID) (*domain.Attempt, error)
+	GetForUpdate(ctx context.Context, tenantID, id uuid.UUID) (*domain.Attempt, error)
 	Latest(ctx context.Context, tenantID, assessmentID, learnerID uuid.UUID) (*domain.Attempt, error)
 	ListForAssessment(ctx context.Context, tenantID, assessmentID uuid.UUID) ([]domain.Attempt, error)
 	ListForLearner(ctx context.Context, tenantID, learnerID uuid.UUID) ([]domain.Attempt, error)

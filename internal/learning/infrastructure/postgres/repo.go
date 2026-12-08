@@ -25,11 +25,11 @@ func (f *Factory) For(exec db.Executor) learningApp.Repos { return &repos{exec: 
 
 type repos struct{ exec db.Executor }
 
-func (r *repos) Courses() learningApp.CourseRepo       { return &CourseRepo{exec: r.exec} }
-func (r *repos) Versions() learningApp.VersionRepo     { return &VersionRepo{exec: r.exec} }
-func (r *repos) Offerings() learningApp.OfferingRepo   { return &OfferingRepo{exec: r.exec} }
+func (r *repos) Courses() learningApp.CourseRepo         { return &CourseRepo{exec: r.exec} }
+func (r *repos) Versions() learningApp.VersionRepo       { return &VersionRepo{exec: r.exec} }
+func (r *repos) Offerings() learningApp.OfferingRepo     { return &OfferingRepo{exec: r.exec} }
 func (r *repos) Enrollments() learningApp.EnrollmentRepo { return &EnrollmentRepo{exec: r.exec} }
-func (r *repos) Progress() learningApp.ProgressRepo    { return &ProgressRepo{exec: r.exec} }
+func (r *repos) Progress() learningApp.ProgressRepo      { return &ProgressRepo{exec: r.exec} }
 
 func nullUUID(id *uuid.UUID) any {
 	if id == nil || *id == uuid.Nil {
@@ -292,6 +292,18 @@ WHERE tenant_id=$1 AND id=$2`,
 	return nil
 }
 
+func (r *CourseRepo) UpdateMetadata(ctx context.Context, tenantID, courseID uuid.UUID, title, objective string, at time.Time) error {
+	tag, err := r.exec.Exec(ctx, `UPDATE courses SET title=$3, objective=$4, draft_revision=draft_revision+1, updated_at=$5
+WHERE tenant_id=$1 AND id=$2 AND status <> 'archived'`, tenantID, courseID, title, objective, at)
+	if err != nil {
+		return db.MapError(err, "course metadata not saved")
+	}
+	if tag.RowsAffected() == 0 {
+		return apperror.New(apperror.CodeConflict, "course is unavailable or archived")
+	}
+	return nil
+}
+
 func (r *CourseRepo) ReplaceDraft(ctx context.Context, tenantID, courseID uuid.UUID, sections []learningDomain.Section) error {
 	if _, err := r.exec.Exec(ctx, `DELETE FROM course_sections WHERE tenant_id=$1 AND course_id=$2`, tenantID, courseID); err != nil {
 		return db.MapError(err, "course draft not found")
@@ -457,13 +469,13 @@ WHERE tenant_id=$1 AND course_id=$2 AND id<>$3 AND status='published'`,
 type OfferingRepo struct{ exec db.Executor }
 
 const offeringSelect = `
-SELECT id, tenant_id, course_id, branch_id, mode, cohort, start_at, end_at, timezone,
+SELECT id, tenant_id, course_id, course_version_id, branch_id, mode, cohort, start_at, end_at, timezone,
        capacity, enrollment_policy, access, access_duration, status, created_at, updated_at
 FROM course_offerings`
 
 func scanOffering(row interface{ Scan(dest ...any) error }) (*learningDomain.Offering, error) {
 	var o learningDomain.Offering
-	if err := row.Scan(&o.ID, &o.TenantID, &o.CourseID, &o.BranchID, &o.Mode, &o.Cohort,
+	if err := row.Scan(&o.ID, &o.TenantID, &o.CourseID, &o.CourseVersionID, &o.BranchID, &o.Mode, &o.Cohort,
 		&o.StartAt, &o.EndAt, &o.Timezone, &o.Capacity, &o.EnrollmentPolicy, &o.Access,
 		&o.AccessDuration, &o.Status, &o.CreatedAt, &o.UpdatedAt); err != nil {
 		return nil, err
@@ -473,11 +485,11 @@ func scanOffering(row interface{ Scan(dest ...any) error }) (*learningDomain.Off
 
 func (r *OfferingRepo) Create(ctx context.Context, o *learningDomain.Offering) error {
 	_, err := r.exec.Exec(ctx, `
-INSERT INTO course_offerings (id, tenant_id, course_id, branch_id, mode, cohort, start_at,
+INSERT INTO course_offerings (id, tenant_id, course_id, course_version_id, branch_id, mode, cohort, start_at,
   end_at, timezone, capacity, enrollment_policy, access, access_duration, status,
   created_at, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-		o.ID, o.TenantID, o.CourseID, nullUUID(o.BranchID), o.Mode, nullStr(o.Cohort),
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+		o.ID, o.TenantID, o.CourseID, nullUUID(o.CourseVersionID), nullUUID(o.BranchID), o.Mode, nullStr(o.Cohort),
 		o.StartAt, o.EndAt, o.Timezone, o.Capacity, o.EnrollmentPolicy, o.Access,
 		o.AccessDuration, o.Status, o.CreatedAt, o.UpdatedAt)
 	return db.MapError(err, "offering not found")
@@ -501,6 +513,15 @@ WHERE tenant_id=$1 AND id=$2`,
 
 func (r *OfferingRepo) Get(ctx context.Context, tenantID, id uuid.UUID) (*learningDomain.Offering, error) {
 	row := r.exec.QueryRow(ctx, offeringSelect+` WHERE tenant_id=$1 AND id=$2`, tenantID, id)
+	o, err := scanOffering(row)
+	if err != nil {
+		return nil, db.MapError(err, "offering not found")
+	}
+	return o, nil
+}
+
+func (r *OfferingRepo) GetForUpdate(ctx context.Context, tenantID, id uuid.UUID) (*learningDomain.Offering, error) {
+	row := r.exec.QueryRow(ctx, offeringSelect+` WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenantID, id)
 	o, err := scanOffering(row)
 	if err != nil {
 		return nil, db.MapError(err, "offering not found")

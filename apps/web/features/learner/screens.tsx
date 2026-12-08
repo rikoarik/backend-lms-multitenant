@@ -19,7 +19,8 @@ import { Card, DefinitionList, PageHeader } from "@/components/ui/layout";
 import { Chart } from "@/components/ui/feedback";
 import { Checkbox, Field, Input, Select, Textarea } from "@/components/ui/forms";
 import { Alert, EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
-import { usePorts, useScreenData } from "@/lib/api/context";
+import { useApp, usePorts, useScreenData } from "@/lib/api/context";
+import { isPortError } from "@/lib/api/errors";
 import { useT } from "@/lib/i18n/provider";
 import type {
   ChartVM,
@@ -467,6 +468,7 @@ function MyLearningContent({ data }: { data: MyLearningPayload }) {
                     <span className={styles.listMeta}>{course.gradeLabel ? t(course.gradeLabel) : t(course.gradeNote)}</span>
                   </div>
                   <Badge tone={course.tone}>{t(course.statusLabel)}</Badge>
+                  <ButtonLink href={course.href} size="sm" variant="tertiary">{t("Open course")}</ButtonLink>
                 </li>
               ))}
             </ul>
@@ -505,23 +507,29 @@ export function LearnerOfferingScreen() {
   const t = useT();
   const params = useParams<{ slug: string; offeringId: string }>();
   const { data, status, error, reload } = useScreenData("LE-03", { id: params.offeringId });
+  const [result, setResult] = useState<LearningMutationResult | null>(null);
   if (status === "loading") return <Loading label={t("Loading offering")} />;
   if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
-  return <LearnerOfferingContent data={data} offeringId={params.offeringId} />;
+  return <LearnerOfferingContent data={data} offeringId={params.offeringId} reload={reload} result={result} setResult={setResult} />;
 }
 
-function LearnerOfferingContent({ data, offeringId }: { data: LearnerOfferingPayload; offeringId: string }) {
+function LearnerOfferingContent({ data, offeringId, reload, result, setResult }: {
+  data: LearnerOfferingPayload; offeringId: string; reload: () => void;
+  result: LearningMutationResult | null; setResult: (result: LearningMutationResult | null) => void;
+}) {
   const t = useT();
   const ports = usePorts();
   const [pending, setPending] = useState(false);
-  const [result, setResult] = useState<LearningMutationResult | null>(null);
+  const { isDemo } = useApp();
   const enroll = async (intent: "enroll" | "waitlist") => {
     setPending(true);
     setResult(null);
     try {
-      setResult(await ports.actions.enrollInOffering({ offeringId, intent }));
-    } catch {
-      setResult({ status: "blocked", message: "The enrollment request could not be recorded." });
+      const response = await ports.actions.enrollInOffering({ offeringId, intent });
+      setResult(response);
+      if (response.status === "recorded" && !isDemo) reload();
+    } catch (error) {
+      setResult({ status: "blocked", message: isPortError(error) ? error.message : "The enrollment request could not be recorded." });
     } finally {
       setPending(false);
     }
@@ -570,13 +578,15 @@ function LearnerOfferingContent({ data, offeringId }: { data: LearnerOfferingPay
             </ul>
             {data.enroll.disabledReason ? <Alert tone="warning">{t(data.enroll.disabledReason)}</Alert> : null}
             <div className={styles.actions}>
-              <Button
+              {data.state === "enrolled" && !isDemo ? (
+                <ButtonLink href={`/t/${data.scope.slug}/learn/offerings/${encodeURIComponent(offeringId)}/lessons/start`} variant="primary">{t("Open course")}</ButtonLink>
+              ) : <Button
                 variant="primary"
                 onClick={() => enroll(data.state === "full" || data.enroll.waitlistPosition !== null ? "waitlist" : "enroll")}
-                disabled={pending || Boolean(data.enroll.disabledReason) || data.state === "enrolled"}
+                disabled={pending || Boolean(data.enroll.disabledReason) || data.state === "enrolled" || data.enroll.waitlistPosition !== null}
               >
                 {pending ? t("Submitting…") : data.state === "enrolled" ? t("Enrolled") : t(data.enroll.confirmLabel)}
-              </Button>
+              </Button>}
             </div>
             {data.enroll.waitlistPosition ? <p className={styles.muted}>{t("Waitlist position")}: {data.enroll.waitlistPosition}</p> : null}
           </div>
@@ -595,14 +605,34 @@ export function LessonPlayerScreen() {
   const t = useT();
   const params = useParams<{ slug: string; offeringId: string; lessonId: string }>();
   const { data, status, error, reload } = useScreenData("LE-04", { id: params.offeringId, secondId: params.lessonId });
+  const [result, setResult] = useState<LearningMutationResult | null>(null);
   if (status === "loading") return <Loading label={t("Loading lesson")} />;
   if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
-  return <LessonPlayerContent data={data} />;
+  return <LessonPlayerContent data={data} reload={reload} result={result} setResult={setResult} />;
 }
 
-function LessonPlayerContent({ data }: { data: LessonPlayerPayload }) {
+function LessonPlayerContent({ data, reload, result, setResult }: {
+  data: LessonPlayerPayload; reload: () => void; result: LearningMutationResult | null;
+  setResult: (result: LearningMutationResult | null) => void;
+}) {
   const t = useT();
+  const ports = usePorts();
+  const { isDemo } = useApp();
   const [offline, setOffline] = useState(false);
+  const [pending, setPending] = useState(false);
+  const currentLesson = data.outline.find((lesson) => lesson.id === data.lesson.id);
+  const canComplete = currentLesson?.kind === "content" && data.lesson.blocks.length > 0 &&
+    data.lesson.blocks.every((block) => block.kind === "heading" || block.kind === "paragraph");
+  const complete = async () => {
+    setPending(true);
+    try {
+      const response = await ports.actions.completeLesson({ offeringId: data.offering.id, lessonId: data.lesson.id });
+      setResult(response);
+      if (response.status === "recorded") reload();
+    } catch (error) {
+      setResult({ status: "blocked", message: isPortError(error) ? error.message : "Lesson completion could not be saved." });
+    } finally { setPending(false); }
+  };
   return (
     <div className={styles.page}>
       <PageHeader
@@ -612,8 +642,9 @@ function LessonPlayerContent({ data }: { data: LessonPlayerPayload }) {
         actions={<ButtonLink href={`/t/${data.scope.slug}/learn`} variant="secondary">{t("Back to learning")}</ButtonLink>}
       />
       <ScopeBar scope={data.scope} />
+      <ResultAlert result={result} />
       <div className={styles.inline}>
-        <Checkbox id="simulate-offline" label={t("Simulate offline")} checked={offline} onChange={(event) => setOffline(event.target.checked)} />
+        {isDemo ? <Checkbox id="simulate-offline" label={t("Simulate offline")} checked={offline} onChange={(event) => setOffline(event.target.checked)} /> : null}
         <Badge tone={data.progress.percent === 100 ? "success" : "info"}>{data.progress.label}</Badge>
       </div>
       {offline ? <Alert tone="warning" title={t("Offline")}>{data.offline.message}</Alert> : null}
@@ -675,6 +706,7 @@ function LessonPlayerContent({ data }: { data: LessonPlayerPayload }) {
                     </span>
                   </div>
                   <Badge tone={lesson.tone}>{t(lesson.stateLabel)}</Badge>
+                  {!isDemo ? <ButtonLink href={`/t/${data.scope.slug}/learn/offerings/${encodeURIComponent(data.offering.id)}/lessons/${encodeURIComponent(lesson.id)}`} size="sm" variant="tertiary">{t("Open lesson")}</ButtonLink> : null}
                 </li>
               ))}
             </ul>
@@ -684,8 +716,10 @@ function LessonPlayerContent({ data }: { data: LessonPlayerPayload }) {
               <Progress value={data.progress.percent} label={data.progress.label} />
             </div>
             <p className={styles.muted}>
-              {t("Last synced")} {data.offline.lastSyncedAt}. {data.offline.pendingCompletion ? t("Completion is pending server confirmation.") : ""}
+              {data.offline.lastSyncedAt ? `${t("Last synced")} ${data.offline.lastSyncedAt}.` : ""} {data.offline.pendingCompletion ? t("Completion is pending server confirmation.") : ""}
             </p>
+            {!isDemo && canComplete ? <Button onClick={() => void complete()} disabled={pending || currentLesson?.stateLabel === "Completed"}>{t("Mark lesson complete")}</Button> : null}
+            {!isDemo && !canComplete ? <p className={styles.muted}>{t("Lesson completion requires verified activity for this lesson.")}</p> : null}
           </Card>
           <Card title={t("Policies")}>
             <ul className={styles.list}>
@@ -758,29 +792,65 @@ export function AttemptScreen() {
   const { data, status, error, reload } = useScreenData("LE-06", { id: params.assessmentId });
   if (status === "loading") return <Loading label={t("Loading assessment")} />;
   if (status === "error" || !data) return <ErrorState code={error?.code ?? "error"} message={error?.message} onRetry={reload} />;
-  return <AttemptContent data={data} />;
+  return <AttemptContent data={data} reload={reload} />;
 }
 
-function AttemptContent({ data }: { data: LearnerAttemptPayload }) {
+function AttemptContent({ data, reload }: { data: LearnerAttemptPayload; reload: () => void }) {
   const t = useT();
   const ports = usePorts();
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [flagged, setFlagged] = useState<string[]>([]);
+  const { isDemo } = useApp();
+  const [answers, setAnswers] = useState<Record<string, string[]>>(() => Object.fromEntries(data.questions.filter((q) => q.savedValues?.length).map((q) => [q.id, q.savedValues ?? []])));
+  const [flagged, setFlagged] = useState<string[]>(() => data.questions.filter((q) => q.flagged).map((q) => q.id));
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<LearningMutationResult | null>(null);
+  const review = isDemo ? data.review : data.state === "in_progress" ? {
+    answered: data.questions.filter((question) => (answers[question.id] ?? []).some((value) => value.trim() !== "")).length,
+    unanswered: data.questions.filter((question) => !(answers[question.id] ?? []).some((value) => value.trim() !== "")).length,
+    flagged: flagged.length,
+    items: data.questions.map((question) => ({ id: question.id, label: `Question ${question.number}`, state: flagged.includes(question.id) ? "flagged" : (answers[question.id] ?? []).some((value) => value.trim() !== "") ? "answered" : "unanswered" })),
+  } : null;
+  const start = async () => {
+    setPending(true);
+    setResult(null);
+    try {
+      const response = await ports.actions.startAttempt({ assessmentId: data.assessment.id });
+      setResult(response);
+      if (response.status === "recorded") reload();
+    } catch (error) {
+      setResult({ status: "blocked", message: isPortError(error) ? error.message : "The attempt could not be started." });
+    } finally {
+      setPending(false);
+    }
+  };
+  const saveAnswers = async () => {
+    setPending(true);
+    setResult(null);
+    try {
+      const response = await ports.actions.saveAttempt({
+        assessmentId: data.assessment.id,
+        answers: Object.entries(answers).map(([questionId, values]) => ({ questionId, values })),
+        flagged,
+      });
+      setResult(response);
+    } catch (error) {
+      setResult({ status: "blocked", message: isPortError(error) ? error.message : "Answers could not be saved." });
+    } finally {
+      setPending(false);
+    }
+  };
   const submit = async () => {
     setPending(true);
     setResult(null);
     try {
-      setResult(
-        await ports.actions.submitAttempt({
+      const response = await ports.actions.submitAttempt({
           assessmentId: data.assessment.id,
-          answers: Object.entries(answers).map(([questionId, value]) => ({ questionId, value })),
+          answers: Object.entries(answers).map(([questionId, values]) => ({ questionId, values })),
           flagged,
-        }),
-      );
-    } catch {
-      setResult({ status: "blocked", message: "The attempt could not be submitted." });
+        });
+      setResult(response);
+      if (!isDemo && response.status === "recorded") reload();
+    } catch (error) {
+      setResult({ status: "blocked", message: isPortError(error) ? error.message : "The attempt could not be submitted." });
     } finally {
       setPending(false);
     }
@@ -799,6 +869,7 @@ function AttemptContent({ data }: { data: LearnerAttemptPayload }) {
         {t(data.timer.label)} · {t(data.timer.authoritativeNote)}
       </Alert>
       {data.reconnectNote ? <Alert tone="warning" title={t("Reconnecting")}>{t(data.reconnectNote)}</Alert> : null}
+      {!isDemo && data.state === "in_progress" ? <Alert tone="warning">{t("Save your answers before reloading. Unsaved changes are lost.")}</Alert> : null}
       <div className={styles.twoCol}>
         <Card title={t("Questions")}>
           {data.questions.length === 0 ? <EmptyState title={t("No questions")} description={t("This attempt has no available questions.")} /> : null}
@@ -816,8 +887,9 @@ function AttemptContent({ data }: { data: LearnerAttemptPayload }) {
                     <Field label={t("Your answer")} htmlFor={`${question.id}-text`}>
                       <Input
                         id={`${question.id}-text`}
-                        value={answers[question.id] ?? ""}
-                        onChange={(event) => setAnswers({ ...answers, [question.id]: event.target.value })}
+                        disabled={!isDemo && data.state !== "in_progress"}
+                        value={answers[question.id]?.[0] ?? ""}
+                        onChange={(event) => setAnswers({ ...answers, [question.id]: event.target.value ? [event.target.value] : [] })}
                       />
                     </Field>
                   ) : (
@@ -826,11 +898,17 @@ function AttemptContent({ data }: { data: LearnerAttemptPayload }) {
                         <li key={option.value} className={styles.optionItem}>
                           <input
                             id={`${question.id}-${option.value}`}
-                            type={question.typeLabel.toLowerCase().includes("multiple") ? "checkbox" : "radio"}
+                            type={(question.kind === "multiple_choice" || (!question.kind && question.typeLabel.toLowerCase().includes("multiple"))) ? "checkbox" : "radio"}
                             name={question.id}
+                            disabled={!isDemo && data.state !== "in_progress"}
                             value={option.value}
-                            checked={answers[question.id] === option.value}
-                            onChange={(event) => setAnswers({ ...answers, [question.id]: event.target.value })}
+                            checked={(answers[question.id] ?? []).includes(option.value)}
+                            onChange={(event) => {
+                              const multiple = question.kind === "multiple_choice" || (!question.kind && question.typeLabel.toLowerCase().includes("multiple"));
+                              const previous = answers[question.id] ?? [];
+                              const values = multiple ? (event.target.checked ? [...previous, option.value] : previous.filter((value) => value !== option.value)) : [option.value];
+                              setAnswers({ ...answers, [question.id]: values });
+                            }}
                           />
                           <label htmlFor={`${question.id}-${option.value}`}>{t(option.label)}</label>
                         </li>
@@ -840,6 +918,7 @@ function AttemptContent({ data }: { data: LearnerAttemptPayload }) {
                   <label className={styles.listMeta}>
                     <input
                       type="checkbox"
+                      disabled={!isDemo && data.state !== "in_progress"}
                       checked={flagged.includes(question.id)}
                       onChange={(event) =>
                         setFlagged(event.target.checked ? [...flagged, question.id] : flagged.filter((id) => id !== question.id))
@@ -866,12 +945,12 @@ function AttemptContent({ data }: { data: LearnerAttemptPayload }) {
             <p className={styles.muted}>{t(data.assessment.serverTimeNote)}</p>
           </Card>
           <Card title={t("Submit review")}>
-            {data.review ? (
+            {review ? (
               <ul className={styles.list}>
-                <li className={styles.listMeta}>{t("Answered")}: {data.review.answered}</li>
-                <li className={styles.listMeta}>{t("Unanswered")}: {data.review.unanswered}</li>
-                <li className={styles.listMeta}>{t("Flagged")}: {data.review.flagged}</li>
-                {data.review.items.map((item) => (
+                <li className={styles.listMeta}>{t("Answered")}: {review.answered}</li>
+                <li className={styles.listMeta}>{t("Unanswered")}: {review.unanswered}</li>
+                <li className={styles.listMeta}>{t("Flagged")}: {review.flagged}</li>
+                {review.items.map((item) => (
                   <li key={item.id} className={styles.listMeta}>
                     {t(item.label)}: {t(item.state)}
                   </li>
@@ -879,13 +958,16 @@ function AttemptContent({ data }: { data: LearnerAttemptPayload }) {
               </ul>
             ) : (
               <p className={styles.muted}>
-                {t("Autosaved")} {data.autosavedAt ?? t("not yet")}. {t(data.submitPolicy)}
+                {isDemo ? `${t("Autosaved")} ${data.autosavedAt ?? t("not yet")}. ` : ""}{t(data.submitPolicy)}
               </p>
             )}
             <div className={styles.actions}>
-              <Button variant="primary" onClick={submit} disabled={pending || data.state === "expired" || data.state === "submitted"}>
+              {!isDemo && data.state === "not_started" ? <Button variant="primary" onClick={start} disabled={pending}>{t("Start attempt")}</Button> : null}
+              {!isDemo && data.state === "in_progress" ? <Button variant="tertiary" onClick={saveAnswers} disabled={pending}>{t("Save answers")}</Button> : null}
+              {isDemo || data.state === "in_progress" ? <Button variant="primary" onClick={submit} disabled={pending || data.state === "expired" || data.state === "submitted" }>
                 {pending ? t("Submitting…") : t("Submit attempt")}
-              </Button>
+              </Button> : null}
+              {!isDemo && data.state === "submitted" ? <ButtonLink href={`/t/${data.scope.slug}/learn/assessments/${encodeURIComponent(data.assessment.id)}/results`} variant="tertiary">{t("View result")}</ButtonLink> : null}
             </div>
           </Card>
         </div>
@@ -1058,15 +1140,16 @@ export function LearnerProgressScreen() {
 
 function LearnerProgressContent({ data }: { data: LearnerProgressPayload }) {
   const t = useT();
+  const { isDemo } = useApp();
   return (
     <div className={styles.page}>
       <PageHeader eyebrow={t("My learning")} title={t("Progress")} description={t("Completion and published grades only. A withheld grade is not shown as zero.")} />
       <ScopeBar scope={data.scope} />
       <div className={styles.metrics}>
-        {Object.entries(data.summary).map(([key, value]) => (
+        {Object.entries(data.summary).filter(([key]) => isDemo || key !== "certificates").map(([key, value]) => (
           <div key={key} className={styles.listItem}>
             <div className={styles.listBody}>
-              <span className={styles.listMeta}>{t(key)}</span>
+              <span className={styles.listMeta}>{t(!isDemo && key === "completed" ? "Courses with all lessons complete" : key)}</span>
               <span className={styles.listTitle}>{value}</span>
             </div>
           </div>
@@ -1143,18 +1226,38 @@ function LearnerNotificationsContent({ data }: { data: LearnerNotificationsPaylo
   const ports = usePorts();
   const [result, setResult] = useState<LearningMutationResult | null>(null);
   const [preferences, setPreferences] = useState(data.preferences);
+  const [notifications, setNotifications] = useState(data.notifications);
+  const [pending, setPending] = useState(false);
+  const markRead = async (id: string) => {
+    setPending(true);
+    setResult(null);
+    try {
+      const response = await ports.actions.markNotificationRead({ id });
+      setResult(response);
+      if (response.status === "recorded") {
+        setNotifications((current) => current.map((notification) => notification.id === id ? { ...notification, read: true } : notification));
+      }
+    } catch (error) {
+      setResult({ status: "blocked", message: isPortError(error) ? error.message : "The notification could not be marked read." });
+    } finally {
+      setPending(false);
+    }
+  };
   const save = async (id: string) => {
     const current = preferences.find((preference) => preference.id === id);
     if (!current) return;
     setResult(null);
+    setPending(true);
     try {
       const response = await ports.actions.updateNotificationPreference({ id, email: current.email, inApp: !current.inApp });
       setResult(response);
       if (response.status === "saved") {
         setPreferences(preferences.map((preference) => (preference.id === id ? { ...preference, inApp: !preference.inApp } : preference)));
       }
-    } catch {
-      setResult({ status: "blocked", message: "The preference could not be saved." });
+    } catch (error) {
+      setResult({ status: "blocked", message: isPortError(error) ? error.message : "The preference could not be saved." });
+    } finally {
+      setPending(false);
     }
   };
   return (
@@ -1164,11 +1267,11 @@ function LearnerNotificationsContent({ data }: { data: LearnerNotificationsPaylo
       <ResultAlert result={result} />
       <div className={styles.twoCol}>
         <Card title={t("Inbox")}>
-          {data.notifications.length === 0 ? (
+          {notifications.length === 0 ? (
             <p className={styles.muted}>{t(data.emptyNote)}</p>
           ) : (
             <ul className={styles.list}>
-              {data.notifications.map((notification) => (
+              {notifications.map((notification) => (
                 <li key={notification.id} className={styles.listItem}>
                   <div className={styles.listBody}>
                     <span className={styles.listTitle}>{t(notification.title)}</span>
@@ -1177,7 +1280,10 @@ function LearnerNotificationsContent({ data }: { data: LearnerNotificationsPaylo
                       {notification.at} · {t(notification.categoryLabel)}
                     </span>
                   </div>
-                  <Badge tone={notification.read ? "neutral" : "info"}>{notification.read ? t("Read") : t("Unread")}</Badge>
+                  <div className={styles.tight}>
+                    <Badge tone={notification.read ? "neutral" : "info"}>{notification.read ? t("Read") : t("Unread")}</Badge>
+                    {!notification.read ? <Button size="sm" variant="tertiary" disabled={pending} onClick={() => markRead(notification.id)}>{t("Mark as read")}</Button> : null}
+                  </div>
                 </li>
               ))}
             </ul>
@@ -1200,7 +1306,7 @@ function LearnerNotificationsContent({ data }: { data: LearnerNotificationsPaylo
                     size="sm"
                     variant="tertiary"
                     onClick={() => save(preference.id)}
-                    disabled={preference.locked}
+                    disabled={preference.locked || pending}
                   >
                     {t("Toggle in-app")}
                   </Button>

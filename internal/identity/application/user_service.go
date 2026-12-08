@@ -187,10 +187,11 @@ func (s *UserService) ResolveSession(ctx context.Context, rawToken string) (auth
 		}
 		_ = repos.Sessions().Touch(ctx, session.ID, now)
 		actor = authn.Actor{
-			UserID:      u.ID,
-			Email:       u.Email,
-			DisplayName: u.DisplayName,
-			SessionID:   session.ID,
+			UserID:        u.ID,
+			Email:         u.Email,
+			EmailVerified: u.EmailVerified,
+			DisplayName:   u.DisplayName,
+			SessionID:     session.ID,
 		}
 		return nil
 	})

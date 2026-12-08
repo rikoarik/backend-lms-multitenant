@@ -344,6 +344,9 @@ export interface ActionPort {
   requestMediaUpload(input: MediaUploadInput): Promise<LearningMutationResult>;
   issueCertificate(input: CertificateInput): Promise<LearningMutationResult>;
   enrollInOffering(input: EnrollOfferingInput): Promise<LearningMutationResult>;
+  completeLesson(input: { offeringId: string; lessonId: string }): Promise<LearningMutationResult>;
+  startAttempt(input: { assessmentId: string }): Promise<LearningMutationResult>;
+  saveAttempt(input: SubmitAttemptInput): Promise<LearningMutationResult>;
   submitAttempt(input: SubmitAttemptInput): Promise<LearningMutationResult>;
   saveLearnerAssignment(input: SaveLearnerAssignmentInput): Promise<LearningMutationResult>;
   updateNotificationPreference(input: NotificationPreferenceInput): Promise<LearningMutationResult>;
