@@ -685,6 +685,22 @@ func (a schoolAttendanceMembership) LockActiveMember(ctx context.Context, exec d
 	return m.Status == tenancyDomain.MembershipActive, nil
 }
 
+// schoolBranchZone adapts the tenancy branch projection to the school civil-day
+// port (decision S1). The branch row belongs to tenancy, so the school module
+// reads it through this boundary inside the same tenant-scoped transaction
+// instead of querying `branches` itself.
+type schoolBranchZone struct{ repos tenancyApp.RepoFactory }
+
+func (z schoolBranchZone) BranchTimeZone(
+	ctx context.Context, exec db.Executor, tenantID, branchID uuid.UUID,
+) (string, error) {
+	branch, err := z.repos.For(exec).Branches().FindByTenantAndID(ctx, tenantID, branchID)
+	if err != nil {
+		return "", err
+	}
+	return branch.Timezone, nil
+}
+
 // heAccessor adapts tenancy membership resolution to the higher-education port.
 type heAccessor struct{ svc *tenancyApp.TenantService }
 
@@ -984,7 +1000,14 @@ func main() {
 	// fail-closed by passing nil commerce/live adapters.
 	schoolSvc := schoolApp.NewService(
 		schoolInfra.NewFactory(), pool, clk,
-		learningGate{svc: entSvc}, schoolAttendanceMembership{repos: tenancyInfra.NewFactory()}, nil, nil,
+		learningGate{svc: entSvc}, schoolAttendanceMembership{repos: tenancyInfra.NewFactory()},
+		schoolBranchZone{repos: tenancyInfra.NewFactory()},
+		schoolApp.Policy{
+			BackfillDays:   cfg.SchoolAttendanceBackfillDays,
+			CorrectionDays: cfg.SchoolAttendanceCorrectionDays,
+			DefaultZone:    "Asia/Jakarta",
+		},
+		nil, nil,
 	)
 	schoolHandler := schoolHttp.NewHandler(schoolSvc, schoolAccessor{svc: tenancySvc})
 

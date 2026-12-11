@@ -54,6 +54,7 @@ type memStore struct {
 	classes    map[uuid.UUID]*schoolDomain.Class
 	roster     map[string]*schoolDomain.RosterMember
 	attendance map[string]*schoolDomain.AttendanceRecord
+	revisions  []*schoolDomain.AttendanceRevision
 	reports    map[string]*schoolDomain.ReportCard
 	guardians  map[uuid.UUID]*schoolDomain.Guardian
 	promotions []schoolApp.Promotion
@@ -420,6 +421,45 @@ func (m memAttendance) Insert(_ context.Context, _ uuid.UUID, a *schoolDomain.At
 	return nil
 }
 
+func (m memAttendance) Get(_ context.Context, tid, id uuid.UUID) (*schoolDomain.AttendanceRecord, error) {
+	a, ok := m.s.attendance[id.String()]
+	if !ok {
+		return nil, notFound("attendance")
+	}
+	copied := *a
+	return &copied, nil
+}
+
+func (m memAttendance) Correct(
+	_ context.Context, _ uuid.UUID, a *schoolDomain.AttendanceRecord,
+	rev *schoolDomain.AttendanceRevision, _ time.Time,
+) error {
+	current, ok := m.s.attendance[a.ID.String()]
+	if !ok {
+		return notFound("attendance")
+	}
+	current.State = a.State
+	current.Source = a.Source
+	current.Minutes = a.Minutes
+	current.CorrectionReason = a.CorrectionReason
+	copied := *rev
+	copied.ActorName = m.s.name(rev.ActorUserID)
+	m.s.revisions = append(m.s.revisions, &copied)
+	return nil
+}
+
+func (m memAttendance) Revisions(
+	_ context.Context, _ uuid.UUID, attendanceID uuid.UUID,
+) ([]schoolDomain.AttendanceRevision, error) {
+	out := []schoolDomain.AttendanceRevision{}
+	for _, rev := range m.s.revisions {
+		if rev.AttendanceID == attendanceID {
+			out = append(out, *rev)
+		}
+	}
+	return out, nil
+}
+
 func (m memAttendance) Summary(_ context.Context, tid, termID, learnerID uuid.UUID) (schoolDomain.AttendanceSummary, error) {
 	var s schoolDomain.AttendanceSummary
 	for _, a := range m.s.attendance {
@@ -529,7 +569,8 @@ func newHarness(t *testing.T, live schoolApp.LiveSessionPort, invoices schoolApp
 	t.Helper()
 	store := newStore()
 	now := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
-	svc := schoolApp.NewService(memFactory{store}, fakeTx{}, fixedClock{now: now}, fakeGate{on: true}, fakeAttendanceMembership{store}, live, invoices)
+	svc := schoolApp.NewService(memFactory{store}, fakeTx{}, fixedClock{now: now}, fakeGate{on: true},
+		fakeAttendanceMembership{store}, nil, schoolApp.DefaultPolicy(), live, invoices)
 	return &harness{store: store, svc: svc, h: NewHandler(svc, fakeAccessor{}), now: now}
 }
 
@@ -663,13 +704,220 @@ func TestAttendanceAcceptsOnlyCivilDates(t *testing.T) {
 		}
 	}
 
-	body["sessionDate"] = "2026-08-11"
+	body["sessionDate"] = "2026-08-10"
 	rec := h.do(t, http.MethodPost, postPath, "admin", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST civil date got %d: %s", rec.Code, rec.Body)
 	}
-	if got := decode[attendanceRecordDTO](t, rec).SessionDate; got != "2026-08-11" {
-		t.Fatalf("POST returned date %q, want 2026-08-11", got)
+	if got := decode[attendanceRecordDTO](t, rec).SessionDate; got != "2026-08-10" {
+		t.Fatalf("POST returned date %q, want 2026-08-10", got)
+	}
+
+	// Decision S2: a future civil day is refused even though it is a valid date.
+	body["sessionDate"] = "2026-08-11"
+	rec = h.do(t, http.MethodPost, postPath, "admin", body)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("POST future date got %d, want 400: %s", rec.Code, rec.Body)
+	}
+}
+
+// --- J08 decisions S1/S2/S3 -----------------------------------------------
+
+type fixedZone struct {
+	zone string
+	err  error
+}
+
+func (z fixedZone) BranchTimeZone(context.Context, db.Executor, uuid.UUID, uuid.UUID) (string, error) {
+	return z.zone, z.err
+}
+
+func (h *harness) seedAttendance(
+	t *testing.T, class *schoolDomain.Class, learner uuid.UUID, day string, state string,
+) string {
+	t.Helper()
+	rec := h.do(t, http.MethodPost, "/tenants/acme/school/attendance", "admin", map[string]any{
+		"classId": class.ID.String(), "learnerUserId": learner.String(), "sessionDate": day, "state": state,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("seed attendance %s got %d: %s", day, rec.Code, rec.Body)
+	}
+	return decode[attendanceRecordDTO](t, rec).ID
+}
+
+func TestAttendanceEntryWindowUsesCivilDays(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	year := h.seedYear(t)
+	term := h.seedTerm(t, year.ID)
+	term.State = schoolDomain.TermActive
+	class := h.seedClass(t, term.ID)
+	learner := h.seedUser("Budi")
+	h.store.roster[rosterKey(class.ID, learner)] = &schoolDomain.RosterMember{
+		UserID: learner, Role: "learner", State: "active",
+	}
+	post := "/tenants/acme/school/attendance"
+	body := func(day string) map[string]any {
+		return map[string]any{
+			"classId": class.ID.String(), "learnerUserId": learner.String(),
+			"sessionDate": day, "state": "present",
+		}
+	}
+
+	// The harness clock is 2026-08-10 09:00Z; the default zone is Asia/Jakarta.
+	if rec := h.do(t, http.MethodPost, post, "admin", body("2026-08-03")); rec.Code != http.StatusOK {
+		t.Fatalf("7-day backfill got %d: %s", rec.Code, rec.Body)
+	}
+	rec := h.do(t, http.MethodPost, post, "admin", body("2026-08-02"))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("8-day backfill got %d, want 400: %s", rec.Code, rec.Body)
+	}
+	rec = h.do(t, http.MethodPost, post, "admin", body("2026-08-11"))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("future day got %d, want 400: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAttendanceReadDefaultsToTheBranchCivilDay(t *testing.T) {
+	// 09:00Z is the previous civil day in a UTC-11 branch and the same day in
+	// Asia/Jakarta, so the default date must follow the branch, not the server.
+	h := newHarness(t, nil, nil)
+	h.svc = schoolApp.NewService(memFactory{h.store}, fakeTx{}, fixedClock{now: h.now}, fakeGate{on: true},
+		fakeAttendanceMembership{h.store}, fixedZone{zone: "Pacific/Midway"}, schoolApp.DefaultPolicy(), nil, nil)
+	h.h = NewHandler(h.svc, fakeAccessor{})
+
+	year := h.seedYear(t)
+	term := h.seedTerm(t, year.ID)
+	term.State = schoolDomain.TermActive
+	class := h.seedClass(t, term.ID)
+	branchID := uuid.New()
+	h.store.classes[class.ID].BranchID = &branchID
+	learner := h.seedUser("Budi")
+	h.store.roster[rosterKey(class.ID, learner)] = &schoolDomain.RosterMember{
+		UserID: learner, Role: "learner", State: "active",
+	}
+
+	rec := h.do(t, http.MethodGet, "/tenants/acme/school/classes/"+class.ID.String()+"/attendance", "admin", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("attendance read got %d: %s", rec.Code, rec.Body)
+	}
+	if got := decode[attendanceResponse](t, rec).Date; got != "2026-08-09" {
+		t.Fatalf("default date %q, want the branch civil day 2026-08-09", got)
+	}
+}
+
+func TestAttendanceCorrectionAppendsAuditHistory(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	year := h.seedYear(t)
+	term := h.seedTerm(t, year.ID)
+	term.State = schoolDomain.TermActive
+	class := h.seedClass(t, term.ID)
+	learner := h.seedUser("Budi")
+	h.store.roster[rosterKey(class.ID, learner)] = &schoolDomain.RosterMember{
+		UserID: learner, Role: "learner", State: "active",
+	}
+	attendanceID := h.seedAttendance(t, class, learner, "2026-08-10", "present")
+	correct := "/tenants/acme/school/attendance/" + attendanceID + "/corrections"
+
+	// A short reason is not evidence.
+	rec := h.do(t, http.MethodPost, correct, "admin", map[string]any{"state": "absent", "reason": "fix"})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("short reason got %d, want 400: %s", rec.Code, rec.Body)
+	}
+	if len(h.store.revisions) != 0 {
+		t.Fatalf("rejected correction wrote %d revisions", len(h.store.revisions))
+	}
+
+	rec = h.do(t, http.MethodPost, correct, "admin", map[string]any{
+		"state": "absent", "minutes": 0, "reason": "Parent confirmed a medical absence",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("correction got %d: %s", rec.Code, rec.Body)
+	}
+	if len(h.store.revisions) != 1 {
+		t.Fatalf("revisions = %d, want 1", len(h.store.revisions))
+	}
+	revision := h.store.revisions[0]
+	if revision.PreviousState != "present" || revision.State != "absent" {
+		t.Fatalf("revision snapshot = %#v", revision)
+	}
+
+	// A second correction keeps the first one: the ledger is append-only.
+	rec = h.do(t, http.MethodPost, correct, "admin", map[string]any{
+		"state": "late", "minutes": 15, "reason": "Arrived after the register closed",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second correction got %d: %s", rec.Code, rec.Body)
+	}
+	if len(h.store.revisions) != 2 || h.store.revisions[1].PreviousState != "absent" {
+		t.Fatalf("second revision = %#v", h.store.revisions)
+	}
+
+	rec = h.do(t, http.MethodGet, correct, "admin", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revision read got %d: %s", rec.Code, rec.Body)
+	}
+	history := decode[[]attendanceRevisionDTO](t, rec)
+	if len(history) != 2 || history[1].State != "late" || history[1].Reason == "" {
+		t.Fatalf("revision history = %#v", history)
+	}
+	if history[1].ActorUserID == "" || history[1].OccurredAt == "" {
+		t.Fatalf("revision is missing its actor or time: %#v", history[1])
+	}
+
+	// A learner may not correct attendance.
+	if rec := h.do(t, http.MethodPost, correct, "learner", map[string]any{
+		"state": "present", "reason": "Learner self-service correction",
+	}); rec.Code != http.StatusForbidden {
+		t.Fatalf("learner correction got %d, want 403", rec.Code)
+	}
+}
+
+func TestDelegatedTeacherCorrectionWindow(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	year := h.seedYear(t)
+	term := h.seedTerm(t, year.ID)
+	term.State = schoolDomain.TermActive
+	class := h.seedClass(t, term.ID)
+	teacher := h.seedUser("Ibu Sari")
+	learner := h.seedUser("Budi")
+	h.store.roster[rosterKey(class.ID, teacher)] = &schoolDomain.RosterMember{
+		UserID: teacher, Role: "teacher", State: "active",
+	}
+	h.store.roster[rosterKey(class.ID, learner)] = &schoolDomain.RosterMember{
+		UserID: learner, Role: "learner", State: "active",
+	}
+	inside := h.seedAttendance(t, class, learner, "2026-08-10", "present")
+	// Seeded directly: an entry nine days old is outside the entry window, which
+	// is exactly why a correction (not a new entry) is the supported path.
+	olderID := uuid.New()
+	h.store.attendance[olderID.String()] = &schoolDomain.AttendanceRecord{
+		ID: olderID, ClassID: class.ID, TermID: term.ID, LearnerUserID: learner,
+		LearnerName: "Budi", SessionDate: time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC),
+		State: schoolDomain.AttendancePresent, Source: schoolDomain.SourceManual,
+	}
+	older := olderID.String()
+
+	rec := h.doAs(t, teacher, http.MethodPost,
+		"/tenants/acme/school/attendance/"+inside+"/corrections", "instructor",
+		map[string]any{"state": "late", "minutes": 10, "reason": "Traffic delay confirmed"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("teacher in-window correction got %d: %s", rec.Code, rec.Body)
+	}
+
+	rec = h.doAs(t, teacher, http.MethodPost,
+		"/tenants/acme/school/attendance/"+older+"/corrections", "instructor",
+		map[string]any{"state": "late", "minutes": 10, "reason": "Traffic delay confirmed"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("teacher out-of-window correction got %d, want 403: %s", rec.Code, rec.Body)
+	}
+
+	// An instructor who is not assigned to the class has no attendance scope.
+	stranger := h.seedUser("Pak Joko")
+	rec = h.doAs(t, stranger, http.MethodPost,
+		"/tenants/acme/school/attendance/"+inside+"/corrections", "instructor",
+		map[string]any{"state": "absent", "reason": "Unassigned teacher attempt"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("unassigned teacher correction got %d, want 403: %s", rec.Code, rec.Body)
 	}
 }
 

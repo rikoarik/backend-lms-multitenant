@@ -122,6 +122,14 @@ type fakeBranchRepo struct{ branches []orgDomain.Branch }
 func (f fakeBranchRepo) FindByTenantAndCode(context.Context, uuid.UUID, string) (*orgDomain.Branch, error) {
 	return nil, apperror.New(apperror.CodeNotFound, "branch not found")
 }
+func (f fakeBranchRepo) FindByTenantAndID(_ context.Context, tenantID, id uuid.UUID) (*orgDomain.Branch, error) {
+	for i := range f.branches {
+		if f.branches[i].ID == id && f.branches[i].TenantID == tenantID {
+			return &f.branches[i], nil
+		}
+	}
+	return nil, apperror.New(apperror.CodeNotFound, "branch not found")
+}
 func (f fakeBranchRepo) ListByTenant(context.Context, uuid.UUID) ([]orgDomain.Branch, error) {
 	return f.branches, nil
 }

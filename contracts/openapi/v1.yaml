@@ -3561,6 +3561,79 @@ components:
           enum:
           - learner
           - teacher
+    SchoolAttendanceCorrectionInput:
+      type: object
+      additionalProperties: false
+      description: >-
+        One audited correction of an existing attendance entry. The reason is the
+        evidence attached to the appended revision; it must be 8-500 characters.
+        Omitted `source` keeps the entry's current source.
+      required:
+      - state
+      - reason
+      properties:
+        state:
+          type: string
+          enum: [present, absent, late, excused]
+        source:
+          type: string
+          enum: [manual, live]
+        minutes:
+          type: integer
+          minimum: 0
+          maximum: 1440
+          default: 0
+        reason:
+          type: string
+          minLength: 8
+          maxLength: 500
+    SchoolAttendanceRevision:
+      type: object
+      description: One append-only correction record; earlier revisions are never rewritten.
+      properties:
+        id:
+          type: string
+          format: uuid
+        attendanceId:
+          type: string
+          format: uuid
+        classId:
+          type: string
+          format: uuid
+        learnerUserId:
+          type: string
+          format: uuid
+        sessionDate:
+          type: string
+          format: date
+        previousState:
+          type: string
+          enum: [present, absent, late, excused]
+        previousMinutes:
+          type: integer
+        previousSource:
+          type: string
+          enum: [manual, live]
+        previousReason:
+          type: string
+        state:
+          type: string
+          enum: [present, absent, late, excused]
+        minutes:
+          type: integer
+        source:
+          type: string
+          enum: [manual, live]
+        reason:
+          type: string
+        actorUserId:
+          type: string
+          format: uuid
+        actorName:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
     SchoolAttendanceInput:
       type: object
       additionalProperties: false
@@ -11225,6 +11298,68 @@ paths:
           description: The period is not open for recording or the learner already has an entry for that class and date.
         '503':
           description: Live-source recording, entitlement resolution or membership checks are unavailable.
+  /tenants/{tenantSlug}/school/attendance/{attendanceId}/corrections:
+    parameters:
+    - $ref: '#/components/parameters/TenantSlug'
+    - name: attendanceId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - School
+      operationId: listAttendanceCorrections
+      summary: Append-only correction history of one attendance entry
+      description: Returns the stored revisions oldest first. Access matches attendance recording - tenant owner/administrator or an assigned teacher for the entry's class.
+      x-provisional: true
+      responses:
+        '200':
+          description: Correction revisions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SchoolAttendanceRevision'
+                  correlationId:
+                    type: string
+        '403':
+          $ref: '#/components/responses/Denied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags:
+      - School
+      operationId: correctAttendance
+      summary: Append one audited attendance correction
+      description: Updates the current entry and appends the previous snapshot. The reason is mandatory evidence (8-500 characters). Tenant owner/administrator may correct any day inside the term; an assigned teacher only inside the configured correction window. Corrections never delete or rewrite earlier revisions.
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SchoolAttendanceCorrectionInput'
+      responses:
+        '200':
+          description: The corrected current entry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SchoolAttendanceRecordEnvelope'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /tenants/{tenantSlug}/school/terms/{termId}/report-cards:
     parameters:
     - $ref: '#/components/parameters/TenantSlug'

@@ -45,6 +45,8 @@ func (h *Handler) TenantRoutes(r chi.Router) {
 
 	r.Get("/tenants/{tenantSlug}/school/classes/{classId}/attendance", h.Attendance)
 	r.Post("/tenants/{tenantSlug}/school/attendance", h.RecordAttendance)
+	r.Get("/tenants/{tenantSlug}/school/attendance/{attendanceId}/corrections", h.AttendanceCorrections)
+	r.Post("/tenants/{tenantSlug}/school/attendance/{attendanceId}/corrections", h.CorrectAttendance)
 
 	r.Get("/tenants/{tenantSlug}/school/terms/{termId}/report-cards", h.ReportCards)
 	r.Post("/tenants/{tenantSlug}/school/terms/{termId}/report-cards/{learnerId}/publish", h.PublishReportCard)
@@ -715,10 +717,99 @@ func (h *Handler) RecordAttendance(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type attendanceRevisionDTO struct {
+	ID              string `json:"id"`
+	AttendanceID    string `json:"attendanceId"`
+	ClassID         string `json:"classId"`
+	LearnerUserID   string `json:"learnerUserId"`
+	SessionDate     string `json:"sessionDate"`
+	PreviousState   string `json:"previousState"`
+	PreviousMinutes int    `json:"previousMinutes"`
+	PreviousSource  string `json:"previousSource"`
+	PreviousReason  string `json:"previousReason"`
+	State           string `json:"state"`
+	Minutes         int    `json:"minutes"`
+	Source          string `json:"source"`
+	Reason          string `json:"reason"`
+	ActorUserID     string `json:"actorUserId"`
+	ActorName       string `json:"actorName"`
+	OccurredAt      string `json:"occurredAt"`
+}
+
+func toAttendanceRevisionDTO(rev schoolDomain.AttendanceRevision) attendanceRevisionDTO {
+	return attendanceRevisionDTO{
+		ID: rev.ID.String(), AttendanceID: rev.AttendanceID.String(), ClassID: rev.ClassID.String(),
+		LearnerUserID: rev.LearnerUserID.String(), SessionDate: dateString(rev.SessionDate),
+		PreviousState: rev.PreviousState, PreviousMinutes: rev.PreviousMinutes,
+		PreviousSource: rev.PreviousSource, PreviousReason: rev.PreviousReason,
+		State: rev.State, Minutes: rev.Minutes, Source: rev.Source, Reason: rev.Reason,
+		ActorUserID: rev.ActorUserID.String(), ActorName: rev.ActorName,
+		OccurredAt: rev.OccurredAt.UTC().Format(time.RFC3339),
+	}
+}
+
+// AttendanceCorrections lists the append-only history of one entry.
+func (h *Handler) AttendanceCorrections(w http.ResponseWriter, r *http.Request) {
+	access, actor, ok := h.requireAccess(w, r)
+	if !ok {
+		return
+	}
+	attendanceID, ok := parseUUID(w, r, chi.URLParam(r, "attendanceId"), "attendanceId")
+	if !ok {
+		return
+	}
+	revisions, err := h.svc.AttendanceRevisions(r.Context(), actor, access, attendanceID)
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	out := make([]attendanceRevisionDTO, 0, len(revisions))
+	for _, rev := range revisions {
+		out = append(out, toAttendanceRevisionDTO(rev))
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, out)
+}
+
+type correctionInput struct {
+	State   string `json:"state"`
+	Source  string `json:"source"`
+	Minutes int    `json:"minutes"`
+	Reason  string `json:"reason"`
+}
+
+// CorrectAttendance appends one audited correction to an existing entry.
+func (h *Handler) CorrectAttendance(w http.ResponseWriter, r *http.Request) {
+	access, actor, ok := h.requireAccess(w, r)
+	if !ok {
+		return
+	}
+	attendanceID, ok := parseUUID(w, r, chi.URLParam(r, "attendanceId"), "attendanceId")
+	if !ok {
+		return
+	}
+	var in correctionInput
+	if err := httpapi.DecodeJSON(w, r, &in); err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	rec, err := h.svc.CorrectAttendance(r.Context(), actor, access, attendanceID, schoolApp.CorrectionInput{
+		State: strings.TrimSpace(in.State), Source: strings.TrimSpace(in.Source),
+		Minutes: in.Minutes, Reason: in.Reason,
+	})
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, attendanceRecordDTO{
+		ID: rec.ID.String(), ClassID: rec.ClassID.String(), LearnerUserID: rec.LearnerUserID.String(),
+		SessionDate: dateString(rec.SessionDate), State: rec.State, Source: rec.Source,
+		Minutes: rec.Minutes, CorrectionReason: rec.CorrectionReason,
+	})
+}
+
 // ---------------------------------------------------------------------------
 // Report cards
 // ---------------------------------------------------------------------------
-
 type reportSubjectDTO struct {
 	Subject      string  `json:"subject"`
 	CourseID     *string `json:"courseId,omitempty"`

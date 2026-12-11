@@ -171,6 +171,27 @@ type AttendanceSummary struct {
 	Total   int
 }
 
+// AttendanceRevision is one append-only correction record. The previous
+// snapshot is kept so a report card can explain what changed and who changed it.
+type AttendanceRevision struct {
+	ID              uuid.UUID
+	AttendanceID    uuid.UUID
+	ClassID         uuid.UUID
+	LearnerUserID   uuid.UUID
+	SessionDate     time.Time
+	PreviousState   string
+	PreviousMinutes int
+	PreviousSource  string
+	PreviousReason  string
+	State           string
+	Minutes         int
+	Source          string
+	Reason          string
+	ActorUserID     uuid.UUID
+	ActorName       string
+	OccurredAt      time.Time
+}
+
 // ReportSubject is one computed subject line.
 type ReportSubject struct {
 	Subject      string  `json:"subject"`
@@ -436,6 +457,21 @@ func ValidateAttendance(state, source string, minutes int, correctionReason stri
 		return errValidation("attendance minutes must be between 0 and 1440")
 	}
 	if utf8.RuneCountInString(strings.TrimSpace(correctionReason)) > 500 {
+		return errValidation("correction reason must be 500 characters or fewer")
+	}
+	return nil
+}
+
+// ValidateCorrection validates one attendance correction. The reason is the
+// audit evidence for the change, so it must be substantive, not a placeholder.
+func ValidateCorrection(state, source string, minutes int, reason string) error {
+	if err := ValidateAttendance(state, source, minutes, ""); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(reason)) < 8 {
+		return errValidation("correction reason must be at least 8 characters")
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(reason)) > 500 {
 		return errValidation("correction reason must be 500 characters or fewer")
 	}
 	return nil

@@ -22,14 +22,23 @@ type Service struct {
 	clock    Clock
 	gate     ModuleGate
 	members  AttendanceMembership
+	zones    BranchZone
+	policy   Policy
 	live     LiveSessionPort
 	invoices InvoicePort
 }
 
 // NewService wires the school service. live and invoices are optional; when an
 // adapter is absent the dependent endpoints fail closed with CodeUnavailable.
-func NewService(repos RepoFactory, tx Transactor, clock Clock, gate ModuleGate, members AttendanceMembership, live LiveSessionPort, invoices InvoicePort) *Service {
-	return &Service{repos: repos, tx: tx, clock: clock, gate: gate, members: members, live: live, invoices: invoices}
+func NewService(
+	repos RepoFactory, tx Transactor, clock Clock, gate ModuleGate,
+	members AttendanceMembership, zones BranchZone, policy Policy,
+	live LiveSessionPort, invoices InvoicePort,
+) *Service {
+	return &Service{
+		repos: repos, tx: tx, clock: clock, gate: gate,
+		members: members, zones: zones, policy: policy, live: live, invoices: invoices,
+	}
 }
 
 func (s *Service) now() time.Time {
@@ -450,16 +459,21 @@ func (s *Service) Attendance(
 	if err := s.ensureSchool(ctx, actor, access); err != nil {
 		return AttendanceView{}, err
 	}
-	if day.IsZero() {
-		day = s.now()
+	supplied := !day.IsZero()
+	if supplied {
+		day = dateOnly(day)
 	}
-	day = dateOnly(day)
 	var out AttendanceView
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
 		class, err := repos.Classes().Get(ctx, access.TenantID, classID)
 		if err != nil {
 			return err
+		}
+		if !supplied {
+			// "Today" is a civil day in the class's branch zone (decision S1),
+			// not the server's UTC date.
+			day = civilDay(s.now(), s.classZone(ctx, exec, class))
 		}
 		if err := s.authorizeTeacherAttendance(ctx, exec, actor, access, class, repos); err != nil {
 			return err
@@ -548,7 +562,7 @@ func (s *Service) RecordAttendance(ctx context.Context, actor authn.Actor, acces
 	if in.SessionDate.IsZero() {
 		return nil, apperror.New(apperror.CodeValidation, "sessionDate is required")
 	}
-	day := dateOnly(in.SessionDate)
+	requested := dateOnly(in.SessionDate)
 	var out *domain.AttendanceRecord
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
@@ -571,7 +585,11 @@ func (s *Service) RecordAttendance(ctx context.Context, actor authn.Actor, acces
 		if year.State != domain.YearOpen || term.State != domain.TermActive {
 			return apperror.New(apperror.CodeConflict, "attendance requires an open academic year and an active term")
 		}
-		if day.Before(dateOnly(term.StartsAt)) || day.After(dateOnly(term.EndsAt)) {
+		loc := s.classZone(ctx, exec, class)
+		if err := checkEntryWindow(requested, civilDay(s.now(), loc), s.policy); err != nil {
+			return err
+		}
+		if requested.Before(dateOnly(term.StartsAt)) || requested.After(dateOnly(term.EndsAt)) {
 			return apperror.New(apperror.CodeValidation, "sessionDate must fall inside the term")
 		}
 		if s.members == nil {
@@ -592,13 +610,147 @@ func (s *Service) RecordAttendance(ctx context.Context, actor authn.Actor, acces
 		}
 		record := &domain.AttendanceRecord{
 			ID: uuid.New(), ClassID: class.ID, TermID: term.ID, LearnerUserID: in.LearnerUserID,
-			SessionDate: day, State: in.State, Source: in.Source, Minutes: in.Minutes,
+			SessionDate: requested, State: in.State, Source: in.Source, Minutes: in.Minutes,
 			CorrectionReason: strings.TrimSpace(in.CorrectionReason),
 		}
 		if err := repos.Attendance().Insert(ctx, access.TenantID, record, actor.UserID, s.now()); err != nil {
 			return err
 		}
 		out = record
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// checkEntryWindow enforces the civil-day entry window (decision S2): no future
+// days, and no day older than the configured backfill.
+func checkEntryWindow(requested, today time.Time, policy Policy) error {
+	backfill := policy.BackfillDays
+	if backfill < 0 {
+		backfill = 0
+	}
+	if requested.After(today) {
+		return apperror.New(apperror.CodeValidation, "sessionDate cannot be in the future")
+	}
+	if requested.Before(today.AddDate(0, 0, -backfill)) {
+		return apperror.New(
+			apperror.CodeValidation,
+			"sessionDate is older than the allowed backfill window; record a correction instead")
+	}
+	return nil
+}
+
+// CorrectAttendance appends an audited revision and updates the current entry.
+// An assigned teacher may correct within the configured window; owners and
+// admins may correct any day inside the term (decision S3).
+func (s *Service) CorrectAttendance(
+	ctx context.Context, actor authn.Actor, access WorkspaceAccess, attendanceID uuid.UUID, in CorrectionInput,
+) (*domain.AttendanceRecord, error) {
+	if !canAccessAttendance(access) {
+		return nil, apperror.New(apperror.CodeDenied, "school attendance requires an assigned teacher for this class")
+	}
+	if err := s.ensureSchool(ctx, actor, access); err != nil {
+		return nil, err
+	}
+	reason := strings.TrimSpace(in.Reason)
+	var out *domain.AttendanceRecord
+	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
+		repos := s.repos.For(exec)
+		current, err := repos.Attendance().Get(ctx, access.TenantID, attendanceID)
+		if err != nil {
+			return err
+		}
+		source := strings.TrimSpace(in.Source)
+		if source == "" {
+			source = current.Source
+		}
+		if err := domain.ValidateCorrection(in.State, source, in.Minutes, reason); err != nil {
+			return validation(err)
+		}
+		class, err := repos.Classes().Get(ctx, access.TenantID, current.ClassID)
+		if err != nil {
+			return err
+		}
+		term, err := repos.Terms().Get(ctx, access.TenantID, class.TermID)
+		if err != nil {
+			return err
+		}
+		if current.SessionDate.Before(dateOnly(term.StartsAt)) || current.SessionDate.After(dateOnly(term.EndsAt)) {
+			return apperror.New(apperror.CodeConflict, "the entry is outside its term and cannot be corrected")
+		}
+		if err := s.authorizeTeacherAttendance(ctx, exec, actor, access, class, repos); err != nil {
+			return err
+		}
+		if !isAttendanceAdmin(access) {
+			loc := s.classZone(ctx, exec, class)
+			window := s.policy.CorrectionDays
+			if window < 0 {
+				window = 0
+			}
+			oldest := civilDay(s.now(), loc).AddDate(0, 0, -window)
+			if current.SessionDate.Before(oldest) {
+				return apperror.New(
+					apperror.CodeDenied,
+					"a delegated teacher can correct only entries inside the correction window")
+			}
+		}
+		updated := *current
+		updated.State = in.State
+		updated.Minutes = in.Minutes
+		updated.Source = source
+		updated.CorrectionReason = reason
+		revision := &domain.AttendanceRevision{
+			ID: uuid.New(), AttendanceID: current.ID, ClassID: current.ClassID,
+			LearnerUserID: current.LearnerUserID, SessionDate: current.SessionDate,
+			PreviousState: current.State, PreviousMinutes: current.Minutes,
+			PreviousSource: current.Source, PreviousReason: current.CorrectionReason,
+			State: updated.State, Minutes: updated.Minutes, Source: updated.Source,
+			Reason: reason, ActorUserID: actor.UserID, OccurredAt: s.now(),
+		}
+		if err := repos.Attendance().Correct(ctx, access.TenantID, &updated, revision, s.now()); err != nil {
+			return err
+		}
+		out = &updated
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// AttendanceRevisions lists the append-only correction history of one entry.
+func (s *Service) AttendanceRevisions(
+	ctx context.Context, actor authn.Actor, access WorkspaceAccess, attendanceID uuid.UUID,
+) ([]domain.AttendanceRevision, error) {
+	if !canAccessAttendance(access) {
+		return nil, apperror.New(apperror.CodeDenied, "school attendance requires an assigned teacher for this class")
+	}
+	if err := s.ensureSchool(ctx, actor, access); err != nil {
+		return nil, err
+	}
+	var out []domain.AttendanceRevision
+	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
+		repos := s.repos.For(exec)
+		current, err := repos.Attendance().Get(ctx, access.TenantID, attendanceID)
+		if err != nil {
+			return err
+		}
+		class, err := repos.Classes().Get(ctx, access.TenantID, current.ClassID)
+		if err != nil {
+			return err
+		}
+		if err := s.authorizeTeacherAttendance(ctx, exec, actor, access, class, repos); err != nil {
+			return err
+		}
+		revisions, err := repos.Attendance().Revisions(ctx, access.TenantID, attendanceID)
+		if err != nil {
+			return err
+		}
+		out = revisions
 		return nil
 	})
 	if err != nil {
@@ -1120,4 +1272,38 @@ func (s *Service) ScheduleLive(ctx context.Context, actor authn.Actor, access Wo
 func dateOnly(t time.Time) time.Time {
 	y, m, d := t.UTC().Date()
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// civilDay is the calendar day of an instant in a location, stored as UTC
+// midnight because school columns are `date` (decision S1). An unknown or empty
+// zone is a configuration error, never a silent tenant-wide assumption.
+func civilDay(t time.Time, loc *time.Location) time.Time {
+	y, m, d := t.In(loc).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// classZone resolves the civil-day zone for a class from its branch (S1). A
+// class without a branch, or a branch without a usable zone, uses the policy
+// default rather than the server's local zone.
+func (s *Service) classZone(ctx context.Context, exec db.Executor, class *domain.Class) *time.Location {
+	fallback := s.policy.DefaultZone
+	if fallback == "" {
+		fallback = DefaultPolicy().DefaultZone
+	}
+	fallbackLoc, err := time.LoadLocation(fallback)
+	if err != nil {
+		fallbackLoc = time.UTC
+	}
+	if s.zones == nil || class == nil || class.BranchID == nil {
+		return fallbackLoc
+	}
+	zone, err := s.zones.BranchTimeZone(ctx, exec, class.TenantID, *class.BranchID)
+	if err != nil || strings.TrimSpace(zone) == "" {
+		return fallbackLoc
+	}
+	loc, err := time.LoadLocation(strings.TrimSpace(zone))
+	if err != nil {
+		return fallbackLoc
+	}
+	return loc
 }

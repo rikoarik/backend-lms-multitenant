@@ -49,6 +49,8 @@ type WhiteLabelRepo interface {
 
 type BranchRepo interface {
 	FindByTenantAndCode(ctx context.Context, tenantID uuid.UUID, code string) (*orgDomain.Branch, error)
+	// FindByTenantAndID resolves one branch inside the tenant, never across it.
+	FindByTenantAndID(ctx context.Context, tenantID, id uuid.UUID) (*orgDomain.Branch, error)
 	ListByTenant(ctx context.Context, tenantID uuid.UUID) ([]orgDomain.Branch, error)
 	Create(ctx context.Context, b *orgDomain.Branch) error
 }

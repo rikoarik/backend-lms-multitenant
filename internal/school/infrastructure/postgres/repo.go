@@ -650,6 +650,82 @@ func (r *AttendanceRepo) Insert(ctx context.Context, tenantID uuid.UUID, a *scho
 	return nil
 }
 
+func (r *AttendanceRepo) Get(ctx context.Context, tenantID, id uuid.UUID) (*schoolDomain.AttendanceRecord, error) {
+	var a schoolDomain.AttendanceRecord
+	err := r.exec.QueryRow(ctx, `SELECT a.id, a.class_id, a.term_id, a.learner_user_id,
+		  COALESCE(NULLIF(u.display_name, ''), u.email::text, ''),
+		  a.session_date, a.state, a.source, a.minutes, a.correction_reason
+		FROM school_attendance a
+		LEFT JOIN users u ON u.id = a.learner_user_id
+		WHERE a.tenant_id = $1 AND a.id = $2`, tenantID, id).
+		Scan(&a.ID, &a.ClassID, &a.TermID, &a.LearnerUserID, &a.LearnerName,
+			&a.SessionDate, &a.State, &a.Source, &a.Minutes, &a.CorrectionReason)
+	if err != nil {
+		return nil, db.MapError(err, "attendance not found")
+	}
+	return &a, nil
+}
+
+// Correct updates the current entry and appends the previous snapshot to the
+// append-only ledger. Both statements share the caller's transaction, so a
+// failed revision insert rolls the update back.
+func (r *AttendanceRepo) Correct(
+	ctx context.Context, tenantID uuid.UUID, a *schoolDomain.AttendanceRecord,
+	rev *schoolDomain.AttendanceRevision, at time.Time,
+) error {
+	tag, err := r.exec.Exec(ctx, `UPDATE school_attendance
+		SET state = $3, source = $4, minutes = $5, correction_reason = $6, updated_at = $7
+		WHERE tenant_id = $1 AND id = $2`,
+		tenantID, a.ID, a.State, a.Source, a.Minutes, a.CorrectionReason, at)
+	if err != nil {
+		return db.MapError(err, "failed to correct attendance")
+	}
+	if tag.RowsAffected() == 0 {
+		return apperror.New(apperror.CodeNotFound, "attendance not found")
+	}
+	_, err = r.exec.Exec(ctx, `INSERT INTO school_attendance_revisions
+		(id, tenant_id, attendance_id, class_id, learner_user_id, session_date,
+		 previous_state, previous_minutes, previous_source, previous_reason,
+		 state, minutes, source, reason, actor_user_id, occurred_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+		rev.ID, tenantID, rev.AttendanceID, rev.ClassID, rev.LearnerUserID, rev.SessionDate,
+		rev.PreviousState, rev.PreviousMinutes, rev.PreviousSource, rev.PreviousReason,
+		rev.State, rev.Minutes, rev.Source, rev.Reason, rev.ActorUserID, rev.OccurredAt)
+	if err != nil {
+		return db.MapError(err, "failed to record the attendance revision")
+	}
+	return nil
+}
+
+func (r *AttendanceRepo) Revisions(
+	ctx context.Context, tenantID, attendanceID uuid.UUID,
+) ([]schoolDomain.AttendanceRevision, error) {
+	rows, err := r.exec.Query(ctx, `SELECT rev.id, rev.attendance_id, rev.class_id, rev.learner_user_id,
+		  rev.session_date, rev.previous_state, rev.previous_minutes, rev.previous_source,
+		  rev.previous_reason, rev.state, rev.minutes, rev.source, rev.reason,
+		  rev.actor_user_id, COALESCE(NULLIF(u.display_name, ''), u.email::text, ''), rev.occurred_at
+		FROM school_attendance_revisions rev
+		LEFT JOIN users u ON u.id = rev.actor_user_id
+		WHERE rev.tenant_id = $1 AND rev.attendance_id = $2
+		ORDER BY rev.occurred_at, rev.id`, tenantID, attendanceID)
+	if err != nil {
+		return nil, db.MapError(err, "attendance revisions not found")
+	}
+	defer rows.Close()
+	out := make([]schoolDomain.AttendanceRevision, 0)
+	for rows.Next() {
+		var rev schoolDomain.AttendanceRevision
+		if err := rows.Scan(&rev.ID, &rev.AttendanceID, &rev.ClassID, &rev.LearnerUserID,
+			&rev.SessionDate, &rev.PreviousState, &rev.PreviousMinutes, &rev.PreviousSource,
+			&rev.PreviousReason, &rev.State, &rev.Minutes, &rev.Source, &rev.Reason,
+			&rev.ActorUserID, &rev.ActorName, &rev.OccurredAt); err != nil {
+			return nil, db.MapError(err, "attendance revision row")
+		}
+		out = append(out, rev)
+	}
+	return out, db.MapError(rows.Err(), "attendance revisions")
+}
+
 func (r *AttendanceRepo) Summary(ctx context.Context, tenantID, termID, learnerID uuid.UUID) (schoolDomain.AttendanceSummary, error) {
 	var s schoolDomain.AttendanceSummary
 	err := r.exec.QueryRow(ctx, `SELECT

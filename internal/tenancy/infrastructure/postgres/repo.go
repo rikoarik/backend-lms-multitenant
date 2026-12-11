@@ -276,6 +276,13 @@ func (r *BranchRepo) FindByTenantAndCode(ctx context.Context, tenantID uuid.UUID
 	return scanBranch(r.exec.QueryRow(ctx, `SELECT `+branchCols+` FROM branches WHERE tenant_id=$1 AND code=$2`, tenantID, code))
 }
 
+func (r *BranchRepo) FindByTenantAndID(
+	ctx context.Context, tenantID, id uuid.UUID,
+) (*orgDomain.Branch, error) {
+	return scanBranch(r.exec.QueryRow(ctx,
+		`SELECT `+branchCols+` FROM branches WHERE tenant_id=$1 AND id=$2`, tenantID, id))
+}
+
 func (r *BranchRepo) ListByTenant(ctx context.Context, tenantID uuid.UUID) ([]orgDomain.Branch, error) {
 	rows, err := r.exec.Query(ctx, `SELECT `+branchCols+` FROM branches WHERE tenant_id=$1 ORDER BY code`, tenantID)
 	if err != nil {

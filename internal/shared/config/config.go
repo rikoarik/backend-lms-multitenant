@@ -39,6 +39,12 @@ type Config struct {
 	// WorkerHealthAddr is the daemon liveness listener for apps/worker, e.g.
 	// ":8090" on Vercel Daemons. Empty disables it for local runs and tests.
 	WorkerHealthAddr string
+	// SchoolAttendanceBackfillDays is how many civil days before today may
+	// receive a new attendance entry (decision S2). Defaults to 7.
+	SchoolAttendanceBackfillDays int
+	// SchoolAttendanceCorrectionDays bounds a delegated teacher's correction
+	// window (decision S3). Defaults to 7.
+	SchoolAttendanceCorrectionDays int
 }
 
 // Load reads and validates configuration. Local .env loading is done by the
@@ -77,6 +83,14 @@ func Load() (Config, error) {
 		IdentityDeliveryEndpoint: strings.TrimSpace(os.Getenv("LMS_IDENTITY_DELIVERY_ENDPOINT")),
 		IdentityDeliveryAPIKey:   strings.TrimSpace(os.Getenv("LMS_IDENTITY_DELIVERY_API_KEY")),
 		WorkerHealthAddr:         strings.TrimSpace(os.Getenv("LMS_WORKER_HEALTH_ADDR")),
+	}
+	cfg.SchoolAttendanceBackfillDays = envInt("LMS_SCHOOL_ATTENDANCE_BACKFILL_DAYS", 7)
+	cfg.SchoolAttendanceCorrectionDays = envInt("LMS_SCHOOL_ATTENDANCE_CORRECTION_DAYS", 7)
+	if cfg.SchoolAttendanceBackfillDays < 0 || cfg.SchoolAttendanceBackfillDays > 366 {
+		return Config{}, fmt.Errorf("LMS_SCHOOL_ATTENDANCE_BACKFILL_DAYS must be between 0 and 366")
+	}
+	if cfg.SchoolAttendanceCorrectionDays < 0 || cfg.SchoolAttendanceCorrectionDays > 366 {
+		return Config{}, fmt.Errorf("LMS_SCHOOL_ATTENDANCE_CORRECTION_DAYS must be between 0 and 366")
 	}
 	if cfg.DBMaxConns < 1 || cfg.DBMaxConns > maxDBMaxConns {
 		return Config{}, fmt.Errorf("LMS_DB_MAX_CONNS must be between 1 and %d, got %d", maxDBMaxConns, cfg.DBMaxConns)

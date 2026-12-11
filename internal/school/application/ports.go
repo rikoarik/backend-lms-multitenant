@@ -47,6 +47,30 @@ type AttendanceMembership interface {
 	LockActiveMember(ctx context.Context, exec db.Executor, tenantID, userID uuid.UUID) (bool, error)
 }
 
+// BranchZone resolves the civil-day time zone of a branch (decision S1). It runs
+// inside the caller's tenant-scoped transaction so the branch read is bounded by
+// the same verified tenant. A nil, unknown or empty zone falls back to the
+// policy default in the service.
+type BranchZone interface {
+	BranchTimeZone(ctx context.Context, exec db.Executor, tenantID, branchID uuid.UUID) (string, error)
+}
+
+// Policy carries the attendance windows (decision S2) as configuration, not as
+// magic day counts in the rules.
+type Policy struct {
+	// BackfillDays is how many civil days before today may receive a new entry.
+	BackfillDays int
+	// CorrectionDays bounds a delegated teacher's correction window.
+	CorrectionDays int
+	// DefaultZone is used when a class has no branch or the branch has no zone.
+	DefaultZone string
+}
+
+// DefaultPolicy is the provisional window policy for this build (decisions S2/S3).
+func DefaultPolicy() Policy {
+	return Policy{BackfillDays: 7, CorrectionDays: 7, DefaultZone: "Asia/Jakarta"}
+}
+
 // RepoFactory binds repositories to a scoped executor.
 type RepoFactory interface {
 	For(exec db.Executor) Repos
@@ -128,7 +152,15 @@ type RosterRepo interface {
 // AttendanceRepo persists explicit attendance entries.
 type AttendanceRepo interface {
 	List(ctx context.Context, tenantID, classID uuid.UUID, from, to time.Time) ([]domain.AttendanceRecord, error)
+	Get(ctx context.Context, tenantID, id uuid.UUID) (*domain.AttendanceRecord, error)
 	Insert(ctx context.Context, tenantID uuid.UUID, a *domain.AttendanceRecord, actorID uuid.UUID, at time.Time) error
+	// Correct updates the current row and appends one revision in the same
+	// transaction. It never deletes or rewrites history.
+	Correct(
+		ctx context.Context, tenantID uuid.UUID, a *domain.AttendanceRecord,
+		r *domain.AttendanceRevision, at time.Time,
+	) error
+	Revisions(ctx context.Context, tenantID, attendanceID uuid.UUID) ([]domain.AttendanceRevision, error)
 	Summary(ctx context.Context, tenantID, termID, learnerID uuid.UUID) (domain.AttendanceSummary, error)
 }
 
@@ -291,6 +323,14 @@ type AttendanceInput struct {
 	Source           string
 	Minutes          int
 	CorrectionReason string
+}
+
+// CorrectionInput corrects an existing entry; reason is mandatory evidence.
+type CorrectionInput struct {
+	State   string
+	Source  string
+	Minutes int
+	Reason  string
 }
 
 // ReportCardsView is the SC-04 read model.
