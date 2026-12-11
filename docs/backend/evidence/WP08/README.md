@@ -8,6 +8,8 @@ worker. Vendor SFU/RTC, recording storage and CDN playback remain deferred to
 G1 (ADR-003/ADR-005). G0–G5 remain unapproved. Every endpoint is
 `x-provisional: true`.
 
+The simulator run above is historical. See [T4.2 lobby consent](lobby-consent-checkpoint.md) for the current Go-backed lobby and its offering enrollment boundary, and [T4.3 attendance review](attendance-review-checkpoint.md) for the owner/admin read-only flow. Runtime media remains unavailable.
+
 ## Scope verified
 
 - Session lifecycle `scheduled | live | closed | canceled` is derived

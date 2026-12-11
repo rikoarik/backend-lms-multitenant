@@ -1,11 +1,10 @@
 # WP01 Evidence — Identity / Tenancy / Organization (+ live FE connection)
 
-Status: verified for the WP01 scope; does NOT approve G0–G5, vendors, pricing or compliance.
+Status: implemented and partially verified. See the [identity delivery and onboarding checkpoint](identity-delivery-in-progress.md), [invitation flow checkpoint](invitation-flow-checkpoint.md), and [live workspace switch evidence](../WP04/free-course-journey-checkpoint.md) for what passed and what remains `NOT_RUN`. G0–G5 remain unapproved.
 
-Verified: 2026-12-05 (native PostgreSQL 18.6 at `/tmp:5432`; Docker unavailable,
-user-authorized). G0–G5 remain unapproved; every endpoint is `x-provisional: true`.
+The following 2026-12-05 evidence used native PostgreSQL 18.6 at `/tmp:5432` under local test authorization. It describes the earlier provisional API, not the current verification-gated flow.
 
-## What WP01 now delivers
+## What the 2026-12-05 run covered
 
 - Real bearer-token sessions: `POST /auth/register`, `POST /auth/sign-in` (+ `/auth/login`
   alias), `GET /auth/me`, `POST /auth/sign-out`, `PATCH /account/workspace`.
@@ -97,17 +96,22 @@ ADR-002 remains the original port-mapping record; **ADR-003** records the revisi
 provisional runtime decisions (bearer token, TTLs, mode matrix, invitation/reset token
 dev-only delivery, truthful empty modules/notifications, platform-scoped provisioning).
 
-## Honest limits
+## Current invitation and email verification limits
 
-- All operations are provisional; G1 has not reviewed them.
-- No email provider: invitation/reset tokens are returned only in non-production.
-- `modules: []` and `unreadNotifications: 0` are truthful placeholders for WP02 and the
-  notifications work package, not an entitlement model.
-- Branding, profile preferences, MFA enrollment and account export/deletion are not
-  implemented; the live adapter fails closed for them.
-- No production, security-compliance or deployment claim.
+Go implements verification and recovery through a configured HTTPS delivery gateway.
+The public endpoints return generic acknowledgments, not delivery confirmation, and
+API startup disables development-token responses. The [current checkpoint](identity-delivery-in-progress.md)
+records the missing database, gateway and inbox evidence. Newly registered accounts
+still need to verify their email before using the verified-account invitation paths.
 
-## Web integration regression (2026-12-07)
+Invitation email delivery is separate and is not connected. Bulk import records
+invitations without sending email or returning tokens. Single-invitation creation
+currently returns a raw token without an environment check. Acceptance by raw token
+is a separate path and is not evidence of mailbox verification or invitation delivery.
+Real PostgreSQL/RLS and end-to-end testing of the current invitation flow remain pending.
+No vendor has been selected and no release gate has been approved.
+
+## Historical web integration regression (2026-12-07)
 
 Chromium exercised a local Next.js live runtime against the Go API and an isolated
 PostgreSQL database. The test verifies that an anonymous user can reach the login
@@ -125,21 +129,19 @@ module list. The live Manage and Teach home routes open the existing course
 catalogue, and the live Learn home route opens My Learning. Provider-backed MFA
 and password-reset delivery remain outside this verification.
 
-To rerun, use a disposable PostgreSQL database with the repository migrations,
-the Go API in development mode, and a web server with `tools/select-runtime.mjs`
-set to `live`. Set `LMS_PLATFORM_ADMIN_EMAILS` on the API to the fixture admin's
-email. With separate API and web origins, configure `LMS_CORS_ORIGINS` on the API
-and `NEXT_PUBLIC_LMS_API_URL` on the web build. Set `PW_BASE_URL`,
-`PW_API_BASE_URL` (including `/api/v1`), `PW_PLATFORM_ADMIN_EMAIL` and
-`PW_PLATFORM_ADMIN_PASSWORD`. Run the Playwright suite from `apps/web`.
+The current ON-02 browser spec separates intercepted UI coverage from real Go
+provisioning. The real case needs a verified test owner, unlike the historical
+fixture. Use the [current checkpoint](identity-delivery-in-progress.md) for
+rerun prerequisites. The older `wp01-e2e.sh` expects both unverified-owner
+provisioning and a reset `devToken`; it is not a valid current test.
 
-```sh
-npx playwright test -c playwright.live.config.ts
-```
+## Invitation UI slice (2026-12-08)
 
-The `ON-02` browser regression creates a workspace through the live setup wizard.
-It covers sign-in, the signed-in owner's read-only email, a reserved slug, a
-valid slug, and a successful Go response with the workspace and first branch.
-The new workspace is then visible in the account list. Billing terms and the
-demo activation checklist are outside this flow. The Go API contract and the
-database schema are unchanged.
+The owner can now invite a member from the live Members screen, the pending
+invitation appears as an `invited` roster row for owner/admin, and the invited
+account can verify its address, accept from the workspace list and open the new
+workspace without signing in again. Two real-service Playwright tests cover both
+legs against Go, disposable PostgreSQL and the local HTTPS inbox sink. External
+mail delivery, branch-scoped invitations and a dedicated RLS negative test for
+the roster read remain `NOT_RUN`. See
+[invitation-flow-checkpoint.md](invitation-flow-checkpoint.md).

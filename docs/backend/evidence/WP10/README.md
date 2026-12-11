@@ -158,8 +158,7 @@ PostgreSQL and `v0.0.11-wp10-wp11-provisional`:
    denied (`403`).
 3. Class with two subjects, roster add, teacher roster write denied (`403`),
    roster read.
-4. Teacher records attendance (`200`), summary shows one present, learner write
-   denied (`403`).
+4. Historical result: teacher records attendance (`200`), summary shows one present, learner write denied (`403`). The current script expects teacher `403` and owner `200` for first entry; see the [manual attendance checkpoint](manual-attendance-checkpoint.md).
 5. Learner cannot read the register (`403`); owner reads one computed card,
    unpublished (`null`); learner cannot publish (`403`); owner publishes (`200`,
    `published`, revision 1); republish (`200`, revision 2).

@@ -78,7 +78,7 @@ echo
 echo "== learning entitlement (reused module key) =="
 req PUT /platform/modules/learning "$TOKEN_ADMIN" '{"name":"Learning","category":"learning","description":"Courses and content","core":true,"status":"enabled","dependencies":[]}'
 if [ "$STATUS" = "200" ] || [ "$STATUS" = "409" ]; then ok "ensure learning module ($STATUS)"; else bad "ensure learning module (expected 200/409, got $STATUS)"; fi
-EFFECTIVE="$(date -u -v+1d +%Y-%m-%dT%H:%M:%SZ)"
+EFFECTIVE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 req POST /platform/plans "$TOKEN_ADMIN" "{\"planKey\":\"wp07-plan-$SUF\",\"planName\":\"Commerce Plan\",\"currency\":\"IDR\",\"priceMonthMinor\":15000000,\"trialDays\":14,\"effectiveAt\":\"$EFFECTIVE\",\"modules\":[\"learning\"],\"limits\":[{\"key\":\"storage_gb\",\"label\":\"Storage\",\"value\":5,\"unit\":\"gb\"}]}"
 check_status "create draft plan" 201 "$STATUS"
 PLAN_ID="$(printf '%s' "$BODY" | jq -r '.data.plan.id // empty')"
@@ -132,20 +132,27 @@ check_status "empty cart" 200 "$STATUS"
 req POST "/tenants/$SLUG/commerce/cart/items" "$TOKEN_LEARNER" "{\"productId\":\"$PRODUCT_ID\",\"quantity\":1}"
 check_status "add to cart" 201 "$STATUS"
 check_eq "cart subtotal" "250000" "$(printf '%s' "$BODY" | jq -r '.data.cart.subtotalMinor // empty')"
+STALE_REV="$(printf '%s' "$BODY" | jq -r '.data.cart.revision // empty')"
+[ -n "$STALE_REV" ] && ok "cart revision issued" || bad "cart revision missing"
 # A second add of the same product sets the quantity, not doubles it.
 req POST "/tenants/$SLUG/commerce/cart/items" "$TOKEN_LEARNER" "{\"productId\":\"$PRODUCT_ID\",\"quantity\":2}"
 check_status "re-add sets quantity" 201 "$STATUS"
 check_eq "cart items stay unique" "1" "$(printf '%s' "$BODY" | jq -r '.data.cart.items | length')"
+CART_REV="$(printf '%s' "$BODY" | jq -r '.data.cart.revision // empty')"
+[ -n "$CART_REV" ] && ok "cart revision after edit" || bad "cart revision after edit missing"
+check_eq "editing the cart changes the revision" "true" "$([ "$STALE_REV" != "$CART_REV" ] && echo true || echo false)"
 
 echo
-echo "== checkout (idempotent) =="
-req POST "/tenants/$SLUG/commerce/checkout" "$TOKEN_LEARNER" '{"idempotencyKey":"wp07-checkout-1"}'
+echo "== checkout (displayed revision, idempotent) =="
+req POST "/tenants/$SLUG/commerce/checkout" "$TOKEN_LEARNER" "{\"idempotencyKey\":\"wp07-checkout-1\",\"cartRevision\":\"$STALE_REV\"}"
+check_status "stale cart revision rejected" 409 "$STATUS"
+req POST "/tenants/$SLUG/commerce/checkout" "$TOKEN_LEARNER" "{\"idempotencyKey\":\"wp07-checkout-1\",\"cartRevision\":\"$CART_REV\"}"
 check_status "checkout" 201 "$STATUS"
 ORDER_ID="$(printf '%s' "$BODY" | jq -r '.data.order.id // empty')"
 INTENT_ID="$(printf '%s' "$BODY" | jq -r '.data.payment.intentId // empty')"
 TOTAL="$(printf '%s' "$BODY" | jq -r '.data.order.totalMinor // empty')"
 check_eq "snapshotted total" "500000" "$TOTAL"
-req POST "/tenants/$SLUG/commerce/checkout" "$TOKEN_LEARNER" '{"idempotencyKey":"wp07-checkout-1"}'
+req POST "/tenants/$SLUG/commerce/checkout" "$TOKEN_LEARNER" "{\"idempotencyKey\":\"wp07-checkout-1\",\"cartRevision\":\"$CART_REV\"}"
 check_status "repeated checkout" 200 "$STATUS"
 check_eq "same order returned" "$ORDER_ID" "$(printf '%s' "$BODY" | jq -r '.data.order.id // empty')"
 check_eq "reused flag" "true" "$(printf '%s' "$BODY" | jq -r '.data.reused // empty')"

@@ -9,8 +9,8 @@
 #
 # Preconditions: API on http://127.0.0.1:8099 (LMS_API_ADDR=:8099) and the
 # worker running (WP08 recording needs it). Start per the module READMEs, e.g.
-#   LMS_API_ADDR=:8099 LMS_PLATFORM_ADMIN_EMAILS=<admin> go run ./apps/api
-#   LMS_DATABASE_URL=... LMS_PLATFORM_ADMIN_EMAILS=<admin> go run ./apps/worker
+#   LMS_API_ADDR=:8099 LMS_PLATFORM_ADMIN_EMAILS=<admin> go run ./backend/apps/api
+#   LMS_DATABASE_URL=... LMS_PLATFORM_ADMIN_EMAILS=<admin> go run ./backend/apps/worker
 # Do NOT self-approve any gate; all results record actual behavior.
 set -uo pipefail
 RESPONSE_FILE=$(mktemp) || exit 1
@@ -133,7 +133,7 @@ echo "WP16 J04 — course authoring + publish (immutable version, negatives)"
 echo "=================================================================="
 req PUT /platform/modules/learning "$TOKEN_ADMIN" '{"name":"Learning","category":"learning","description":"Courses and content","core":true,"status":"enabled","dependencies":[]}'
 if [ "$STATUS" = "200" ] || [ "$STATUS" = "409" ]; then ok "J04 ensure learning module ($STATUS)"; else bad "J04 ensure learning module (expected 200/409, got $STATUS)"; fi
-EFFECTIVE="$(date -u -v+1d +%Y-%m-%dT%H:%M:%SZ)"
+EFFECTIVE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 req POST /platform/plans "$TOKEN_ADMIN" "{\"planKey\":\"wp16-plan-$SUF\",\"planName\":\"WP16 Plan\",\"currency\":\"IDR\",\"priceMonthMinor\":15000000,\"trialDays\":14,\"effectiveAt\":\"$EFFECTIVE\",\"modules\":[\"learning\"],\"limits\":[{\"key\":\"storage_gb\",\"label\":\"Storage\",\"value\":5,\"unit\":\"gb\"}]}"
 check_status "J04 create draft plan" 201 "$STATUS"
 PLAN_ID="$(printf '%s' "$BODY" | jq -r '.data.plan.id // empty')"
@@ -229,7 +229,8 @@ req POST /tenant-invitations/accept "$TOKEN_LEARNER2" "{\"token\":\"$L2INV\"}"
 check_status "J06 learner2 accepts" 200 "$STATUS"
 req POST "/tenants/$SLUG/commerce/cart/items" "$TOKEN_LEARNER2" "{\"productId\":\"$PRODUCT_ID\",\"quantity\":1}"
 check_status "J06 learner2 adds to cart" 201 "$STATUS"
-req POST "/tenants/$SLUG/commerce/checkout" "$TOKEN_LEARNER2" "{\"idempotencyKey\":\"wp16-checkout-$SUF\"}"
+CART_REV="$(printf '%s' "$BODY" | jq -r '.data.cart.revision // empty')"
+req POST "/tenants/$SLUG/commerce/checkout" "$TOKEN_LEARNER2" "{\"idempotencyKey\":\"wp16-checkout-$SUF\",\"cartRevision\":\"$CART_REV\"}"
 check_status "J06 checkout" 201 "$STATUS"
 ORDER_ID="$(printf '%s' "$BODY" | jq -r '.data.order.id // empty')"
 INTENT_ID="$(printf '%s' "$BODY" | jq -r '.data.payment.intentId // empty')"

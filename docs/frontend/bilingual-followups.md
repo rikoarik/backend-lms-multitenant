@@ -18,5 +18,5 @@ They do NOT block backend foundation unless a file directly conflicts with integ
 ## Rule
 
 - Backend integration must not silently overwrite these files. If a backend live adapter touches
-  `apps/web/lib/api/*` or `apps/web/lib/i18n/*`, reconcile with the bilingual owner first.
+  `frontend/lib/api/*` or `frontend/lib/i18n/*`, reconcile with the bilingual owner first.
 - Baseline specifications remain byte-identical (`npm run baseline:check`).

@@ -1,0 +1,14 @@
+# UNTESTED development sketch only: repo-root build context, tag-only bases,
+# and the distroless nonroot user does not satisfy the harness cluster-owner
+# check without uid mapping. Not a verified or release migration job.
+FROM golang:1.27.4 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY backend/apps/migrate ./backend/apps/migrate
+COPY backend/db/canonical ./backend/db/canonical
+RUN CGO_ENABLED=0 go build -trimpath -o /out/migrate ./backend/apps/migrate
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/migrate /migrate
+ENTRYPOINT ["/migrate"]

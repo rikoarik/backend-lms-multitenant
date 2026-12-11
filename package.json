@@ -2,16 +2,16 @@
   "name": "dexotic-universal-lms",
   "version": "1.0.0-fe.0",
   "private": true,
-  "description": "Dexotic Universal LMS \u2014 authorized frontend-only mission (FE00\u2013FE13). Web mocks only; no backend.",
+  "description": "Dexotic Universal LMS — authorized frontend-only mission (FE00–FE13). Web mocks only; no backend.",
   "workspaces": [
-    "apps/*",
-    "packages/*"
+    "frontend",
+    "shared/packages/*"
   ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "tokens": "node packages/design-tokens/scripts/generate.mjs",
+    "tokens": "node shared/packages/design-tokens/scripts/generate.mjs",
     "baseline:check": "node tools/check-baseline.mjs",
     "baseline:write": "node tools/check-baseline.mjs --write",
     "guard:tokens": "node tools/guard-tokens.mjs",
@@ -28,7 +28,12 @@
     "lint": "npm --workspace @lms/web run lint",
     "test": "node tools/select-runtime.mjs demo && npm --workspace @lms/web run test",
     "test:e2e": "node tools/select-runtime.mjs demo && npm --workspace @lms/web run test:e2e",
-    "verify:static": "npm run baseline:check && npm run tokens && npm run guard:tokens && npm run guard:architecture && npm run guard:routes && npm run guard:backend && npm run typecheck && npm run lint",
+    "guard:lines": "node tools/guard-line-length.mjs",
+    "guard:lines:test": "node --test tools/guard-line-length.test.mjs",
+    "verify:static": "npm run baseline:check && npm run guard:lines && npm run guard:lines:test && npm run tokens && npm run guard:tokens && npm run guard:architecture && npm run guard:routes && npm run guard:backend && npm run typecheck && npm run lint",
     "verify": "npm run verify:static && npm test"
+  },
+  "devDependencies": {
+    "opencode-orchestrator": "2.0.21"
   }
 }

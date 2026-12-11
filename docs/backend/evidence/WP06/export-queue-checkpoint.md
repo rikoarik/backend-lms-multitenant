@@ -1,0 +1,13 @@
+# WP06 report export queue checkpoint
+
+Go serializes requests by tenant, report definition and format with a transaction-scoped PostgreSQL advisory lock. In a read-committed transaction, the active-job lookup is a separate statement after lock acquisition so it can see a preceding request's commit. An already queued or running job is returned without another insert. This does not reconcile pre-existing duplicates or provide a database constraint against writers that bypass the service.
+
+The provisional `POST /tenants/{tenantSlug}/reports/exports` now returns `201 queued` for a new job or `200 recorded` for reuse (previously both were `201`). The receipt includes `jobId`, `definitionId` and `format`. The live client posts to the workspace displayed on the exports page and checks the scope, definition, format and job ID before using the receipt. It refreshes the list on either confirmed outcome. An older API without the receipt fields cannot confirm a write to the new web client. No layout or demo fixture changed.
+
+- `TestExportReceiptMatchesNewOrReusedJob` passed with the real router and service and a fake transaction/repository. It checks lock-before-lookup order, new versus reused responses, stable job IDs, and separate jobs for different formats.
+- The 11 live web export cases passed with mocked HTTP. They cover the exact request target, matching receipts, reuse, denied requests and malformed/mismatched responses. The existing reporting demo tests also passed.
+- Full Go tests, engagement race tests, `go vet ./...` and E2E script syntax passed. `TestConcurrentExportRequestsReuseOneJob` compiled with the `integration` tag but was not run. Real lock contention, PostgreSQL isolation and RLS still require a disposable database.
+- The final web run passed `npm run verify:static`, `npm run guard:integration`, all 445 Vitest tests across 33 files, and `npm run build`, including the no-demo production bundle check. It includes the latest WP01 auth, WP03 upload, WP05 attempt and WP06 receipt changes. DOM and mocked HTTP results do not replace browser, database or provider evidence.
+- The provisional OpenAPI YAML parsed and declares both export response codes. This is a parse and response inventory check, not contract compatibility or client-generation evidence.
+
+This confirms queue requests, not generated files. No export worker, file storage, download, expiry or delivery was added. Report measurements and branch authorization were not changed. Certificate eligibility still lacks version-scoped authoritative completion evidence. No migration, deployment or WP06/gate approval is claimed.

@@ -64,7 +64,7 @@ echo
 echo "== plan with a published storage limit =="
 req PUT /platform/modules/learning "$TOKEN_ADMIN" '{"name":"Learning","category":"learning","description":"Courses and content","core":true,"status":"enabled","dependencies":[]}'
 if [ "$STATUS" = "200" ] || [ "$STATUS" = "409" ]; then ok "ensure core module ($STATUS)"; else bad "ensure core module (expected 200/409, got $STATUS)"; fi
-EFFECTIVE="$(date -u -v+1d +%Y-%m-%dT%H:%M:%SZ)"
+EFFECTIVE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 req POST /platform/plans "$TOKEN_ADMIN" "{\"planKey\":\"video-plan-$SUF\",\"planName\":\"Video Plan\",\"currency\":\"IDR\",\"priceMonthMinor\":15000000,\"trialDays\":14,\"effectiveAt\":\"$EFFECTIVE\",\"modules\":[\"learning\"],\"limits\":[{\"key\":\"storage_gb\",\"label\":\"Storage\",\"value\":1,\"unit\":\"gb\"}]}"
 check_status "create draft plan" 201 "$STATUS"
 PLAN_ID="$(printf '%s' "$BODY" | jq -r '.data.plan.id // empty')"

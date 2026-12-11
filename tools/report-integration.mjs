@@ -19,7 +19,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const web = join(root, "apps/web");
+const web = join(root, "frontend");
 const apiDir = join(web, "lib/api");
 const modulesDir = join(apiDir, "live/modules");
 
@@ -28,7 +28,7 @@ const asJson = process.argv.includes("--json");
 const ports = await readFile(join(apiDir, "ports.ts"), "utf8");
 const liveRoot = await readFile(join(apiDir, "runtime.live.ts"), "utf8");
 const types = await readFile(join(apiDir, "types.ts"), "utf8");
-const contract = await readFile(join(root, "contracts/openapi/v1.yaml"), "utf8");
+const contract = await readFile(join(root, "shared/contracts/openapi/v1.yaml"), "utf8");
 
 // --- screens ---------------------------------------------------------------
 const payloadBlock = ports.slice(

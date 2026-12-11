@@ -18,8 +18,8 @@ if (mode !== "demo" && mode !== "live") {
 }
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const target = join(root, "apps/web/lib/api/runtime.ts");
-const slot = join(root, "apps/web/components/shell/DemoBannerSlot.tsx");
+const target = join(root, "frontend/lib/api/runtime.ts");
+const slot = join(root, "frontend/components/shell/DemoBannerSlot.tsx");
 const header = `// GENERATED FILE — written by tools/select-runtime.mjs. Do not edit or commit.`;
 const body =
   mode === "demo"
@@ -45,4 +45,4 @@ const slotBody =
     : `export function DemoBannerSlot() {\n  return null;\n}\n`;
 await mkdir(dirname(slot), { recursive: true });
 await writeFile(slot, `${header}\n// mode: ${mode}\n${slotBody}`, "utf8");
-console.log(`runtime: ${mode} -> apps/web/lib/api/runtime.ts`);
+console.log(`runtime: ${mode} -> frontend/lib/api/runtime.ts`);

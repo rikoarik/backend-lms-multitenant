@@ -69,7 +69,7 @@ echo
 echo "== learning entitlement =="
 req PUT /platform/modules/learning "$TOKEN_ADMIN" '{"name":"Learning","category":"learning","description":"Courses and content","core":true,"status":"enabled","dependencies":[]}'
 if [ "$STATUS" = "200" ] || [ "$STATUS" = "409" ]; then ok "ensure learning module ($STATUS)"; else bad "ensure learning module (expected 200/409, got $STATUS)"; fi
-EFFECTIVE="$(date -u -v+1d +%Y-%m-%dT%H:%M:%SZ)"
+EFFECTIVE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 req POST /platform/plans "$TOKEN_ADMIN" "{\"planKey\":\"assess-plan-$SUF\",\"planName\":\"Assess Plan\",\"currency\":\"IDR\",\"priceMonthMinor\":15000000,\"trialDays\":14,\"effectiveAt\":\"$EFFECTIVE\",\"modules\":[\"learning\"],\"limits\":[{\"key\":\"storage_gb\",\"label\":\"Storage\",\"value\":5,\"unit\":\"gb\"}]}"
 check_status "create draft plan" 201 "$STATUS"
 PLAN_ID="$(printf '%s' "$BODY" | jq -r '.data.plan.id // empty')"

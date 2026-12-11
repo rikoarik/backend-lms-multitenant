@@ -160,7 +160,7 @@ Measured with `npm run report:integration` (Lead-owned, read-only):
 per-team modules so teams never edit the same file:
 
 ```
-apps/web/lib/api/live/
+frontend/lib/api/live/
   shared.ts        # pure formatters (humanize, toneFor, tableOf, …)
   session.ts       # getSession, pickMembership, withSession, mutationFailure
   scope.ts         # mapLearningScope, mapLearnerScope, learningGrants

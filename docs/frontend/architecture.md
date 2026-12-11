@@ -4,7 +4,7 @@ Scope: Next.js web presentation + isolated mock adapters. No BFF, no business AP
 no provider SDK, no Go, no Flutter. All business authority remains with the future Go API.
 
 ```
-apps/web/
+frontend/
   app/                    # thin routes/layouts only
   features/<module>/      # screen composition, hooks, view models
   components/ui/          # domain-agnostic primitives (gallery + tests)
@@ -14,7 +14,7 @@ apps/web/
   lib/context/            # session, tenant, branch, scenario context
   mocks/                  # dev/test only: fixtures + deterministic adapter
   styles/                 # token bindings and global base
-packages/design-tokens/   # single token manifest + generator + generated CSS/TS
+shared/packages/design-tokens/   # single token manifest + generator + generated CSS/TS
 tools/                    # guards, runtime selector, route scaffold, baseline check
 docs/frontend/            # evidence, assumptions, matrices, handoff
 ```
@@ -27,7 +27,7 @@ docs/frontend/            # evidence, assumptions, matrices, handoff
   No feature imports `@/mocks` or fixtures. Enforced by `tools/guard-architecture.mjs`.
 - `lib/api/runtime.ts` is generated per command: demo (mocks) or live (fails closed).
   Production build must not contain mock markers; checked by `tools/check-prod-build.mjs`.
-- All visual values resolve from `packages/design-tokens` CSS custom properties. Raw colors,
+- All visual values resolve from `shared/packages/design-tokens` CSS custom properties. Raw colors,
   arbitrary Tailwind palette utilities, per-page themes and inline styling literals are rejected
   by `tools/guard-tokens.mjs` with a narrow, documented allowlist.
 - Tenant branding is validated configuration (accent contrast); semantic status colors are never

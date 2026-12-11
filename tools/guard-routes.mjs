@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const web = join(root, "apps/web");
+const web = join(root, "frontend");
 const registry = JSON.parse(await readFile(join(web, "lib/screen-registry.json"), "utf8"));
 const families = registry.families;
 const violations = [];

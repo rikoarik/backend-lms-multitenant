@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# WP01 end-to-end HTTP verification against the real Go API + real PostgreSQL.
-# Every request goes through the same middleware/services the frontend uses.
+# Historical 2026-12-05 HTTP evidence. Do not use for current verification:
+# this script provisions an unverified owner and expects a reset devToken.
 set -uo pipefail
 BASE="http://127.0.0.1:8099/api/v1"
 SUF="$(date +%s)$RANDOM"

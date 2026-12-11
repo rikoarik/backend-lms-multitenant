@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Token guard: no raw visual values outside the canonical token package.
- * Scope: apps/web/{app,components,features,lib,styles} (mocks/tests excluded).
+ * Scope: frontend/{app,components,features,lib,styles} (mocks/tests excluded).
  * Allow genuine structural exceptions through tools/token-allowlist.json only.
  */
 import { readdir, readFile } from "node:fs/promises";
@@ -9,7 +9,7 @@ import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const roots = ["apps/web/app", "apps/web/components", "apps/web/features", "apps/web/lib", "apps/web/styles"];
+const roots = ["frontend/app", "frontend/components", "frontend/features", "frontend/lib", "frontend/styles"];
 const exts = new Set([".css", ".tsx", ".ts"]);
 const allowedExtensions = new Set([".css", ".tsx", ".ts"]);
 

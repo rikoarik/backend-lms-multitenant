@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const modulesDir = join(root, "apps/web/lib/api/live/modules");
+const modulesDir = join(root, "frontend/lib/api/live/modules");
 const violations = [];
 
 let files = [];

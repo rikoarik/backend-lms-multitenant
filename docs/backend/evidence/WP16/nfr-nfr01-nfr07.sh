@@ -54,7 +54,7 @@ req POST /tenants/provision "$T_AOWN" "{\"organizationName\":\"Sec A\",\"slug\":
 TEN_A="$(printf '%s' "$BODY" | jq -r '.data.tenant.id // empty')"
 req POST /tenants/provision "$T_BOWN" "{\"organizationName\":\"Sec B\",\"slug\":\"$SLUG_B\",\"preset\":\"school\",\"ownerEmail\":\"$B_OWNER\",\"branchName\":\"Main\"}"
 TEN_B="$(printf '%s' "$BODY" | jq -r '.data.tenant.id // empty')"
-EFFECTIVE="$(date -u -v+1d +%Y-%m-%dT%H:%M:%SZ)"
+EFFECTIVE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 for mod in learning community; do
   req PUT /platform/modules/$mod "$T_ADM" "{\"name\":\"$mod\",\"category\":\"x\",\"description\":\"x\",\"core\":false,\"status\":\"enabled\",\"dependencies\":[]}"
 done
@@ -130,7 +130,8 @@ PAID_OFF="$(printf '%s' "$BODY" | jq -r '.data.offering.id // empty')"
 req POST "/tenants/$SLUG_A/commerce/products" "$T_AOWN" "{\"offeringId\":\"$PAID_OFF\",\"slug\":\"sec-prod-$SUF\",\"title\":\"Sec\",\"description\":\"d\",\"status\":\"active\",\"priceMinor\":100000,\"currency\":\"IDR\"}"
 PROD="$(printf '%s' "$BODY" | jq -r '.data.product.id // empty')"
 req POST "/tenants/$SLUG_A/commerce/cart/items" "$T_AMEM" "{\"productId\":\"$PROD\",\"quantity\":1}"
-req POST "/tenants/$SLUG_A/commerce/checkout" "$T_AMEM" "{\"idempotencyKey\":\"wp16-sec-checkout-$SUF\"}"
+CART_REV="$(printf '%s' "$BODY" | jq -r '.data.cart.revision // empty')"
+req POST "/tenants/$SLUG_A/commerce/checkout" "$T_AMEM" "{\"idempotencyKey\":\"wp16-sec-checkout-$SUF\",\"cartRevision\":\"$CART_REV\"}"
 ORDER="$(printf '%s' "$BODY" | jq -r '.data.order.id // empty')"
 INTENT="$(printf '%s' "$BODY" | jq -r '.data.payment.intentId // empty')"
 TOTAL="$(printf '%s' "$BODY" | jq -r '.data.order.totalMinor // empty')"

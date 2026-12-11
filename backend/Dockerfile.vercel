@@ -1,0 +1,41 @@
+# Dexotic Universal LMS — Go API on Vercel (container service)
+#
+# Build: multi-stage, static binary + ffmpeg for the provisional WP03
+# transcoder adapter (ADR-005). A managed transcoding service replaces this
+# adapter at G1.
+#
+# Runtime contract (Vercel container functions):
+# - listen on the container runtime's PORT through the Go API configuration.
+# - the provisional file adapter uses writable, ephemeral storage; use an
+#   approved persistent storage adapter before enabling real media uploads.
+# - needs LMS_DATABASE_URL (managed Postgres, e.g. Neon/Supabase) + the
+#   secrets documented in .env.example.
+
+FROM golang:1.27.4-alpine AS build
+WORKDIR /src
+
+# Dependencies first for layer caching.
+COPY go.mod go.sum ./
+RUN go mod download
+
+# Source needed for the API binary.
+COPY backend/apps/api ./backend/apps/api
+COPY backend/internal ./backend/internal
+COPY shared/contracts ./shared/contracts
+
+# Static binary for the container runtime.
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags '-s -w' -o /out/api ./backend/apps/api
+
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates ffmpeg tzdata \
+  && adduser -D -H -u 10001 appuser
+WORKDIR /app
+COPY --from=build /out/api /app/api
+USER appuser
+EXPOSE 8080
+# config.Load() defaults LMS_ENV to "development". A deployed container must not
+# run dev-only behaviour (password-only platform access, local stub providers),
+# and config.Load() requires LMS_DATABASE_URL when LMS_ENV=production.
+ENV LMS_ENV=production
+ENV LMS_MEDIA_STORAGE_DIR=/tmp/dexotic-lms-media
+CMD ["/app/api"]

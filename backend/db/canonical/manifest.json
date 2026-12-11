@@ -1,0 +1,217 @@
+[
+  {
+    "version": 1,
+    "name": "000001_foundation.sql",
+    "sha256": "2aef8fa56a4d61cdc2b89416f3c5cdc1fbbbb52f0053704ee306453592b26913",
+    "source": "000001_foundation.sql",
+    "sourceSha256": "b3aaa34cd5348e46dd4e97f88c4f27dd6544c7953f1fd5e81ce59ac2788ffa0c"
+  },
+  {
+    "version": 2,
+    "name": "000002_identity_tenancy_org.sql",
+    "sha256": "d55cf69fa18934f18159f7317be4da1f8e3461f103b72232e7231a9a6296e725",
+    "source": "000002_identity_tenancy_org.sql",
+    "sourceSha256": "dfec90ced335f311e9e35dba683208afe6a233e9e3be1813a0ba19235bcdd4e3"
+  },
+  {
+    "version": 3,
+    "name": "000003_tenant_rls_permissive.sql",
+    "sha256": "81b35cc507607c99ad128876ee869982776b0353a61c643265230f1fe87b0197",
+    "source": "000003_tenant_rls_permissive.sql",
+    "sourceSha256": "86b991ab6c9424b15c334f66f2995c392567cb570d07f2b63ad82bdee6031d2f"
+  },
+  {
+    "version": 4,
+    "name": "000004_auth_runtime_rls.sql",
+    "sha256": "959607262e4b5c2a74f3352a31f14eef153a7116c7a0bce93896f68a07d5c4ab",
+    "source": "000004_auth_runtime_rls.sql",
+    "sourceSha256": "de2282f9e329c141ad86273f993f7c9ffef73a34beafe897bbc35a4cd5df6246"
+  },
+  {
+    "version": 5,
+    "name": "000005_branches_platform_write.sql",
+    "sha256": "1020c543e624d2692fdab3052cb55b689386e932ab539369fb0dc9100926b652",
+    "source": "000005_branches_platform_write.sql",
+    "sourceSha256": "32931af225f48bf3c010c1b8edeb96c7f07888da054568f776a90a2e45bbb381"
+  },
+  {
+    "version": 6,
+    "name": "000006_platform_entitlements.sql",
+    "sha256": "3c43fe14aeab6554f5e9943b71f2c766f141307ca7d4b12efc1693522f24da35",
+    "source": "000006_platform_entitlements.sql",
+    "sourceSha256": "c149812bd4a8b07ea2d8675ecb3e3a2be4a1c8b4d6b92994599a8f8f2fe933b8"
+  },
+  {
+    "version": 7,
+    "name": "000007_media.sql",
+    "sha256": "14d3e18127d057f09112bcab1b7344a446e0b3ee5c4defbd938a6e29fdb6657f",
+    "source": "000007_media.sql",
+    "sourceSha256": "fc19dc61f32b21112d6a05a40e005e12e44d50a62023960c2feb821b2a8fdaa9"
+  },
+  {
+    "version": 8,
+    "name": "000008_learning.sql",
+    "sha256": "db773b216f91ca281e9c1cb577de0fbc5c396b1bcd7dd4496fc8acbda54e3718",
+    "source": "000008_learning.sql",
+    "sourceSha256": "fd561facdc967c01e0f5c59181200aaad9f26f195aadcbe4aaf54205b12ddd21"
+  },
+  {
+    "version": 9,
+    "name": "000009_users_tenant_member_read.sql",
+    "sha256": "3e48795bf2e708a964252240bee09e18b5fa9d3c7b5bf99eb50a275854e6d4e9",
+    "source": "000009_users_tenant_member_read.sql",
+    "sourceSha256": "5846bf52ec1fede4e1b219317482480f502fc44af8854c6af085f8b9e4b116fe"
+  },
+  {
+    "version": 10,
+    "name": "000010_assessment.sql",
+    "sha256": "c079bfb5aab03943716dc1263adc77fc52398d2d22160154d80eeea547a3757a",
+    "source": "000010_assessment.sql",
+    "sourceSha256": "a1014e17e0661ee7048099d9ce582da22c93c4be4fd6c0c40d3c0a11283962e5"
+  },
+  {
+    "version": 11,
+    "name": "000011_engagement.sql",
+    "sha256": "efbc69461bba5452b2bdffd83359edacc57dec859412ce08e54091adc384cf3b",
+    "source": "000011_engagement.sql",
+    "sourceSha256": "84a1702c2b6b61fd99183cb027982f99cbd1e09cde6db610c8da829284c4b9b6"
+  },
+  {
+    "version": 12,
+    "name": "000012_commerce.sql",
+    "sha256": "7e0f1488890e470be6a7c9f798f3bbfc339a94c39d41d02ea89dbb0dfc354457",
+    "source": "000012_commerce.sql",
+    "sourceSha256": "e12d9878f1415507dd8d4d15ad6cc11a824a11de69405c6f617efdace27fa973"
+  },
+  {
+    "version": 13,
+    "name": "000013_live.sql",
+    "sha256": "b77eab8ab819ad16319ba6daba9d560d42a4acf4d6bf4611b742b179336eef97",
+    "source": "000013_live.sql",
+    "sourceSha256": "199ef0d18c9cda4fa622caaac83a2c54d832832e67eb45cb4b09ed500195b456"
+  },
+  {
+    "version": 14,
+    "name": "000014_ai.sql",
+    "sha256": "7398c8ac38d051dd8e6f015704297667ec9b3fa0305d8d6be49af8e26c694bd2",
+    "source": "000014_ai.sql",
+    "sourceSha256": "df0c88b759a18828fa01b6edf7a3c959a67e7a2fdd9aa3bc57d13ad91e69eeb7"
+  },
+  {
+    "version": 15,
+    "name": "000015_school_highered.sql",
+    "sha256": "613c2b447e4b6ff865fdf0cba2b1e892f5160273efcda08e44bfcc628301ed25",
+    "source": "000015_school_highered.sql",
+    "sourceSha256": "a1aad586cf59bddbd6f2467d4a340e66a37d912ea0f04085e6325fcbca878d31"
+  },
+  {
+    "version": 16,
+    "name": "000016_corporate_community.sql",
+    "sha256": "92be4df7aedcae2bd453146912b4d382915e1490b84fe0e8b8c8f2ae37303535",
+    "source": "000016_corporate_community.sql",
+    "sourceSha256": "a0dfb33a8daa32d225ca336761fe2cbd8781fa07ddb432fba51c780a88ae092a"
+  },
+  {
+    "version": 17,
+    "name": "000017_privacy.sql",
+    "sha256": "b56ea337aa42e17c74d924074bb3e36dc92877909670a0b6fcdfca4e37ce485b",
+    "source": "000017_privacy.sql",
+    "sourceSha256": "36068f3eae21f3b4aba0bba4b79b55f3f44a291f8793faf44aebad69ed625da0"
+  },
+  {
+    "version": 18,
+    "name": "000018_integration.sql",
+    "sha256": "1f5e663b44c5d7dd94a77fd9e3f441ccbaaf88b4e00ab204aa9c94a98eeb9c96",
+    "source": "000018_integration.sql",
+    "sourceSha256": "b2f3a80e3a19ea503eda78982099844dd01e17c8d0f3449eee5e1799622c5a8b"
+  },
+  {
+    "version": 19,
+    "name": "000019_perf_read_indexes.sql",
+    "sha256": "4416bf578b19d23f0df775b9e2ecad40d1dd89f699f0fa30a2d2817ce7694ac7",
+    "source": "000019_perf_read_indexes.sql",
+    "sourceSha256": "ffeba7d111f6e37907b039d6dfdb47feac97da75d6beff6de46a50da7d53b4f2"
+  },
+  {
+    "version": 20,
+    "name": "000020_account_selfservice.sql",
+    "sha256": "442efbe8ce95457c44c327b077fe7b0c3f049d575354fe7a88ac664c3a1d0c1a",
+    "source": "000020_account_selfservice.sql",
+    "sourceSha256": "2c0287b7eb6c44efa98212c11519eeaf2966adb2f3ab0ac9d52ec7a839e76058"
+  },
+  {
+    "version": 21,
+    "name": "000021_offering_version_pin.sql",
+    "sha256": "3be7798ca8d35c608da2582b03fc4e7ac565732d9e87a7d5770f83d9b7fd84ba",
+    "source": "000020_offering_version_pin.sql",
+    "sourceSha256": "758a12ca4d8af65a5c6b6f41d56ff1bf06b0cd3e2f4bd851d77ae32221bbf54f"
+  },
+  {
+    "version": 22,
+    "name": "000022_assisted_onboarding.sql",
+    "sha256": "bd130d723882221a8fa14ed02d39ad4c7706987b431df4dc90524a2729635cc1",
+    "source": "000021_assisted_onboarding.sql",
+    "sourceSha256": "8d6815fabb03482590828007c5b0dfc6dd6eeac065e5c244c43d64160a32e065"
+  },
+  {
+    "version": 23,
+    "name": "000023_attempt_answer_order.sql",
+    "sha256": "22a45446e395bee1f8b3e0b205225c003721d376c6a50d3c41e18aef30be9263",
+    "source": "000021_attempt_answer_order.sql",
+    "sourceSha256": "2cc5204b3ff11ea99527d02c13bb0df04fa55392e4755b0cb7112d370e751f92"
+  },
+  {
+    "version": 24,
+    "name": "000024_privacy_platform_support.sql",
+    "sha256": "0279e5dc914580496034b2c26ccfa14aec2c10f4e2d3c33979abd388064fbeaf",
+    "source": "000022_privacy_platform_support.sql",
+    "sourceSha256": "0f01e7cbd5d2e8634fb79e38b9f2b18af0292129d8be11a752341ba8cdbfd133"
+  },
+  {
+    "version": 25,
+    "name": "000025_platform_console_white_label.sql",
+    "sha256": "a5aad91aa4fe2b073b4353e517611813d10634a6fb24b106c32c904ffce4a3a7",
+    "source": "000023_platform_console_white_label.sql",
+    "sourceSha256": "3b5d96f6b055c4ec3c0196f500b5e725be061f9bc571af5f7fbe280ef0b82a1d"
+  },
+  {
+    "version": 26,
+    "name": "000026_tenant_white_label.sql",
+    "sha256": "94331d0355394ca46f815024ddaef03152e6988730c5d8378e36efc373a06c8e",
+    "source": "000024_tenant_white_label.sql",
+    "sourceSha256": "a1bccfbdc559c384b504710ff5a139508964a5166c9a255135c599205b7cf651"
+  },
+  {
+    "version": 27,
+    "name": "000027_released_result_projections.sql",
+    "sha256": "e278f42b0e65c4e4fc270a4aadde1340ac84b36c9da6903c36c9abbeb31ca490",
+    "source": "000025_released_result_projections.sql",
+    "sourceSha256": "492a5d846d7b381de9a26184692ea928a5dc0db56006afa333d7ee0bb3509d4a"
+  },
+  {
+    "version": 28,
+    "name": "000028_identity_delivery.sql",
+    "sha256": "eb06c3b5927be4000becd5fe12439ed6130c7e0a628df30e7b497ed73b10d20c",
+    "source": "000026_identity_delivery.sql",
+    "sourceSha256": "931b0e3ee851868c3364a3df8409d330b8901aa2345cc30756104b9216b896fe"
+  },
+  {
+    "version": 29,
+    "name": "000029_identity_rate_limit_retention.sql",
+    "sha256": "77937b19a8cbeebd7b5f3e812a06284d73826d79531440bbe59158ddfb5779c6",
+    "source": "000027_identity_rate_limit_retention.sql",
+    "sourceSha256": "797b7409234f3b4ab3747124a32905915795ae7a1567e373dee1871dc76e1a94"
+  },
+  {
+    "version": 30,
+    "name": "000030_commerce_cart_revision.sql",
+    "sha256": "9635e401db1a7d04d42021085f2c712b9bfa21b8795b0c949a02385540276f6d",
+    "source": "000028_commerce_cart_revision.sql",
+    "sourceSha256": "cac9910591ebd17b7cb32f8cbfae5260a43088cc4c4da1cc3392e443cfb0608b"
+  },
+  {
+    "version": 31,
+    "name": "000031_outbox_producer_privileges.sql",
+    "sha256": "4c3520a632638202ea008cb9058ae7a7acefdf7adbca1f348f937f4b90905e14"
+  }
+]

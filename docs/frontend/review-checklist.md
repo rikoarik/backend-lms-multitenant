@@ -19,6 +19,7 @@ accept a summary alone. Findings are mandatory to fix or record as PARTIAL/BLOCK
 - [ ] Money/date/status semantics are explicit; no color-only status; no fabricated metrics.
 - [ ] Responsive at 1440/1280/1024/768/390/360; no page-level horizontal scroll; local table scroll is accessible.
 - [ ] Keyboard: skip link, focus visible, dialogs trap/restore, icon buttons named, forms labelled/errors announced.
+- [ ] Inputs and textareas use one focus treatment (accent border + `--shadow-input-focus`); the global outline is suppressed so focus is never doubled.
 - [ ] Reduced motion honored; contrast checked; long Indonesian/English labels do not clip.
 
 ## Evidence

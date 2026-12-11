@@ -8,7 +8,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const buildDir = join(root, "apps/web", process.env.NEXT_DIST_DIR ?? ".next");
+const buildDir = join(root, "frontend", process.env.NEXT_DIST_DIR ?? ".next");
 const isDemo = process.argv.includes("--demo");
 
 async function walk(directory) {
@@ -32,7 +32,7 @@ async function walk(directory) {
 
 const files = await walk(buildDir);
 if (files.length === 0) {
-  console.error("prod-build check: FAIL — no build output at apps/web/.next");
+  console.error(`prod-build check: FAIL — no build output at ${relative(root, buildDir)}`);
   process.exit(1);
 }
 

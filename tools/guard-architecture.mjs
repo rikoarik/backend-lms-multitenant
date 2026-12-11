@@ -8,7 +8,7 @@ import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const web = join(root, "apps/web");
+const web = join(root, "frontend");
 const violations = [];
 
 async function walk(directory) {
@@ -61,16 +61,16 @@ for (const file of files) {
 
   const importsMocks = /from\s+["'](?:@\/mocks|\.\.?\/.*mocks)\//.test(content) || /from\s+["']@\/mocks["']/.test(content);
   const mockAllowed =
-    rel.startsWith("apps/web/mocks/") ||
+    rel.startsWith("frontend/mocks/") ||
     rel.includes("runtime.demo.ts") ||
     rel.endsWith(".test.ts") ||
     rel.endsWith(".test.tsx") ||
-    rel.startsWith("apps/web/e2e/");
+    rel.startsWith("frontend/e2e/");
   if (importsMocks && !mockAllowed) {
     violations.push(`${rel}: fixtures/mocks may only be imported by the demo runtime or tests`);
   }
 
-  const featureMatch = rel.match(/^apps\/web\/features\/([^/]+)\/(.*)$/);
+  const featureMatch = rel.match(/^frontend\/features\/([^/]+)\/(.*)$/);
   if (featureMatch) {
     const owner = featureMatch[1];
     const importPattern = /from\s+["']@\/features\/([^/"']+)/g;
@@ -82,13 +82,13 @@ for (const file of files) {
     }
   }
 
-  if (rel.startsWith("apps/web/features/") || rel.startsWith("apps/web/components/") || rel.startsWith("apps/web/app/")) {
+  if (rel.startsWith("frontend/features/") || rel.startsWith("frontend/components/") || rel.startsWith("frontend/app/")) {
     if (/from\s+["'][^"']*lib\/api\/runtime(?:\.demo|\.live)?["']/.test(content)) {
       violations.push(`${rel}: runtime must be wired only through lib/api/context`);
     }
   }
 
-  if (rel.startsWith("apps/web/app/") && rel.endsWith("page.tsx") && !rel.endsWith("layout.tsx")) {
+  if (rel.startsWith("frontend/app/") && rel.endsWith("page.tsx") && !rel.endsWith("layout.tsx")) {
     const lines = content.split("\n").length;
     const info = await stat(file);
     if (lines > 70 || info.size > 4096) {

@@ -195,7 +195,9 @@ paths:
         - $ref: "#/components/parameters/TenantSlug"
         - $ref: "#/components/parameters/SessionId"
       responses:
-        "200": { description: Session detail; staff also see participants, moderation and attendance }
+        "200": { description: Session metadata and the caller's consent; tenant owners and administrators also see recording and review data }
+        "403": { description: Active membership and the Learning entitlement are required }
+        "503": { description: Entitlement resolution is unavailable }
         "404": { description: Session not found in this tenant }
   /tenants/{tenantSlug}/live/sessions/{sessionId}/join-token:
     post:
@@ -300,14 +302,16 @@ paths:
         "409": { description: Session not live, not joined, or full }
     get:
       operationId: getLiveAttendance
-      summary: Staff attendance snapshot
+      summary: Tenant owner or administrator attendance snapshot
       x-provisional: true
       parameters:
         - $ref: "#/components/parameters/TenantSlug"
         - $ref: "#/components/parameters/SessionId"
       responses:
-        "200": { description: Participants, events and active minutes }
-        "403": { description: Staff access required }
+        "200": { description: Participants, up to 200 recent presence events, and distinct recorded presence minutes }
+        "403": { description: Tenant owner or administrator access and the Learning entitlement are required }
+        "404": { description: Session not found in this tenant }
+        "503": { description: Entitlement resolution is unavailable }
   /tenants/{tenantSlug}/live/sessions/{sessionId}/recordings:
     post:
       operationId: publishLiveRecording
@@ -347,7 +351,7 @@ paths:
   /tenants/{tenantSlug}/live/sessions/{sessionId}/moderation:
     post:
       operationId: moderateLiveSession
-      summary: Append a moderation action (host, teacher or administrator)
+      summary: Append a moderation action (tenant owner or administrator)
       x-provisional: true
       parameters:
         - $ref: "#/components/parameters/TenantSlug"

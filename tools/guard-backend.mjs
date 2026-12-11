@@ -24,8 +24,11 @@ async function walk(dir) {
   return out;
 }
 
-const sharedInfraAllow = ["internal/shared/db/", "internal/shared/httpapi/"];
-const internalFiles = await walk(join(root, "internal"));
+const sharedInfraAllow = ["backend/internal/shared/db/", "backend/internal/shared/httpapi/"];
+const internalFiles = await walk(join(root, "backend/internal"));
+if (!internalFiles.some((file) => file.endsWith(".go"))) {
+  violations.push("backend/internal: no Go sources found");
+}
 for (const f of internalFiles) {
   if (!/\.(go)$/.test(f)) continue;
   const content = await readFile(f, "utf8");
@@ -66,7 +69,10 @@ for (const f of internalFiles) {
 }
 
 // Frontend — no BFF, no DB/ORM
-const webFiles = await walk(join(root, "apps/web"));
+const webFiles = await walk(join(root, "frontend"));
+if (!webFiles.some((file) => file.endsWith(".tsx"))) {
+  violations.push("frontend: no TSX sources found");
+}
 for (const f of webFiles) {
   if (!/\.(ts|tsx|js|mjs)$/.test(f)) continue;
   const content = await readFile(f, "utf8");
@@ -74,7 +80,7 @@ for (const f of webFiles) {
   if (/\b(?:pg|@prisma|prisma|typeorm)\b/.test(content) && !rel.includes("e2e") && !rel.includes(".test.")) {
     violations.push(`${rel}: web must not import DB/ORM`);
   }
-  if (rel.startsWith("apps/web/app") && /route\.(ts|js)$/.test(rel)) {
+  if (rel.startsWith("frontend/app/") && /route\.(ts|js)$/.test(rel)) {
     violations.push(`${rel}: route handlers not permitted (no BFF)`);
   }
 }
@@ -89,7 +95,7 @@ try {
 } catch {}
 
 // OpenAPI skeleton hygiene: provisional paths must carry x-provisional
-const openapiPath = join(root, "contracts/openapi/v1.yaml");
+const openapiPath = join(root, "shared/contracts/openapi/v1.yaml");
 try {
   const openapi = await readFile(openapiPath, "utf8");
   // naive check — for each operation under paths that is not healthz/openapi, ensure x-provisional
@@ -115,9 +121,11 @@ try {
   const provCount = (openapi.match(/x-provisional:\s*true/g) || []).length;
   // healthz + openapi.yaml are exempt — expect at least opCount-2 provisional markers
   if (opCount > 2 && provCount < opCount - 2) {
-    violations.push(`contracts/openapi/v1.yaml: expected x-provisional on all WP01 paths (ops=${opCount}, provisional=${provCount})`);
+    violations.push(`shared/contracts/openapi/v1.yaml: expected x-provisional on all WP01 paths (ops=${opCount}, provisional=${provCount})`);
   }
-} catch {}
+} catch {
+  violations.push("shared/contracts/openapi/v1.yaml: unable to read the API contract");
+}
 
 if (violations.length) {
   console.error(`backend guard: FAIL — ${violations.length} violation(s)`);

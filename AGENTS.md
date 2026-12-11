@@ -102,6 +102,8 @@ DESIGN.md defines the candidate visual values and layout direction. Maintain a s
 
 ## 6. Code quality and dependency discipline
 
+- Keep authored code at most 120 columns per line; aim for 100 when it reads naturally. See [code style](docs/engineering/code-style.md) for scope, legacy debt, and `npm run guard:lines`.
+
 - Prefer clear naming, small cohesive functions/components, typed contracts and minimal abstractions. No copy-paste business logic, mega-components, global mutable state, circular dependencies or dead code. Avoid `any`, unsafe casts, non-null assertions or disabled checks used to conceal errors; validate untrusted input at boundaries.
 - Reuse existing components and utilities before creating new ones. Do not introduce frameworks, UI kits, provider SDKs, architecture changes or dependencies without documented purpose, compatibility, security/license and owner review per G1. Pin toolchains and lockfiles. Separate generated files from authored source.
 - Real loading, empty, denied, quota, error, reconnect and success states. No fake buttons or silent errors; disabled behavior must match approved policy. Accessibility and localization are part of each feature, not a final cleanup.
@@ -122,6 +124,14 @@ Set up checks in WP00 (proposed tools, exact rules and thresholds reviewed at G1
 
 These checks are requirements, not implemented tooling. Before marking any work package done, review affected modules for hardcoded values and forbidden architecture, run relevant checks, record commands/results and exceptions, and obtain required gate approval. Report changed files, contract impact, test evidence, known blockers and next authorized scope. Do not silently edit specifications, regenerate shared contracts without ownership, or change release scope.
 
-## Frontend-first mission addendum
+## 8. Frontend-flow-driven service integration
 
-When the current mission explicitly invokes ORCHESTRATION.md and FRONTEND-PLAN.md, execute only the authorized web mock/presentation scope described there. This is a scoped FE exercise, not completion of WP00–WP16 and not an approval of G0–G5. Mock fixtures and provisional ports are permitted only under that isolation and evidence contract. All normal architecture, token, security, no-BFF, and approval rules still apply. The original full-stack execution prompt is retained separately and must not be executed within the FE-only mission.
+The active execution rules are in [ORCHESTRATION.md](ORCHESTRATION.md) and [docs/backend/mission.md](docs/backend/mission.md). The former FE-only mission is historical; `FRONTEND-PLAN.md` remains a reference for existing screens and mock behavior. This workflow does not change the baseline product scope or approve G0–G5.
+
+1. Start each slice from an existing Next.js journey. Inspect its routes, screens, mock scenarios, controls, ports, and request/response states. Cross-reference the PRD, app flow, design, test guide and work-package dependencies. Reuse prior evidence and inspect what changed instead of repeating the full audit.
+2. Implement the smallest usable Go service slice, including authoritative business rules, authorization, persistence, transaction boundaries and the provisional or approved OpenAPI contract. Add only necessary forward migrations. Do not select vendors or infer missing policy.
+3. In the same slice, connect every affected screen and action to Go through the central live adapter. Preserve shared components, styling, layout and explicit demo behavior; no live fallback to fixtures. Frontend checks are not authorization. If a capability is blocked, explain the real limit and keep independent controls functional.
+4. Exercise the connected flow, including loading, validation, denial, errors and success. Run backend, frontend, integration and end-to-end checks applicable to the slice. Review, fix, rerun and checkpoint. Mark missing infrastructure-dependent evidence `NOT_RUN` with the exact dependency; never report mocked HTTP, a compile or a build as real-service or browser E2E proof.
+5. Track backend implementation, frontend integration and verification separately. Close only the evidence-backed slice, then continue with the next dependency-ready journey without waiting for routine approvals. Scope policy, provider and infrastructure blockers to the affected paths. Do not stop at an audit or checkpoint if authorized implementation remains.
+
+No production deployment, release approval, baseline product change, or weakening of existing safeguards is authorized by this workflow.

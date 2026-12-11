@@ -10,17 +10,18 @@ dist
 .env
 .env.local
 .env.*.local
-apps/web/lib/api/runtime.ts
-apps/web/components/shell/DemoBannerSlot.tsx
-apps/web/test-results
-apps/web/playwright-report
+frontend/next-env.d.ts
+frontend/lib/api/runtime.ts
+frontend/components/shell/DemoBannerSlot.tsx
+frontend/test-results
+frontend/playwright-report
 test-results
 playwright-report
 coverage
 
 # Go build output
 /api
-/apps/api/api
+/backend/apps/api/api
 *.exe
 
 # Local-only junk / provisional runtime data (never commit)
@@ -28,10 +29,10 @@ coverage
 .data/
 
 # Generated design-token output (regenerated via `npm run tokens` on CI/Vercel)
-packages/design-tokens/dist/
+shared/packages/design-tokens/dist/
 
 # Local-only promo renders / agent state / test output (never commit)
-apps/web/promo/
+frontend/promo/
 .opencode/
 test-results/
 
