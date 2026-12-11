@@ -258,9 +258,9 @@ func decodeCorporateOverview(t *testing.T, rec *httptest.ResponseRecorder) corpo
 	return out
 }
 
-// assertOverviewKeys pins the payload to the provisional contract. CP-01's
-// groups screen has no group read model, so the overview must not grow one
-// silently; onboarding is derived from paths and items instead.
+// assertOverviewKeys pins the payload to the provisional contract. Employee
+// groups are part of CP-01 now (owner decision C1), so the key set grows with
+// the real group read model instead of a screen-side guess.
 func assertOverviewKeys(t *testing.T, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	var body struct {
@@ -274,7 +274,7 @@ func assertOverviewKeys(t *testing.T, rec *httptest.ResponseRecorder) {
 		got = append(got, key)
 	}
 	sort.Strings(got)
-	want := []string{"assignments", "competencies", "paths", "programs"}
+	want := []string{"assignments", "competencies", "groups", "paths", "programs"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("overview data keys = %v, want %v", got, want)
 	}

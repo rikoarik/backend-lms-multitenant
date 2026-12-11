@@ -63,6 +63,8 @@ func (a fakeAccessor) WorkspaceAccess(_ context.Context, actor authn.Actor, slug
 
 type store struct {
 	programs     map[uuid.UUID]*corpDomain.Program
+	groups       map[uuid.UUID]*corpDomain.Group
+	members      map[uuid.UUID]map[uuid.UUID]*corpDomain.GroupMember
 	competencies map[uuid.UUID]*corpDomain.Competency
 	paths        map[uuid.UUID]*corpDomain.Path
 	assignments  map[uuid.UUID]*corpDomain.Assignment
@@ -74,6 +76,8 @@ type store struct {
 func newStore() *store {
 	return &store{
 		programs:     map[uuid.UUID]*corpDomain.Program{},
+		groups:       map[uuid.UUID]*corpDomain.Group{},
+		members:      map[uuid.UUID]map[uuid.UUID]*corpDomain.GroupMember{},
 		competencies: map[uuid.UUID]*corpDomain.Competency{},
 		paths:        map[uuid.UUID]*corpDomain.Path{},
 		assignments:  map[uuid.UUID]*corpDomain.Assignment{},
@@ -92,6 +96,7 @@ func (f memFactory) For(db.Executor) corpApp.Repos { return memRepos{f.s} }
 type memRepos struct{ s *store }
 
 func (r memRepos) Programs() corpApp.ProgramRepo        { return memPrograms{r.s} }
+func (r memRepos) Groups() corpApp.GroupRepo            { return memGroups{r.s} }
 func (r memRepos) Competencies() corpApp.CompetencyRepo { return memCompetencies{r.s} }
 func (r memRepos) Paths() corpApp.PathRepo              { return memPaths{r.s} }
 func (r memRepos) Assignments() corpApp.AssignmentRepo  { return memAssignments{r.s} }
@@ -540,5 +545,210 @@ func TestUnknownFieldRejected(t *testing.T) {
 	})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown field got %d, want 400", rec.Code)
+	}
+}
+
+type memGroups struct{ s *store }
+
+func (m memGroups) List(_ context.Context, tid uuid.UUID) ([]corpDomain.Group, error) {
+	out := []corpDomain.Group{}
+	for _, g := range m.s.groups {
+		if g.TenantID != tid {
+			continue
+		}
+		copied := *g
+		copied.Headcount = len(m.s.members[g.ID])
+		copied.Manager = ""
+		for _, member := range m.s.members[g.ID] {
+			if member.Role == corpDomain.GroupSupervisorRole {
+				copied.Manager = member.DisplayName
+				break
+			}
+		}
+		out = append(out, copied)
+	}
+	return out, nil
+}
+
+func (m memGroups) Get(_ context.Context, tid, id uuid.UUID) (*corpDomain.Group, error) {
+	g, ok := m.s.groups[id]
+	if !ok || g.TenantID != tid {
+		return nil, notFound("group")
+	}
+	copied := *g
+	copied.Headcount = len(m.s.members[g.ID])
+	return &copied, nil
+}
+
+func (m memGroups) Create(_ context.Context, g *corpDomain.Group) error {
+	copied := *g
+	m.s.groups[g.ID] = &copied
+	m.s.members[g.ID] = map[uuid.UUID]*corpDomain.GroupMember{}
+	return nil
+}
+
+func (m memGroups) SetState(_ context.Context, tid, id uuid.UUID, state string, _ time.Time) error {
+	g, err := m.Get(context.Background(), tid, id)
+	if err != nil {
+		return err
+	}
+	g.State = state
+	return nil
+}
+
+func (m memGroups) Members(_ context.Context, tid, groupID uuid.UUID) ([]corpDomain.GroupMember, error) {
+	out := []corpDomain.GroupMember{}
+	if _, ok := m.s.groups[groupID]; !ok {
+		return nil, notFound("group")
+	}
+	for _, member := range m.s.members[groupID] {
+		if member.GroupID == groupID {
+			out = append(out, *member)
+		}
+	}
+	return out, nil
+}
+
+func (m memGroups) AddMember(_ context.Context, _, groupID, userID uuid.UUID, role string, at time.Time) error {
+	if m.s.members[groupID] == nil {
+		m.s.members[groupID] = map[uuid.UUID]*corpDomain.GroupMember{}
+	}
+	m.s.members[groupID][userID] = &corpDomain.GroupMember{
+		GroupID: groupID, UserID: userID, Role: role,
+		DisplayName: m.s.names[userID], CreatedAt: at,
+	}
+	return nil
+}
+
+func (m memGroups) RemoveMember(_ context.Context, _, groupID, userID uuid.UUID) error {
+	if m.s.members[groupID] == nil {
+		return notFound("group member")
+	}
+	if _, ok := m.s.members[groupID][userID]; !ok {
+		return notFound("group member")
+	}
+	delete(m.s.members[groupID], userID)
+	return nil
+}
+
+func (m memGroups) ActiveMemberIDs(_ context.Context, _, groupID uuid.UUID) ([]uuid.UUID, error) {
+	out := []uuid.UUID{}
+	for id := range m.s.members[groupID] {
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+func (m memAssignments) CreateForGroup(_ context.Context, tid, pathID, groupID uuid.UUID,
+	dueAt time.Time, learnerIDs []uuid.UUID, _ uuid.UUID, at time.Time) (int, error) {
+	created := 0
+	for _, learnerID := range learnerIDs {
+		duplicate := false
+		for _, existing := range m.s.assignments {
+			if existing.TenantID == tid && existing.PathID == pathID && existing.LearnerUserID == learnerID {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		group := groupID
+		a := &corpDomain.Assignment{
+			ID: uuid.New(), TenantID: tid, PathID: pathID, LearnerUserID: learnerID,
+			GroupID: &group, DueAt: dueAt, State: corpDomain.AssignmentAssigned,
+			LearnerName: m.s.names[learnerID], CreatedAt: at,
+		}
+		m.s.assignments[a.ID] = a
+		created++
+	}
+	return created, nil
+}
+
+func TestEmployeeGroupMembershipAndGroupAssignment(t *testing.T) {
+	admin, supervisor, learner := uuid.New(), uuid.New(), uuid.New()
+	h := newHarness(t, true, fakeAccessor{})
+	h.h.workspaces.(fakeAccessor).roles[supervisor] = "supervisor"
+	h.h.workspaces.(fakeAccessor).roles[learner] = "learner"
+	h.store.names[supervisor] = "Sari"
+	h.store.names[learner] = "Budi"
+
+	rec := h.doAs(t, admin, http.MethodPost, "/tenants/acme/corporate/groups", map[string]any{
+		"name": "Operations", "description": "Site staff",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create group got %d: %s", rec.Code, rec.Body)
+	}
+	group := decode[groupDTO](t, rec)
+	if group.Name != "Operations" || group.State != corpDomain.StateActive {
+		t.Fatalf("unexpected group %#v", group)
+	}
+
+	for userID, role := range map[uuid.UUID]string{supervisor: "supervisor", learner: "member"} {
+		rec = h.doAs(t, admin, http.MethodPost, "/tenants/acme/corporate/groups/"+group.ID+"/members",
+			map[string]any{"userId": userID.String(), "role": role})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("add member got %d: %s", rec.Code, rec.Body)
+		}
+	}
+	rec = h.doAs(t, admin, http.MethodGet, "/tenants/acme/corporate/groups/"+group.ID+"/members", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("members got %d: %s", rec.Code, rec.Body)
+	}
+	members := decode[[]groupMemberDTO](t, rec)
+	if len(members) != 2 {
+		t.Fatalf("members = %d, want 2", len(members))
+	}
+
+	rec = h.doAs(t, admin, http.MethodGet, "/tenants/acme/corporate/overview", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("overview got %d: %s", rec.Code, rec.Body)
+	}
+	overview := decode[overviewDTO](t, rec)
+	if len(overview.Groups) != 1 || overview.Groups[0].Headcount != 2 || overview.Groups[0].Manager != "Sari" {
+		t.Fatalf("overview groups = %#v", overview.Groups)
+	}
+
+	rec = h.doAs(t, admin, http.MethodPost, "/tenants/acme/corporate/programs", map[string]any{"name": "Safety"})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create program got %d: %s", rec.Code, rec.Body)
+	}
+	program := decode[programDTO](t, rec)
+	rec = h.doAs(t, admin, http.MethodPost, "/tenants/acme/corporate/paths", map[string]any{
+		"programId": program.ID, "name": "Onboarding", "validityDays": 30,
+		"items": []map[string]any{{"title": "Intro", "required": true}},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create path got %d: %s", rec.Code, rec.Body)
+	}
+	path := decode[pathDTO](t, rec)
+	rec = h.doAs(t, admin, http.MethodPost,
+		"/tenants/acme/corporate/paths/"+path.ID+"/transition", map[string]any{"to": "active"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("activate path got %d: %s", rec.Code, rec.Body)
+	}
+	dueAt := time.Now().UTC().Add(72 * time.Hour).Format(time.RFC3339)
+	rec = h.doAs(t, admin, http.MethodPost, "/tenants/acme/corporate/groups/"+group.ID+"/assignments",
+		map[string]any{"pathId": path.ID, "dueAt": dueAt})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("group assignment got %d: %s", rec.Code, rec.Body)
+	}
+	first := decode[groupAssignmentDTO](t, rec)
+	if first.Created != 2 || first.Skipped != 0 {
+		t.Fatalf("first fan-out = %+v, want 2 created", first)
+	}
+	rec = h.doAs(t, admin, http.MethodPost, "/tenants/acme/corporate/groups/"+group.ID+"/assignments",
+		map[string]any{"pathId": path.ID, "dueAt": dueAt})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("repeat group assignment got %d: %s", rec.Code, rec.Body)
+	}
+	second := decode[groupAssignmentDTO](t, rec)
+	if second.Created != 0 || second.Skipped != 2 {
+		t.Fatalf("repeat fan-out = %+v, want 0 created / 2 skipped", second)
+	}
+
+	rec = h.doAs(t, supervisor, http.MethodPost, "/tenants/acme/corporate/groups", map[string]any{"name": "Denied"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("supervisor create group got %d, want 403", rec.Code)
 	}
 }

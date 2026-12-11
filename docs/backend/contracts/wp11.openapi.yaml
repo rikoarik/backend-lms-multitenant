@@ -42,6 +42,131 @@ paths:
         '403': { $ref: '#/components/responses/Denied' }
         '503': { $ref: '#/components/responses/Unavailable' }
 
+  /tenants/{tenantSlug}/corporate/groups:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [Corporate]
+      operationId: listCorporateGroups
+      summary: List employee groups with supervisor and derived headcount
+      x-provisional: true
+      responses:
+        '200':
+          description: Employee groups.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+    post:
+      tags: [Corporate]
+      operationId: createCorporateGroup
+      summary: Create an employee group (admin or branch admin)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmployeeGroupInput' }
+      responses:
+        '201':
+          description: Created group.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EmployeeGroupEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/corporate/groups/{groupId}/members:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - name: groupId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Corporate]
+      operationId: listCorporateGroupMembers
+      summary: List one group's membership
+      x-provisional: true
+      responses:
+        '200':
+          description: Group members.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupMemberListEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Corporate]
+      operationId: addCorporateGroupMember
+      summary: Add or update one active workspace member in a group
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupMemberInput' }
+      responses:
+        '201':
+          description: Group member.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupMemberEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /tenants/{tenantSlug}/corporate/groups/{groupId}/members/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - name: groupId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [Corporate]
+      operationId: removeCorporateGroupMember
+      summary: Remove one group membership; existing assignments stay
+      x-provisional: true
+      responses:
+        '204': { description: Membership removed. }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /tenants/{tenantSlug}/corporate/groups/{groupId}/assignments:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+      - name: groupId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Corporate]
+      operationId: assignCorporatePathToGroup
+      summary: Fan an active path out to every active group member (idempotent)
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GroupAssignmentInput' }
+      responses:
+        '201':
+          description: Fan-out outcome.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupAssignmentEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
   /tenants/{tenantSlug}/corporate/programs:
     parameters:
       - $ref: '#/components/parameters/TenantSlug'
@@ -983,6 +1108,9 @@ components:
             programs:
               type: array
               items: { $ref: '#/components/schemas/Program' }
+            groups:
+              type: array
+              items: { $ref: '#/components/schemas/EmployeeGroup' }
             competencies:
               type: array
               items: { $ref: '#/components/schemas/Competency' }
@@ -992,6 +1120,90 @@ components:
             assignments:
               type: array
               items: { $ref: '#/components/schemas/AssignmentView' }
+        correlationId: { type: string }
+
+    EmployeeGroup:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        branchId: { type: string, format: uuid, nullable: true }
+        name: { type: string }
+        description: { type: string }
+        state: { type: string, enum: [active, archived] }
+        manager: { type: string }
+        headcount: { type: integer }
+        createdAt: { type: string, format: date-time }
+
+    EmployeeGroupInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        description: { type: string }
+        branchId: { type: string, format: uuid, nullable: true }
+
+    GroupMember:
+      type: object
+      properties:
+        userId: { type: string, format: uuid }
+        displayName: { type: string }
+        role: { type: string, enum: [member, supervisor] }
+        createdAt: { type: string, format: date-time }
+
+    GroupMemberInput:
+      type: object
+      required: [userId]
+      properties:
+        userId: { type: string, format: uuid }
+        role: { type: string, enum: [member, supervisor] }
+
+    GroupAssignmentInput:
+      type: object
+      required: [pathId, dueAt]
+      properties:
+        pathId: { type: string, format: uuid }
+        dueAt: { type: string, format: date-time }
+
+    GroupAssignment:
+      type: object
+      properties:
+        groupId: { type: string, format: uuid }
+        pathId: { type: string, format: uuid }
+        created: { type: integer }
+        skipped: { type: integer }
+
+    EmployeeGroupEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/EmployeeGroup' }
+        correlationId: { type: string }
+
+    GroupListEnvelope:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/EmployeeGroup' }
+        correlationId: { type: string }
+
+    GroupMemberEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/GroupMember' }
+        correlationId: { type: string }
+
+    GroupMemberListEnvelope:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/GroupMember' }
+        correlationId: { type: string }
+
+    GroupAssignmentEnvelope:
+      type: object
+      properties:
+        data: { $ref: '#/components/schemas/GroupAssignment' }
         correlationId: { type: string }
 
     ProgramEnvelope:

@@ -47,11 +47,24 @@ type RepoFactory interface {
 // Repos groups the corporate repositories.
 type Repos interface {
 	Programs() ProgramRepo
+	Groups() GroupRepo
 	Competencies() CompetencyRepo
 	Paths() PathRepo
 	Assignments() AssignmentRepo
 	Evidence() EvidenceRepo
 	Completion() CompletionRepo
+}
+
+// GroupRepo persists employee groups and membership.
+type GroupRepo interface {
+	List(ctx context.Context, tenantID uuid.UUID) ([]domain.Group, error)
+	Get(ctx context.Context, tenantID, id uuid.UUID) (*domain.Group, error)
+	Create(ctx context.Context, g *domain.Group) error
+	SetState(ctx context.Context, tenantID, id uuid.UUID, state string, at time.Time) error
+	Members(ctx context.Context, tenantID, groupID uuid.UUID) ([]domain.GroupMember, error)
+	AddMember(ctx context.Context, tenantID, groupID, userID uuid.UUID, role string, at time.Time) error
+	RemoveMember(ctx context.Context, tenantID, groupID, userID uuid.UUID) error
+	ActiveMemberIDs(ctx context.Context, tenantID, groupID uuid.UUID) ([]uuid.UUID, error)
 }
 
 // ProgramRepo persists training programs.
@@ -82,6 +95,8 @@ type AssignmentRepo interface {
 	List(ctx context.Context, tenantID uuid.UUID, pathID, groupID *uuid.UUID) ([]domain.Assignment, error)
 	Get(ctx context.Context, tenantID, id uuid.UUID) (*domain.Assignment, error)
 	Create(ctx context.Context, a *domain.Assignment, actorID uuid.UUID) error
+	CreateForGroup(ctx context.Context, tenantID, pathID, groupID uuid.UUID, dueAt time.Time,
+		learnerIDs []uuid.UUID, actorID uuid.UUID, at time.Time) (created int, err error)
 	Extend(ctx context.Context, tenantID, id uuid.UUID, dueAt time.Time, reason string, actorID uuid.UUID, at time.Time) error
 	MarkCompleted(ctx context.Context, tenantID, id uuid.UUID, at time.Time) error
 }
@@ -140,6 +155,34 @@ type AssignmentInput struct {
 	DueAt         time.Time
 }
 
+// GroupInput creates an employee group.
+type GroupInput struct {
+	Name        string
+	Description string
+	BranchID    *uuid.UUID
+}
+
+// GroupMemberInput adds one employee to a group.
+type GroupMemberInput struct {
+	UserID uuid.UUID
+	Role   string
+}
+
+// GroupAssignmentInput assigns an active path to every active group member.
+type GroupAssignmentInput struct {
+	PathID  uuid.UUID
+	GroupID uuid.UUID
+	DueAt   time.Time
+}
+
+// GroupAssignmentResult reports the idempotent fan-out outcome.
+type GroupAssignmentResult struct {
+	GroupID uuid.UUID
+	PathID  uuid.UUID
+	Created int
+	Skipped int
+}
+
 // ExtensionInput moves an assignment's due date.
 type ExtensionInput struct {
 	DueAt  time.Time
@@ -166,6 +209,7 @@ type AssignmentView struct {
 // Overview is the corporate workspace read model.
 type Overview struct {
 	Programs     []domain.Program
+	Groups       []domain.Group
 	Competencies []domain.Competency
 	Paths        []domain.Path
 	Assignments  []AssignmentView

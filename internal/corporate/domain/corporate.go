@@ -89,6 +89,73 @@ type Path struct {
 	CreatedAt    time.Time
 }
 
+// Group is an employee group with an optional branch and one supervisor.
+// Membership is the source of headcount; no counter is stored.
+type Group struct {
+	ID          uuid.UUID
+	TenantID    uuid.UUID
+	BranchID    *uuid.UUID
+	Name        string
+	Description string
+	State       string
+	Manager     string
+	Headcount   int
+	CreatedAt   time.Time
+}
+
+// GroupMember is one employee in a group. DisplayName comes from the user row.
+type GroupMember struct {
+	GroupID     uuid.UUID
+	UserID      uuid.UUID
+	Role        string
+	DisplayName string
+	CreatedAt   time.Time
+}
+
+// Group membership roles.
+const (
+	GroupMemberRole     = "member"
+	GroupSupervisorRole = "supervisor"
+)
+
+// ValidGroupRole reports whether role is a known group membership role.
+func ValidGroupRole(role string) bool {
+	return role == GroupMemberRole || role == GroupSupervisorRole
+}
+
+// NormalizeGroup validates a group name and description and defaults state.
+func NormalizeGroup(g *Group) error {
+	g.Name = strings.TrimSpace(g.Name)
+	g.Description = strings.TrimSpace(g.Description)
+	if g.Name == "" {
+		return errValidation("group name is required")
+	}
+	if utf8.RuneCountInString(g.Name) > 160 {
+		return errValidation("group name must be 160 characters or fewer")
+	}
+	if utf8.RuneCountInString(g.Description) > 2000 {
+		return errValidation("group description must be 2000 characters or fewer")
+	}
+	if g.State == "" {
+		g.State = StateActive
+	}
+	if g.State != StateActive && g.State != StateArchived {
+		return errValidation("group state must be active or archived")
+	}
+	return nil
+}
+
+// CanManageGroups gates group and membership writes. Branch scoping is applied
+// by the caller once the branch grant exists; this predicate is tenant-wide.
+func CanManageGroups(role string) bool {
+	switch role {
+	case RoleOwner, RoleAdmin, RoleBranchAdmin:
+		return true
+	default:
+		return false
+	}
+}
+
 // Assignment links a path to an employee with a server-owned due date.
 type Assignment struct {
 	ID              uuid.UUID

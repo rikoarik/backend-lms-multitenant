@@ -30,6 +30,7 @@ func (f *Factory) For(exec db.Executor) corpApp.Repos { return &repos{exec: exec
 type repos struct{ exec db.Executor }
 
 func (r *repos) Programs() corpApp.ProgramRepo        { return &ProgramRepo{exec: r.exec} }
+func (r *repos) Groups() corpApp.GroupRepo            { return &GroupRepo{exec: r.exec} }
 func (r *repos) Competencies() corpApp.CompetencyRepo { return &CompetencyRepo{exec: r.exec} }
 func (r *repos) Paths() corpApp.PathRepo              { return &PathRepo{exec: r.exec} }
 func (r *repos) Assignments() corpApp.AssignmentRepo  { return &AssignmentRepo{exec: r.exec} }
@@ -335,6 +336,20 @@ func (r *AssignmentRepo) Create(ctx context.Context, a *corpDomain.Assignment, a
 	return db.MapError(err, "assignment")
 }
 
+func (r *AssignmentRepo) CreateForGroup(ctx context.Context, tenantID, pathID, groupID uuid.UUID, dueAt time.Time,
+	learnerIDs []uuid.UUID, actorID uuid.UUID, at time.Time) (int, error) {
+	tag, err := r.exec.Exec(ctx, `INSERT INTO corporate_assignments
+		(id, tenant_id, path_id, learner_user_id, group_id, due_at, state, assigned_by, created_at, updated_at)
+		SELECT gen_random_uuid(), $1, $2, member, $3, $4, 'assigned', $5, $6, $6
+		FROM unnest($7::uuid[]) AS member
+		ON CONFLICT (tenant_id, path_id, learner_user_id) DO NOTHING`,
+		tenantID, pathID, groupID, dueAt, actorID, at, learnerIDs)
+	if err != nil {
+		return 0, db.MapError(err, "group assignment")
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 func (r *AssignmentRepo) Extend(ctx context.Context, tenantID, id uuid.UUID, dueAt time.Time, reason string, actorID uuid.UUID, at time.Time) error {
 	tag, err := r.exec.Exec(ctx, `UPDATE corporate_assignments
 		SET due_at = $3, extended_at = $4, extension_reason = $5, updated_at = $4
@@ -446,4 +461,143 @@ func (r *CompletionRepo) ByCourse(ctx context.Context, tenantID, learnerID uuid.
 		out[c.CourseID] = c
 	}
 	return out, db.MapError(rows.Err(), "completion")
+}
+
+// ---------------------------------------------------------------------------
+// Groups
+// ---------------------------------------------------------------------------
+
+type GroupRepo struct{ exec db.Executor }
+
+const groupSelect = `SELECT g.id, g.tenant_id, g.branch_id, g.name, g.description, g.state, g.created_at,
+	COALESCE((SELECT u.display_name FROM corporate_group_members m
+		JOIN users u ON u.id = m.user_id
+		WHERE m.tenant_id = g.tenant_id AND m.group_id = g.id AND m.role = 'supervisor'
+		ORDER BY m.created_at, u.display_name LIMIT 1), '') AS manager,
+	(SELECT count(*)::int FROM corporate_group_members m
+		WHERE m.tenant_id = g.tenant_id AND m.group_id = g.id) AS headcount
+	FROM corporate_groups g`
+
+func scanGroup(row pgx.Row) (*corpDomain.Group, error) {
+	var g corpDomain.Group
+	if err := row.Scan(&g.ID, &g.TenantID, &g.BranchID, &g.Name, &g.Description,
+		&g.State, &g.CreatedAt, &g.Manager, &g.Headcount); err != nil {
+		return nil, err
+	}
+	return &g, nil
+}
+
+func (r *GroupRepo) List(ctx context.Context, tenantID uuid.UUID) ([]corpDomain.Group, error) {
+	rows, err := r.exec.Query(ctx, groupSelect+` WHERE g.tenant_id = $1 ORDER BY g.name`, tenantID)
+	if err != nil {
+		return nil, db.MapError(err, "groups not found")
+	}
+	defer rows.Close()
+	out := make([]corpDomain.Group, 0)
+	for rows.Next() {
+		g, err := scanGroup(rows)
+		if err != nil {
+			return nil, db.MapError(err, "group row")
+		}
+		out = append(out, *g)
+	}
+	return out, db.MapError(rows.Err(), "groups")
+}
+
+func (r *GroupRepo) Get(ctx context.Context, tenantID, id uuid.UUID) (*corpDomain.Group, error) {
+	row := r.exec.QueryRow(ctx, groupSelect+` WHERE g.tenant_id = $1 AND g.id = $2`, tenantID, id)
+	g, err := scanGroup(row)
+	if err != nil {
+		return nil, db.MapError(err, "group not found")
+	}
+	return g, nil
+}
+
+func (r *GroupRepo) Create(ctx context.Context, g *corpDomain.Group) error {
+	_, err := r.exec.Exec(ctx, `INSERT INTO corporate_groups
+		(id, tenant_id, branch_id, name, description, state, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`,
+		g.ID, g.TenantID, g.BranchID, g.Name, g.Description, g.State, g.CreatedAt)
+	return db.MapError(err, "failed to create group")
+}
+
+func (r *GroupRepo) SetState(ctx context.Context, tenantID, id uuid.UUID, state string, at time.Time) error {
+	tag, err := r.exec.Exec(ctx, `UPDATE corporate_groups SET state = $3, updated_at = $4
+		WHERE tenant_id = $1 AND id = $2`, tenantID, id, state, at)
+	if err != nil {
+		return db.MapError(err, "failed to update group")
+	}
+	if tag.RowsAffected() == 0 {
+		return apperror.New(apperror.CodeNotFound, "group not found")
+	}
+	return nil
+}
+
+func (r *GroupRepo) Members(ctx context.Context, tenantID, groupID uuid.UUID) ([]corpDomain.GroupMember, error) {
+	rows, err := r.exec.Query(ctx, `SELECT m.group_id, m.user_id, m.role, COALESCE(u.display_name, ''), m.created_at
+		FROM corporate_group_members m LEFT JOIN users u ON u.id = m.user_id
+		WHERE m.tenant_id = $1 AND m.group_id = $2
+		ORDER BY m.role DESC, u.display_name`, tenantID, groupID)
+	if err != nil {
+		return nil, db.MapError(err, "group members not found")
+	}
+	defer rows.Close()
+	out := make([]corpDomain.GroupMember, 0)
+	for rows.Next() {
+		var m corpDomain.GroupMember
+		if err := rows.Scan(&m.GroupID, &m.UserID, &m.Role, &m.DisplayName, &m.CreatedAt); err != nil {
+			return nil, db.MapError(err, "group member row")
+		}
+		out = append(out, m)
+	}
+	return out, db.MapError(rows.Err(), "group members")
+}
+
+func (r *GroupRepo) AddMember(
+	ctx context.Context, tenantID, groupID, userID uuid.UUID, role string, at time.Time,
+) error {
+	tag, err := r.exec.Exec(ctx, `INSERT INTO corporate_group_members (tenant_id, group_id, user_id, role, created_at)
+		SELECT $1, $2, $3, $4, $5 FROM memberships mm
+		WHERE mm.tenant_id = $1 AND mm.user_id = $3 AND mm.status = 'active'
+		ON CONFLICT (group_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
+		tenantID, groupID, userID, role, at)
+	if err != nil {
+		return db.MapError(err, "failed to add group member")
+	}
+	if tag.RowsAffected() == 0 {
+		return apperror.New(apperror.CodeNotFound, "active workspace member not found")
+	}
+	return nil
+}
+
+func (r *GroupRepo) RemoveMember(ctx context.Context, tenantID, groupID, userID uuid.UUID) error {
+	tag, err := r.exec.Exec(ctx, `DELETE FROM corporate_group_members
+		WHERE tenant_id = $1 AND group_id = $2 AND user_id = $3`, tenantID, groupID, userID)
+	if err != nil {
+		return db.MapError(err, "failed to remove group member")
+	}
+	if tag.RowsAffected() == 0 {
+		return apperror.New(apperror.CodeNotFound, "group member not found")
+	}
+	return nil
+}
+
+func (r *GroupRepo) ActiveMemberIDs(ctx context.Context, tenantID, groupID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := r.exec.Query(ctx, `SELECT m.user_id FROM corporate_group_members m
+		JOIN memberships mm ON mm.tenant_id = m.tenant_id AND mm.user_id = m.user_id
+		WHERE m.tenant_id = $1 AND m.group_id = $2 AND mm.status = 'active'
+		ORDER BY m.created_at`, tenantID, groupID)
+	if err != nil {
+		return nil, db.MapError(err, "group members not found")
+	}
+	defer rows.Close()
+	out := make([]uuid.UUID, 0)
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, db.MapError(err, "group member id")
+		}
+		out = append(out, id)
+	}
+	return out, db.MapError(rows.Err(), "group members")
 }

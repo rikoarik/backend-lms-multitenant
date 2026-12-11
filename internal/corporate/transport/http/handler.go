@@ -33,6 +33,12 @@ func NewHandler(svc *corpApp.Service, workspaces corpApp.WorkspaceAccessor) *Han
 // TenantRoutes mounts authenticated corporate routes.
 func (h *Handler) TenantRoutes(r chi.Router) {
 	r.Get("/tenants/{tenantSlug}/corporate/overview", h.Overview)
+	r.Get("/tenants/{tenantSlug}/corporate/groups", h.Groups)
+	r.Post("/tenants/{tenantSlug}/corporate/groups", h.CreateGroup)
+	r.Get("/tenants/{tenantSlug}/corporate/groups/{groupId}/members", h.GroupMembers)
+	r.Post("/tenants/{tenantSlug}/corporate/groups/{groupId}/members", h.AddGroupMember)
+	r.Delete("/tenants/{tenantSlug}/corporate/groups/{groupId}/members/{userId}", h.RemoveGroupMember)
+	r.Post("/tenants/{tenantSlug}/corporate/groups/{groupId}/assignments", h.AssignGroup)
 	r.Post("/tenants/{tenantSlug}/corporate/programs", h.CreateProgram)
 	r.Post("/tenants/{tenantSlug}/corporate/competencies", h.CreateCompetency)
 	r.Post("/tenants/{tenantSlug}/corporate/paths", h.CreatePath)
@@ -221,9 +227,47 @@ func toEvidenceDTO(e corpDomain.Evidence) evidenceDTO {
 
 type overviewDTO struct {
 	Programs     []programDTO        `json:"programs"`
+	Groups       []groupDTO          `json:"groups"`
 	Competencies []competencyDTO     `json:"competencies"`
 	Paths        []pathDTO           `json:"paths"`
 	Assignments  []assignmentViewDTO `json:"assignments"`
+}
+
+type groupDTO struct {
+	ID          string  `json:"id"`
+	BranchID    *string `json:"branchId,omitempty"`
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	State       string  `json:"state"`
+	Manager     string  `json:"manager"`
+	Headcount   int     `json:"headcount"`
+	CreatedAt   string  `json:"createdAt"`
+}
+
+func toGroupDTO(g corpDomain.Group) groupDTO {
+	dto := groupDTO{
+		ID: g.ID.String(), Name: g.Name, Description: g.Description, State: g.State,
+		Manager: g.Manager, Headcount: g.Headcount, CreatedAt: g.CreatedAt.UTC().Format(time.RFC3339),
+	}
+	if g.BranchID != nil {
+		s := g.BranchID.String()
+		dto.BranchID = &s
+	}
+	return dto
+}
+
+type groupMemberDTO struct {
+	UserID      string `json:"userId"`
+	DisplayName string `json:"displayName"`
+	Role        string `json:"role"`
+	CreatedAt   string `json:"createdAt"`
+}
+
+func toGroupMemberDTO(m corpDomain.GroupMember) groupMemberDTO {
+	return groupMemberDTO{
+		UserID: m.UserID.String(), DisplayName: m.DisplayName, Role: m.Role,
+		CreatedAt: m.CreatedAt.UTC().Format(time.RFC3339),
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -243,12 +287,16 @@ func (h *Handler) Overview(w http.ResponseWriter, r *http.Request) {
 	}
 	dto := overviewDTO{
 		Programs:     make([]programDTO, 0, len(out.Programs)),
+		Groups:       make([]groupDTO, 0, len(out.Groups)),
 		Competencies: make([]competencyDTO, 0, len(out.Competencies)),
 		Paths:        make([]pathDTO, 0, len(out.Paths)),
 		Assignments:  make([]assignmentViewDTO, 0, len(out.Assignments)),
 	}
 	for _, p := range out.Programs {
 		dto.Programs = append(dto.Programs, toProgramDTO(p))
+	}
+	for _, g := range out.Groups {
+		dto.Groups = append(dto.Groups, toGroupDTO(g))
 	}
 	for _, c := range out.Competencies {
 		dto.Competencies = append(dto.Competencies, toCompetencyDTO(c))
@@ -588,4 +636,187 @@ func parseTime(w http.ResponseWriter, r *http.Request, raw, field string) (time.
 		return time.Time{}, false
 	}
 	return t.UTC(), true
+}
+
+// ---------------------------------------------------------------------------
+// Employee groups
+// ---------------------------------------------------------------------------
+
+// Groups lists employee groups with their manager and headcount.
+func (h *Handler) Groups(w http.ResponseWriter, r *http.Request) {
+	access, actor, ok := h.requireAccess(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.svc.Overview(r.Context(), actor, access)
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	groups := make([]groupDTO, 0, len(out.Groups))
+	for _, g := range out.Groups {
+		groups = append(groups, toGroupDTO(g))
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, groups)
+}
+
+type createGroupRequest struct {
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	BranchID    *string `json:"branchId"`
+}
+
+// CreateGroup creates an employee group.
+func (h *Handler) CreateGroup(w http.ResponseWriter, r *http.Request) {
+	access, actor, ok := h.requireAccess(w, r)
+	if !ok {
+		return
+	}
+	var req createGroupRequest
+	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	var branchID *uuid.UUID
+	if req.BranchID != nil && strings.TrimSpace(*req.BranchID) != "" {
+		id, ok := parseUUID(w, r, *req.BranchID, "branchId")
+		if !ok {
+			return
+		}
+		branchID = &id
+	}
+	g, err := h.svc.CreateGroup(r.Context(), actor, access, corpApp.GroupInput{
+		Name: req.Name, Description: req.Description, BranchID: branchID,
+	})
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, r, http.StatusCreated, toGroupDTO(*g))
+}
+
+// GroupMembers lists one group's membership.
+func (h *Handler) GroupMembers(w http.ResponseWriter, r *http.Request) {
+	access, actor, ok := h.requireAccess(w, r)
+	if !ok {
+		return
+	}
+	groupID, ok := parseUUID(w, r, chi.URLParam(r, "groupId"), "groupId")
+	if !ok {
+		return
+	}
+	out, err := h.svc.GroupMembers(r.Context(), actor, access, groupID)
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	members := make([]groupMemberDTO, 0, len(out))
+	for _, m := range out {
+		members = append(members, toGroupMemberDTO(m))
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, members)
+}
+
+type addGroupMemberRequest struct {
+	UserID string `json:"userId"`
+	Role   string `json:"role"`
+}
+
+// AddGroupMember adds or updates one group membership.
+func (h *Handler) AddGroupMember(w http.ResponseWriter, r *http.Request) {
+	access, actor, ok := h.requireAccess(w, r)
+	if !ok {
+		return
+	}
+	groupID, ok := parseUUID(w, r, chi.URLParam(r, "groupId"), "groupId")
+	if !ok {
+		return
+	}
+	var req addGroupMemberRequest
+	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	userID, ok := parseUUID(w, r, req.UserID, "userId")
+	if !ok {
+		return
+	}
+	m, err := h.svc.AddGroupMember(r.Context(), actor, access, groupID, corpApp.GroupMemberInput{
+		UserID: userID, Role: req.Role,
+	})
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, r, http.StatusCreated, toGroupMemberDTO(*m))
+}
+
+// RemoveGroupMember removes one membership row.
+func (h *Handler) RemoveGroupMember(w http.ResponseWriter, r *http.Request) {
+	access, actor, ok := h.requireAccess(w, r)
+	if !ok {
+		return
+	}
+	groupID, ok := parseUUID(w, r, chi.URLParam(r, "groupId"), "groupId")
+	if !ok {
+		return
+	}
+	userID, ok := parseUUID(w, r, chi.URLParam(r, "userId"), "userId")
+	if !ok {
+		return
+	}
+	if err := h.svc.RemoveGroupMember(r.Context(), actor, access, groupID, userID); err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	httpapi.WriteNoContent(w, r)
+}
+
+type assignGroupRequest struct {
+	PathID string `json:"pathId"`
+	DueAt  string `json:"dueAt"`
+}
+
+type groupAssignmentDTO struct {
+	GroupID string `json:"groupId"`
+	PathID  string `json:"pathId"`
+	Created int    `json:"created"`
+	Skipped int    `json:"skipped"`
+}
+
+// AssignGroup fans an active path out to every active group member.
+func (h *Handler) AssignGroup(w http.ResponseWriter, r *http.Request) {
+	access, actor, ok := h.requireAccess(w, r)
+	if !ok {
+		return
+	}
+	groupID, ok := parseUUID(w, r, chi.URLParam(r, "groupId"), "groupId")
+	if !ok {
+		return
+	}
+	var req assignGroupRequest
+	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	pathID, ok := parseUUID(w, r, req.PathID, "pathId")
+	if !ok {
+		return
+	}
+	dueAt, err := time.Parse(time.RFC3339, strings.TrimSpace(req.DueAt))
+	if err != nil {
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "dueAt must be an RFC3339 timestamp"))
+		return
+	}
+	out, err := h.svc.AssignPathToGroup(r.Context(), actor, access, corpApp.GroupAssignmentInput{
+		PathID: pathID, GroupID: groupID, DueAt: dueAt,
+	})
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, r, http.StatusCreated, groupAssignmentDTO{
+		GroupID: out.GroupID.String(), PathID: out.PathID.String(),
+		Created: out.Created, Skipped: out.Skipped,
+	})
 }

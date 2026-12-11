@@ -104,6 +104,15 @@ func (s *Service) Overview(ctx context.Context, actor authn.Actor, access Worksp
 			return err
 		}
 		out = Overview{Programs: programs, Competencies: competencies, Paths: paths, Assignments: views}
+		// Learners see only their own assignments; group names and headcount are
+		// organisation data, so they are withheld from the learner view.
+		if access.Role != domain.RoleLearner {
+			groups, err := repos.Groups().List(ctx, access.TenantID)
+			if err != nil {
+				return err
+			}
+			out.Groups = groups
+		}
 		return nil
 	})
 	if err != nil {
