@@ -105,13 +105,24 @@ func (s *Service) Overview(ctx context.Context, actor authn.Actor, access Worksp
 		}
 		out = Overview{Programs: programs, Competencies: competencies, Paths: paths, Assignments: views}
 		// Learners see only their own assignments; group names and headcount are
-		// organisation data, so they are withheld from the learner view.
+		// organisation data, so they are withheld from the learner view. Other
+		// roles see only groups inside their verified branch scope.
 		if access.Role != domain.RoleLearner {
 			groups, err := repos.Groups().List(ctx, access.TenantID)
 			if err != nil {
 				return err
 			}
-			out.Groups = groups
+			visible := groups[:0]
+			for i := range groups {
+				granted, err := access.groupViewGranted(ctx, repos, &groups[i], actor.UserID)
+				if err != nil {
+					return err
+				}
+				if granted {
+					visible = append(visible, groups[i])
+				}
+			}
+			out.Groups = visible
 		}
 		return nil
 	})

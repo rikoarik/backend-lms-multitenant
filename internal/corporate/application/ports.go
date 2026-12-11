@@ -67,6 +67,7 @@ type GroupRepo interface {
 	AddMember(ctx context.Context, tenantID, groupID, userID uuid.UUID, role string, at time.Time) error
 	RemoveMember(ctx context.Context, tenantID, groupID, userID uuid.UUID) error
 	ActiveMemberIDs(ctx context.Context, tenantID, groupID uuid.UUID) ([]uuid.UUID, error)
+	Supervises(ctx context.Context, tenantID, groupID, userID uuid.UUID) (bool, error)
 }
 
 // ProgramRepo persists training programs.

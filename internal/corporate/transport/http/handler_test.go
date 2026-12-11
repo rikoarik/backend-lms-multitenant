@@ -37,6 +37,7 @@ type fakeAccessor struct {
 	preset string
 	fixed  string
 	roles  map[uuid.UUID]string
+	grants map[uuid.UUID][]uuid.UUID
 }
 
 func (a fakeAccessor) WorkspaceAccess(_ context.Context, actor authn.Actor, slug string) (corpApp.WorkspaceAccess, error) {
@@ -54,6 +55,8 @@ func (a fakeAccessor) WorkspaceAccess(_ context.Context, actor authn.Actor, slug
 	}
 	return corpApp.WorkspaceAccess{
 		TenantID: tenantID, TenantSlug: slug, TenantName: "Acme", Preset: preset, Lifecycle: "active", Role: role,
+		BranchIDs:              a.grants[actor.UserID],
+		TenantWideBranchAccess: role == "owner" || role == "admin",
 	}, nil
 }
 
@@ -596,6 +599,11 @@ func (m memGroups) SetState(_ context.Context, tid, id uuid.UUID, state string, 
 	return nil
 }
 
+func (m memGroups) Supervises(_ context.Context, _, groupID, userID uuid.UUID) (bool, error) {
+	member, ok := m.s.members[groupID][userID]
+	return ok && member != nil && member.Role == corpDomain.GroupSupervisorRole, nil
+}
+
 func (m memGroups) Members(_ context.Context, tid, groupID uuid.UUID) ([]corpDomain.GroupMember, error) {
 	out := []corpDomain.GroupMember{}
 	if _, ok := m.s.groups[groupID]; !ok {
@@ -663,6 +671,46 @@ func (m memAssignments) CreateForGroup(_ context.Context, tid, pathID, groupID u
 		created++
 	}
 	return created, nil
+}
+
+func TestBranchAdminSeesOnlyGrantedGroups(t *testing.T) {
+	branchAdmin, otherBranchAdmin := uuid.New(), uuid.New()
+	branchA, branchB := uuid.New(), uuid.New()
+	accessor := fakeAccessor{
+		roles: map[uuid.UUID]string{
+			branchAdmin:      "branch_admin",
+			otherBranchAdmin: "branch_admin",
+		},
+		grants: map[uuid.UUID][]uuid.UUID{branchAdmin: {branchA}},
+	}
+	h := newHarness(t, true, accessor)
+	for _, branch := range []uuid.UUID{branchA, branchB} {
+		rec := h.doAs(t, uuid.New(), http.MethodPost, "/tenants/acme/corporate/groups", map[string]any{
+			"name": "Group " + branch.String()[:4], "branchId": branch.String(),
+		})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("tenant-wide create group got %d: %s", rec.Code, rec.Body)
+		}
+	}
+	rec := h.doAs(t, branchAdmin, http.MethodGet, "/tenants/acme/corporate/overview", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("granted overview got %d: %s", rec.Code, rec.Body)
+	}
+	overview := decode[overviewDTO](t, rec)
+	if len(overview.Groups) != 1 || *overview.Groups[0].BranchID != branchA.String() {
+		t.Fatalf("granted overview groups = %#v", overview.Groups)
+	}
+	rec = h.doAs(t, branchAdmin, http.MethodPost, "/tenants/acme/corporate/groups", map[string]any{
+		"name": "Denied branch", "branchId": branchB.String(),
+	})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("ungranted create got %d, want 403", rec.Code)
+	}
+	rec = h.doAs(t, otherBranchAdmin, http.MethodGet,
+		"/tenants/acme/corporate/groups/"+overview.Groups[0].ID+"/members", nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("ungranted member read got %d, want 403", rec.Code)
+	}
 }
 
 func TestEmployeeGroupMembershipAndGroupAssignment(t *testing.T) {
@@ -745,6 +793,24 @@ func TestEmployeeGroupMembershipAndGroupAssignment(t *testing.T) {
 	second := decode[groupAssignmentDTO](t, rec)
 	if second.Created != 0 || second.Skipped != 2 {
 		t.Fatalf("repeat fan-out = %+v, want 0 created / 2 skipped", second)
+	}
+
+	// A supervisor member reads only the group they supervise — not one they
+	// merely belong to, and never via a membership write.
+	outsiderSupervisor := uuid.New()
+	h.h.workspaces.(fakeAccessor).roles[outsiderSupervisor] = "supervisor"
+	rec = h.doAs(t, supervisor, http.MethodGet, "/tenants/acme/corporate/groups/"+group.ID+"/members", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("supervised members got %d, want 200: %s", rec.Code, rec.Body)
+	}
+	rec = h.doAs(t, outsiderSupervisor, http.MethodGet, "/tenants/acme/corporate/groups/"+group.ID+"/members", nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("unsupervised members got %d, want 403", rec.Code)
+	}
+	rec = h.doAs(t, supervisor, http.MethodPost, "/tenants/acme/corporate/groups/"+group.ID+"/members",
+		map[string]any{"userId": learner.String(), "role": "member"})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("supervisor add member got %d, want 403", rec.Code)
 	}
 
 	rec = h.doAs(t, supervisor, http.MethodPost, "/tenants/acme/corporate/groups", map[string]any{"name": "Denied"})

@@ -472,10 +472,13 @@ type GroupRepo struct{ exec db.Executor }
 const groupSelect = `SELECT g.id, g.tenant_id, g.branch_id, g.name, g.description, g.state, g.created_at,
 	COALESCE((SELECT u.display_name FROM corporate_group_members m
 		JOIN users u ON u.id = m.user_id
+		JOIN memberships mm ON mm.tenant_id = m.tenant_id AND mm.user_id = m.user_id
 		WHERE m.tenant_id = g.tenant_id AND m.group_id = g.id AND m.role = 'supervisor'
+		  AND mm.status = 'active'
 		ORDER BY m.created_at, u.display_name LIMIT 1), '') AS manager,
 	(SELECT count(*)::int FROM corporate_group_members m
-		WHERE m.tenant_id = g.tenant_id AND m.group_id = g.id) AS headcount
+		JOIN memberships mm ON mm.tenant_id = m.tenant_id AND mm.user_id = m.user_id
+		WHERE m.tenant_id = g.tenant_id AND m.group_id = g.id AND mm.status = 'active') AS headcount
 	FROM corporate_groups g`
 
 func scanGroup(row pgx.Row) (*corpDomain.Group, error) {
@@ -514,11 +517,18 @@ func (r *GroupRepo) Get(ctx context.Context, tenantID, id uuid.UUID) (*corpDomai
 }
 
 func (r *GroupRepo) Create(ctx context.Context, g *corpDomain.Group) error {
-	_, err := r.exec.Exec(ctx, `INSERT INTO corporate_groups
+	tag, err := r.exec.Exec(ctx, `INSERT INTO corporate_groups
 		(id, tenant_id, branch_id, name, description, state, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`,
+		SELECT $1, $2, $3, $4, $5, $6, $7, $7
+		WHERE ($3::uuid IS NULL OR EXISTS (SELECT FROM branches WHERE tenant_id=$2 AND id=$3))`,
 		g.ID, g.TenantID, g.BranchID, g.Name, g.Description, g.State, g.CreatedAt)
-	return db.MapError(err, "failed to create group")
+	if err != nil {
+		return db.MapError(err, "failed to create group")
+	}
+	if tag.RowsAffected() == 0 {
+		return apperror.New(apperror.CodeNotFound, "the branch is not in this workspace")
+	}
+	return nil
 }
 
 func (r *GroupRepo) SetState(ctx context.Context, tenantID, id uuid.UUID, state string, at time.Time) error {
@@ -580,6 +590,19 @@ func (r *GroupRepo) RemoveMember(ctx context.Context, tenantID, groupID, userID 
 		return apperror.New(apperror.CodeNotFound, "group member not found")
 	}
 	return nil
+}
+
+func (r *GroupRepo) Supervises(ctx context.Context, tenantID, groupID, userID uuid.UUID) (bool, error) {
+	var ok bool
+	err := r.exec.QueryRow(ctx, `SELECT EXISTS(
+		SELECT FROM corporate_group_members m
+		JOIN memberships mm ON mm.tenant_id = m.tenant_id AND mm.user_id = m.user_id
+		WHERE m.tenant_id = $1 AND m.group_id = $2 AND m.user_id = $3
+		  AND m.role = 'supervisor' AND mm.status = 'active')`, tenantID, groupID, userID).Scan(&ok)
+	if err != nil {
+		return false, db.MapError(err, "group supervisor check")
+	}
+	return ok, nil
 }
 
 func (r *GroupRepo) ActiveMemberIDs(ctx context.Context, tenantID, groupID uuid.UUID) ([]uuid.UUID, error) {

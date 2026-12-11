@@ -12,13 +12,76 @@ import (
 	"github.com/dexotic/dexotic-lms/internal/shared/db"
 )
 
-// CreateGroup creates an active employee group. Branch scoping is applied by
-// the caller once the branch grant exists; owners/admins remain tenant-wide.
+// CanAccessBranch reports whether the verified workspace grants cover a
+// branch. A nil branch is tenant-scoped; only tenant-wide roles see it.
+func (a WorkspaceAccess) CanAccessBranch(branchID *uuid.UUID) bool {
+	if branchID == nil || *branchID == uuid.Nil {
+		return a.TenantWideBranchAccess
+	}
+	if a.TenantWideBranchAccess {
+		return true
+	}
+	for _, id := range a.BranchIDs {
+		if id == *branchID {
+			return true
+		}
+	}
+	return false
+}
+
+func (a WorkspaceAccess) canViewGroup(group *domain.Group, supervises bool) bool {
+	switch a.Role {
+	case domain.RoleOwner, domain.RoleAdmin:
+		return true
+	case domain.RoleSupervisor:
+		return supervises
+	case domain.RoleBranchAdmin:
+		return a.CanAccessBranch(group.BranchID)
+	default:
+		return false
+	}
+}
+
+func (a WorkspaceAccess) canManageGroup(group *domain.Group, supervises bool) bool {
+	if !domain.CanManageGroups(a.Role) {
+		return false
+	}
+	return a.canViewGroup(group, supervises)
+}
+
+// groupViewGranted reports whether the actor may see this group: owners and
+// admins tenant-wide, branch admins only inside a granted branch, and a
+// supervisor only for a group where they are the supervisor member.
+func (a WorkspaceAccess) groupViewGranted(
+	ctx context.Context, repos Repos, group *domain.Group, actorID uuid.UUID,
+) (bool, error) {
+	switch a.Role {
+	case domain.RoleOwner, domain.RoleAdmin:
+		return true, nil
+	case domain.RoleSupervisor:
+		return repos.Groups().Supervises(ctx, a.TenantID, group.ID, actorID)
+	case domain.RoleBranchAdmin:
+		return a.CanAccessBranch(group.BranchID), nil
+	default:
+		return false, nil
+	}
+}
+
+func deniedBranch() error {
+	return apperror.New(apperror.CodeDenied, "branch access denied for this group")
+}
+
+// CreateGroup creates an active employee group. A branched group requires a
+// current branch grant; owners/admins remain tenant-wide. The insert validates
+// any submitted branch belongs to the tenant.
 func (s *Service) CreateGroup(
 	ctx context.Context, actor authn.Actor, access WorkspaceAccess, in GroupInput,
 ) (*domain.Group, error) {
 	if !domain.CanManageGroups(access.Role) {
 		return nil, apperror.New(apperror.CodeDenied, "employee groups require an administrator grant")
+	}
+	if !access.CanAccessBranch(in.BranchID) {
+		return nil, deniedBranch()
 	}
 	if err := s.ensureCorporate(ctx, actor, access); err != nil {
 		return nil, err
@@ -52,8 +115,16 @@ func (s *Service) GroupMembers(
 	var out []domain.GroupMember
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		if _, err := repos.Groups().Get(ctx, access.TenantID, groupID); err != nil {
+		group, err := repos.Groups().Get(ctx, access.TenantID, groupID)
+		if err != nil {
 			return err
+		}
+		granted, err := access.groupViewGranted(ctx, repos, group, actor.UserID)
+		if err != nil {
+			return err
+		}
+		if !granted {
+			return deniedBranch()
 		}
 		members, err := repos.Groups().Members(ctx, access.TenantID, groupID)
 		if err != nil {
@@ -96,6 +167,13 @@ func (s *Service) AddGroupMember(
 		if err != nil {
 			return err
 		}
+		granted, err := access.groupViewGranted(ctx, repos, group, actor.UserID)
+		if err != nil {
+			return err
+		}
+		if !access.canManageGroup(group, granted) {
+			return deniedBranch()
+		}
 		if group.State != domain.StateActive {
 			return apperror.New(apperror.CodeConflict, "an archived group cannot accept members")
 		}
@@ -120,8 +198,16 @@ func (s *Service) RemoveGroupMember(
 	}
 	return s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		if _, err := repos.Groups().Get(ctx, access.TenantID, groupID); err != nil {
+		group, err := repos.Groups().Get(ctx, access.TenantID, groupID)
+		if err != nil {
 			return err
+		}
+		granted, err := access.groupViewGranted(ctx, repos, group, actor.UserID)
+		if err != nil {
+			return err
+		}
+		if !access.canManageGroup(group, granted) {
+			return deniedBranch()
 		}
 		return repos.Groups().RemoveMember(ctx, access.TenantID, groupID, userID)
 	})
@@ -156,6 +242,13 @@ func (s *Service) AssignPathToGroup(
 		if err != nil {
 			return err
 		}
+		granted, err := access.groupViewGranted(ctx, repos, group, actor.UserID)
+		if err != nil {
+			return err
+		}
+		if !granted {
+			return deniedBranch()
+		}
 		if group.State != domain.StateActive {
 			return apperror.New(apperror.CodeConflict, "an archived group cannot receive assignments")
 		}
@@ -174,6 +267,9 @@ func (s *Service) AssignPathToGroup(
 		out = GroupAssignmentResult{
 			GroupID: in.GroupID, PathID: in.PathID,
 			Created: created, Skipped: len(members) - created,
+		}
+		if out.Skipped < 0 {
+			out.Skipped = 0
 		}
 		return nil
 	})
