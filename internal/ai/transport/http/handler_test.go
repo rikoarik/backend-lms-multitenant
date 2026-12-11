@@ -108,6 +108,18 @@ func newFixture(t *testing.T, role string) *fixture {
 	return f
 }
 
+// grantConsent records the actor's own consent through the public endpoint, so
+// each AI write exercises the real gate instead of bypassing it.
+func (f *fixture) grantConsent(t *testing.T, feature string) {
+	t.Helper()
+	status, body := f.do(t, http.MethodPost, "/tenants/acme/ai/consent", map[string]any{
+		"feature": feature, "granted": true, "noticeVersion": "2026-12-11",
+	})
+	if status.StatusCode != http.StatusOK {
+		t.Fatalf("grant %s consent: %d %v", feature, status.StatusCode, body)
+	}
+}
+
 func (f *fixture) do(t *testing.T, method, path string, body any) (*http.Response, map[string]any) {
 	t.Helper()
 	var payload []byte
@@ -158,6 +170,7 @@ func errorCode(t *testing.T, body map[string]any) string {
 
 func TestTutorEndpointGroundedAnswer(t *testing.T) {
 	f := newFixture(t, "learner")
+	f.grantConsent(t, aiDomain.ConsentFeatureTutor)
 	resp, body := f.do(t, http.MethodPost, "/tenants/acme/ai/tutor", map[string]any{
 		"courseId": f.courseID.String(),
 		"question": "What does the lesson cover?",
@@ -188,6 +201,7 @@ func TestTutorEndpointGroundedAnswer(t *testing.T) {
 
 func TestTutorEndpointRefusesWithoutSources(t *testing.T) {
 	f := newFixture(t, "learner")
+	f.grantConsent(t, aiDomain.ConsentFeatureTutor)
 	resp, body := f.do(t, http.MethodPost, "/tenants/acme/ai/tutor", map[string]any{
 		"courseId": uuid.New().String(),
 		"question": "Anything?",
@@ -206,6 +220,7 @@ func TestTutorEndpointRefusesWithoutSources(t *testing.T) {
 
 func TestTutorEndpointRejectsUnknownField(t *testing.T) {
 	f := newFixture(t, "learner")
+	f.grantConsent(t, aiDomain.ConsentFeatureTutor)
 	resp, body := f.do(t, http.MethodPost, "/tenants/acme/ai/tutor", map[string]any{
 		"courseId": f.courseID.String(),
 		"question": "Explain",
@@ -221,6 +236,7 @@ func TestTutorEndpointRejectsUnknownField(t *testing.T) {
 
 func TestAuthorCourseEndpointWritesDraft(t *testing.T) {
 	f := newFixture(t, "instructor")
+	f.grantConsent(t, aiDomain.ConsentFeatureAuthoring)
 	resp, body := f.do(t, http.MethodPost, "/tenants/acme/ai/authoring/courses", map[string]any{
 		"brief": "A module about phishing awareness.",
 	})
@@ -238,6 +254,7 @@ func TestAuthorCourseEndpointWritesDraft(t *testing.T) {
 
 func TestAuthoringDeniedForLearner(t *testing.T) {
 	f := newFixture(t, "learner")
+	f.grantConsent(t, aiDomain.ConsentFeatureAuthoring)
 	resp, body := f.do(t, http.MethodPost, "/tenants/acme/ai/authoring/courses", map[string]any{
 		"brief": "Draft this.",
 	})
@@ -313,6 +330,7 @@ func TestUpdateRetentionEndpoint(t *testing.T) {
 
 func TestUsageEndpoint(t *testing.T) {
 	f := newFixture(t, "learner")
+	f.grantConsent(t, aiDomain.ConsentFeatureTutor)
 	if resp, body := f.do(t, http.MethodPost, "/tenants/acme/ai/tutor", map[string]any{
 		"courseId": f.courseID.String(),
 		"question": "Explain the lesson.",
@@ -338,6 +356,7 @@ func TestUsageEndpoint(t *testing.T) {
 
 func TestFeedbackEndpoint(t *testing.T) {
 	f := newFixture(t, "learner")
+	f.grantConsent(t, aiDomain.ConsentFeatureTutor)
 	_, body := f.do(t, http.MethodPost, "/tenants/acme/ai/tutor", map[string]any{
 		"courseId": f.courseID.String(),
 		"question": "Explain the lesson.",
@@ -388,5 +407,42 @@ func TestUnauthenticatedRequestDenied(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("unauthenticated request status=%d want 403", resp.StatusCode)
+	}
+}
+
+func TestConsentEndpointReadsAndWritesOwnState(t *testing.T) {
+	f := newFixture(t, "learner")
+
+	resp, body := f.do(t, http.MethodGet, "/tenants/acme/ai/consent", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%v", resp.StatusCode, body)
+	}
+	if consents, _ := dataOf(t, body)["consents"].([]any); len(consents) != 0 {
+		t.Fatalf("fresh account must have no consent rows: %v", consents)
+	}
+
+	f.grantConsent(t, aiDomain.ConsentFeatureTutor)
+	resp, body = f.do(t, http.MethodGet, "/tenants/acme/ai/consent", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%v", resp.StatusCode, body)
+	}
+	consents, _ := dataOf(t, body)["consents"].([]any)
+	if len(consents) != 1 {
+		t.Fatalf("consents = %v", consents)
+	}
+	first := consents[0].(map[string]any)
+	if first["feature"] != aiDomain.ConsentFeatureTutor || first["granted"] != true ||
+		first["noticeVersion"] != "2026-12-11" {
+		t.Fatalf("unexpected consent: %v", first)
+	}
+
+	for _, invalid := range []map[string]any{
+		{"feature": "grades", "granted": true, "noticeVersion": "2026-12-11"},
+		{"feature": aiDomain.ConsentFeatureTutor, "granted": true, "noticeVersion": " "},
+	} {
+		resp, body = f.do(t, http.MethodPost, "/tenants/acme/ai/consent", invalid)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("invalid consent %v got %d: %v", invalid, resp.StatusCode, body)
+		}
 	}
 }

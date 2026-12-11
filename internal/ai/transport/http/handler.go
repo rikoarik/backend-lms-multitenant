@@ -40,6 +40,8 @@ func (h *Handler) TenantRoutes(r chi.Router) {
 	r.Post("/tenants/{tenantSlug}/ai/tutor", h.Tutor)
 	r.Get("/tenants/{tenantSlug}/ai/usage", h.Usage)
 	r.Post("/tenants/{tenantSlug}/ai/feedback", h.Feedback)
+	r.Get("/tenants/{tenantSlug}/ai/consent", h.Consents)
+	r.Post("/tenants/{tenantSlug}/ai/consent", h.SetConsent)
 }
 
 func (h *Handler) requireAccess(w http.ResponseWriter, r *http.Request) (aiApp.WorkspaceAccess, authn.Actor, bool) {
@@ -128,6 +130,79 @@ func (h *Handler) Policy(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{
 		"scope": scopeOf(access), "policy": policyOf(policy),
 	})
+}
+
+type consentDTO struct {
+	Feature       string  `json:"feature"`
+	Granted       bool    `json:"granted"`
+	NoticeVersion string  `json:"noticeVersion"`
+	GrantedAt     *string `json:"grantedAt,omitempty"`
+	RevokedAt     *string `json:"revokedAt,omitempty"`
+	UpdatedAt     *string `json:"updatedAt,omitempty"`
+}
+
+func toConsentDTO(c aiDomain.Consent) consentDTO {
+	dto := consentDTO{Feature: c.Feature, Granted: c.Granted, NoticeVersion: c.NoticeVersion}
+	if c.GrantedAt != nil {
+		at := c.GrantedAt.UTC().Format(time.RFC3339)
+		dto.GrantedAt = &at
+	}
+	if c.RevokedAt != nil {
+		at := c.RevokedAt.UTC().Format(time.RFC3339)
+		dto.RevokedAt = &at
+	}
+	if !c.UpdatedAt.IsZero() {
+		at := c.UpdatedAt.UTC().Format(time.RFC3339)
+		dto.UpdatedAt = &at
+	}
+	return dto
+}
+
+// Consents returns the caller's own AI consent per feature.
+func (h *Handler) Consents(w http.ResponseWriter, r *http.Request) {
+	access, actor, ok := h.requireAccess(w, r)
+	if !ok {
+		return
+	}
+	consents, err := h.svc.Consents(r.Context(), actor, access)
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	out := make([]consentDTO, 0, len(consents))
+	for _, c := range consents {
+		out = append(out, toConsentDTO(c))
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{
+		"scope": scopeOf(access), "consents": out,
+	})
+}
+
+type setConsentInput struct {
+	Feature       string `json:"feature"`
+	Granted       bool   `json:"granted"`
+	NoticeVersion string `json:"noticeVersion"`
+}
+
+// SetConsent records the caller's own grant or withdrawal.
+func (h *Handler) SetConsent(w http.ResponseWriter, r *http.Request) {
+	access, actor, ok := h.requireAccess(w, r)
+	if !ok {
+		return
+	}
+	var in setConsentInput
+	if err := httpapi.DecodeJSON(w, r, &in); err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	consent, err := h.svc.SetConsent(r.Context(), actor, access, aiApp.ConsentInput{
+		Feature: in.Feature, Granted: in.Granted, NoticeVersion: in.NoticeVersion,
+	})
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, toConsentDTO(*consent))
 }
 
 type updatePolicyInput struct {

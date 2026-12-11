@@ -121,6 +121,15 @@ type Repos interface {
 	Usage() UsageRepo
 	Citations() CitationRepo
 	Feedback() FeedbackRepo
+	Consents() ConsentRepo
+}
+
+// ConsentRepo reads and writes per-user AI consent and its append-only events.
+type ConsentRepo interface {
+	List(ctx context.Context, tenantID, userID uuid.UUID) ([]domain.Consent, error)
+	// Save upserts the current row and appends the matching event atomically.
+	Save(ctx context.Context, c *domain.Consent, event *domain.ConsentEvent) error
+	Events(ctx context.Context, tenantID, userID uuid.UUID) ([]domain.ConsentEvent, error)
 }
 
 // PolicyRepo reads and writes the tenant policy.
@@ -156,6 +165,13 @@ type FeedbackRepo interface {
 }
 
 // PolicyInput is a full policy replacement.
+// ConsentInput records the actor's own decision for one AI feature.
+type ConsentInput struct {
+	Feature       string
+	Granted       bool
+	NoticeVersion string
+}
+
 type PolicyInput struct {
 	Enabled               bool
 	AllowedModels         []string

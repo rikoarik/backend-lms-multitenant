@@ -162,6 +162,72 @@ type UsageEvent struct {
 	CreatedAt     time.Time
 }
 
+// AI consent is per user and per feature (decision A1).
+const (
+	ConsentFeatureTutor     = "tutor"
+	ConsentFeatureAuthoring = "authoring"
+)
+
+// Consent is one user's current AI consent for one feature.
+type Consent struct {
+	ID            uuid.UUID
+	TenantID      uuid.UUID
+	UserID        uuid.UUID
+	Feature       string
+	Granted       bool
+	NoticeVersion string
+	GrantedAt     *time.Time
+	RevokedAt     *time.Time
+	UpdatedBy     uuid.UUID
+	UpdatedAt     time.Time
+}
+
+// ConsentEvent is the append-only evidence for one grant or withdrawal.
+type ConsentEvent struct {
+	ID            uuid.UUID
+	TenantID      uuid.UUID
+	UserID        uuid.UUID
+	Feature       string
+	Granted       bool
+	NoticeVersion string
+	ActorUserID   uuid.UUID
+	OccurredAt    time.Time
+}
+
+// ConsentFeatureFor maps an AI feature onto its consent feature.
+func ConsentFeatureFor(feature string) string {
+	switch feature {
+	case FeatureCourseDraft, FeatureQuestionDraft:
+		return ConsentFeatureAuthoring
+	case FeatureTutor:
+		return ConsentFeatureTutor
+	default:
+		return ""
+	}
+}
+
+// ValidateConsentFeature validates the consent feature vocabulary.
+func ValidateConsentFeature(feature string) error {
+	switch feature {
+	case ConsentFeatureTutor, ConsentFeatureAuthoring:
+		return nil
+	default:
+		return errValidation("consent feature must be tutor or authoring")
+	}
+}
+
+// ValidateNoticeVersion bounds the notice version the user accepted.
+func ValidateNoticeVersion(version string) error {
+	trimmed := strings.TrimSpace(version)
+	if trimmed == "" {
+		return errValidation("notice version is required")
+	}
+	if utf8.RuneCountInString(trimmed) > 60 {
+		return errValidation("notice version must be 60 characters or fewer")
+	}
+	return nil
+}
+
 // Normalize validates a usage event before it is appended.
 func (e *UsageEvent) Normalize() error {
 	if e.TenantID == uuid.Nil || e.UserID == uuid.Nil {

@@ -97,7 +97,9 @@ type preflight struct {
 	remaining int64
 }
 
-func (s *Service) preflight(ctx context.Context, actor authn.Actor, access WorkspaceAccess, requestedModel string) (preflight, error) {
+func (s *Service) preflight(
+	ctx context.Context, actor authn.Actor, access WorkspaceAccess, feature, requestedModel string,
+) (preflight, error) {
 	if err := s.ensureAI(ctx, actor, access); err != nil {
 		return preflight{}, err
 	}
@@ -107,6 +109,7 @@ func (s *Service) preflight(ctx context.Context, actor authn.Actor, access Works
 	from, to := MonthWindow(s.now())
 	var policy domain.Policy
 	var used int
+	var consentGranted bool
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		p, err := s.loadPolicy(ctx, exec, access.TenantID)
 		if err != nil {
@@ -116,6 +119,11 @@ func (s *Service) preflight(ctx context.Context, actor authn.Actor, access Works
 		if err != nil {
 			return err
 		}
+		granted, err := s.consentGranted(ctx, exec, access.TenantID, actor.UserID, feature)
+		if err != nil {
+			return err
+		}
+		consentGranted = granted
 		policy = p
 		used = summary.Succeeded
 		return nil
@@ -129,6 +137,12 @@ func (s *Service) preflight(ctx context.Context, actor authn.Actor, access Works
 	model, ok := policy.ResolveModel(requestedModel)
 	if !ok {
 		return preflight{}, apperror.New(apperror.CodeDenied, "the requested model is not in the tenant allowlist")
+	}
+	// The tenant switch and the model allowlist are reported before the user's
+	// own consent, so a disabled policy never masquerades as a consent problem.
+	if !consentGranted {
+		return preflight{}, apperror.New(apperror.CodeDenied,
+			"AI requires your consent for this feature; grant it in AI settings")
 	}
 	limit, found, err := s.quota.AIMessageLimit(ctx, actor.UserID, access.TenantID)
 	if err != nil {
@@ -267,7 +281,7 @@ func (s *Service) AuthorCourseDraft(ctx context.Context, actor authn.Actor, acce
 	if !domain.CanAuthor(access.Role) {
 		return DraftResult{}, apperror.New(apperror.CodeDenied, "AI authoring requires an instructor or administrator grant")
 	}
-	pf, err := s.preflight(ctx, actor, access, in.Model)
+	pf, err := s.preflight(ctx, actor, access, domain.FeatureCourseDraft, in.Model)
 	if err != nil {
 		return DraftResult{}, err
 	}
@@ -328,7 +342,7 @@ func (s *Service) AuthorQuestionDraft(ctx context.Context, actor authn.Actor, ac
 	if !domain.CanAuthor(access.Role) {
 		return DraftResult{}, apperror.New(apperror.CodeDenied, "AI authoring requires an instructor or administrator grant")
 	}
-	pf, err := s.preflight(ctx, actor, access, in.Model)
+	pf, err := s.preflight(ctx, actor, access, domain.FeatureQuestionDraft, in.Model)
 	if err != nil {
 		return DraftResult{}, err
 	}
@@ -401,7 +415,7 @@ func (s *Service) Tutor(ctx context.Context, actor authn.Actor, access Workspace
 	if question == "" {
 		return TutorAnswer{}, apperror.New(apperror.CodeValidation, "a question is required")
 	}
-	pf, err := s.preflight(ctx, actor, access, in.Model)
+	pf, err := s.preflight(ctx, actor, access, domain.FeatureTutor, in.Model)
 	if err != nil {
 		return TutorAnswer{}, err
 	}
@@ -615,4 +629,88 @@ func (s *Service) Feedback(ctx context.Context, actor authn.Actor, access Worksp
 		}
 		return repos.Feedback().Insert(ctx, feedback)
 	})
+}
+
+// Consents returns the actor's own AI consent state for every feature.
+func (s *Service) Consents(
+	ctx context.Context, actor authn.Actor, access WorkspaceAccess,
+) ([]domain.Consent, error) {
+	if err := s.ensureAI(ctx, actor, access); err != nil {
+		return nil, err
+	}
+	var out []domain.Consent
+	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
+		stored, err := s.repos.For(exec).Consents().List(ctx, access.TenantID, actor.UserID)
+		if err != nil {
+			return err
+		}
+		out = stored
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SetConsent records the actor's own decision for one feature. A withdrawal
+// keeps the previous grants in the append-only event ledger.
+func (s *Service) SetConsent(
+	ctx context.Context, actor authn.Actor, access WorkspaceAccess, in ConsentInput,
+) (*domain.Consent, error) {
+	if err := s.ensureAI(ctx, actor, access); err != nil {
+		return nil, err
+	}
+	feature := strings.TrimSpace(in.Feature)
+	if err := domain.ValidateConsentFeature(feature); err != nil {
+		return nil, validation(err)
+	}
+	if err := domain.ValidateNoticeVersion(in.NoticeVersion); err != nil {
+		return nil, validation(err)
+	}
+	now := s.now()
+	consent := &domain.Consent{
+		ID: uuid.New(), TenantID: access.TenantID, UserID: actor.UserID,
+		Feature: feature, Granted: in.Granted,
+		NoticeVersion: strings.TrimSpace(in.NoticeVersion),
+		UpdatedBy:     actor.UserID, UpdatedAt: now,
+	}
+	if in.Granted {
+		consent.GrantedAt = &now
+	} else {
+		consent.RevokedAt = &now
+	}
+	event := &domain.ConsentEvent{
+		ID: uuid.New(), TenantID: access.TenantID, UserID: actor.UserID,
+		Feature: feature, Granted: in.Granted,
+		NoticeVersion: consent.NoticeVersion, ActorUserID: actor.UserID, OccurredAt: now,
+	}
+	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
+		return s.repos.For(exec).Consents().Save(ctx, consent, event)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return consent, nil
+}
+
+// consentGranted reads the stored consent for one feature. A missing row is not
+// consent: the AI feature stays disabled until the user grants it.
+func (s *Service) consentGranted(
+	ctx context.Context, exec db.Executor, tenantID, userID uuid.UUID, feature string,
+) (bool, error) {
+	consentFeature := domain.ConsentFeatureFor(feature)
+	if consentFeature == "" {
+		return false, nil
+	}
+	stored, err := s.repos.For(exec).Consents().List(ctx, tenantID, userID)
+	if err != nil {
+		return false, err
+	}
+	for _, c := range stored {
+		if c.Feature == consentFeature {
+			return c.Granted, nil
+		}
+	}
+	return false, nil
 }

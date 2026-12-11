@@ -3212,6 +3212,50 @@ components:
               $ref: '#/components/schemas/AITutorAnswer'
         correlationId: { type: string }
 
+    AIConsent:
+      type: object
+      required: [feature, granted, noticeVersion]
+      properties:
+        feature:
+          type: string
+          enum: [tutor, authoring]
+        granted:
+          type: boolean
+        noticeVersion:
+          type: string
+          maxLength: 60
+        grantedAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    AIConsentInput:
+      type: object
+      additionalProperties: false
+      required: [feature, granted, noticeVersion]
+      properties:
+        feature:
+          type: string
+          enum: [tutor, authoring]
+        granted:
+          type: boolean
+        noticeVersion:
+          type: string
+          minLength: 1
+          maxLength: 60
+    AIConsentEnvelope:
+      type: object
+      required: [data, correlationId]
+      properties:
+        data:
+          type: object
+          required: [scope, consents]
+          properties:
+            scope:
+              $ref: '#/components/schemas/AIScope'
+            consents:
+              type: array
+              items:
+                $ref: '#/components/schemas/AIConsent'
+        correlationId: { type: string }
     AIUsageEnvelope:
       type: object
       required: [data, correlationId]
@@ -11000,6 +11044,54 @@ paths:
           $ref: '#/components/responses/Denied'
         '503':
           $ref: '#/components/responses/Unavailable'
+
+  /tenants/{tenantSlug}/ai/consent:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [AI]
+      operationId: getAIConsent
+      summary: The caller's own per-feature AI consent
+      description: >
+        Returns one row per feature the caller has a decision for. A missing row
+        is not consent: the gated AI feature stays disabled until the caller
+        grants it. Tenant admins may read another member's rows.
+      x-provisional: true
+      responses:
+        '200':
+          description: Current consent rows for the caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIConsentEnvelope'
+        '403':
+          $ref: '#/components/responses/Denied'
+    post:
+      tags: [AI]
+      operationId: setAIConsent
+      summary: Grant or withdraw the caller's own consent for one AI feature
+      description: >
+        Per-user and per-feature. Every grant and withdrawal appends an
+        immutable event, so the previous decision stays as evidence. A member
+        can only change their own consent.
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AIConsentInput'
+      responses:
+        '200':
+          description: The stored consent row.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIConsent'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '403':
+          $ref: '#/components/responses/Denied'
 
   /tenants/{tenantSlug}/ai/feedback:
     parameters:

@@ -108,8 +108,30 @@ func newHarness(t *testing.T) *harness {
 		DefaultModel:  "stub-model",
 		RetentionDays: 30,
 	})
+	h.grantConsent(aiDomain.ConsentFeatureTutor, aiDomain.ConsentFeatureAuthoring)
 	h.rebuild()
 	return h
+}
+
+// grantConsent records the actor's own consent directly in the store, so the
+// gated tests exercise the service rule without an HTTP round trip.
+func (h *harness) grantConsent(features ...string) {
+	now := h.clock.now
+	for _, feature := range features {
+		consent := &aiDomain.Consent{
+			ID: uuid.New(), TenantID: h.tenantID, UserID: h.actorID,
+			Feature: feature, Granted: true, NoticeVersion: "2026-12-11",
+			GrantedAt: &now, UpdatedBy: h.actorID, UpdatedAt: now,
+		}
+		event := &aiDomain.ConsentEvent{
+			ID: uuid.New(), TenantID: h.tenantID, UserID: h.actorID,
+			Feature: feature, Granted: true, NoticeVersion: consent.NoticeVersion,
+			ActorUserID: h.actorID, OccurredAt: now,
+		}
+		if err := h.store.For(nil).Consents().Save(context.Background(), consent, event); err != nil {
+			panic(err)
+		}
+	}
 }
 
 func (h *harness) rebuild() {
@@ -527,5 +549,68 @@ func TestProviderUnavailableFailsClosed(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "G1") {
 		t.Fatalf("fail-closed message should name the pending gate, got %q", err.Error())
+	}
+}
+
+func TestTutorRequiresPerFeatureConsent(t *testing.T) {
+	h := newHarness(t)
+	courseID := uuid.New()
+	h.addChunk(courseID, "chunk-1", "Authorized lesson text.")
+
+	// Withdrawing the tutor consent disables only the tutor.
+	if _, err := h.svc.SetConsent(context.Background(), h.actor, h.access, aiApp.ConsentInput{
+		Feature: aiDomain.ConsentFeatureTutor, Granted: false, NoticeVersion: "2026-12-11",
+	}); err != nil {
+		t.Fatalf("withdraw tutor consent: %v", err)
+	}
+	_, err := h.svc.Tutor(context.Background(), h.actor, h.access, aiApp.TutorRequest{
+		CourseID: courseID, Question: "What does the lesson cover?",
+	})
+	if codeOf(t, err) != apperror.CodeDenied {
+		t.Fatalf("tutor without consent: got %v, want denied", err)
+	}
+	if !strings.Contains(err.Error(), "consent") {
+		t.Fatalf("denial must name consent: %v", err)
+	}
+
+	// Authoring consent is a separate decision and still allows a draft.
+	if _, err := h.svc.AuthorCourseDraft(context.Background(), h.actor, h.access, aiApp.CourseDraftRequest{
+		Brief: "Introduce fractions", Locale: "en",
+	}); err != nil {
+		t.Fatalf("authoring with its own consent: %v", err)
+	}
+}
+
+func TestConsentWithdrawalAppendsEvidence(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.svc.SetConsent(context.Background(), h.actor, h.access, aiApp.ConsentInput{
+		Feature: aiDomain.ConsentFeatureAuthoring, Granted: false, NoticeVersion: "2026-12-11",
+	}); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	events, err := h.store.For(nil).Consents().Events(context.Background(), h.tenantID, h.actorID)
+	if err != nil {
+		t.Fatalf("events: %v", err)
+	}
+	// The harness grants both features, so the withdrawal is the third event.
+	if len(events) != 3 {
+		t.Fatalf("events = %d, want 3", len(events))
+	}
+	last := events[len(events)-1]
+	if last.Feature != aiDomain.ConsentFeatureAuthoring || last.Granted {
+		t.Fatalf("last event = %#v", last)
+	}
+	if last.ActorUserID != h.actorID {
+		t.Fatalf("event actor = %s, want %s", last.ActorUserID, h.actorID)
+	}
+
+	consents, err := h.svc.Consents(context.Background(), h.actor, h.access)
+	if err != nil {
+		t.Fatalf("consents: %v", err)
+	}
+	for _, c := range consents {
+		if c.Feature == aiDomain.ConsentFeatureAuthoring && c.Granted {
+			t.Fatalf("authoring consent still granted: %#v", c)
+		}
 	}
 }

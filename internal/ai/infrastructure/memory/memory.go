@@ -24,11 +24,16 @@ type Store struct {
 	usage     []*aiDomain.UsageEvent
 	citations []aiDomain.Citation
 	feedback  []aiDomain.Feedback
+	consents  map[string]aiDomain.Consent
+	events    []aiDomain.ConsentEvent
 }
 
 // NewStore builds an empty store.
 func NewStore() *Store {
-	return &Store{policies: map[uuid.UUID]*aiDomain.Policy{}}
+	return &Store{
+		policies: map[uuid.UUID]*aiDomain.Policy{},
+		consents: map[string]aiDomain.Consent{},
+	}
 }
 
 // For implements application.RepoFactory.
@@ -40,6 +45,48 @@ func (b *bound) Policies() aiApp.PolicyRepo    { return &policyRepo{store: b.sto
 func (b *bound) Usage() aiApp.UsageRepo        { return &usageRepo{store: b.store} }
 func (b *bound) Citations() aiApp.CitationRepo { return &citationRepo{store: b.store} }
 func (b *bound) Feedback() aiApp.FeedbackRepo  { return &feedbackRepo{store: b.store} }
+func (b *bound) Consents() aiApp.ConsentRepo   { return &consentRepo{store: b.store} }
+
+type consentRepo struct{ store *Store }
+
+func consentKey(tenantID, userID uuid.UUID, feature string) string {
+	return tenantID.String() + "|" + userID.String() + "|" + feature
+}
+
+func (r *consentRepo) List(_ context.Context, tenantID, userID uuid.UUID) ([]aiDomain.Consent, error) {
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	out := []aiDomain.Consent{}
+	for _, key := range []string{
+		consentKey(tenantID, userID, aiDomain.ConsentFeatureTutor),
+		consentKey(tenantID, userID, aiDomain.ConsentFeatureAuthoring),
+	} {
+		if consent, ok := r.store.consents[key]; ok {
+			out = append(out, consent)
+		}
+	}
+	return out, nil
+}
+
+func (r *consentRepo) Save(_ context.Context, c *aiDomain.Consent, event *aiDomain.ConsentEvent) error {
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	r.store.consents[consentKey(c.TenantID, c.UserID, c.Feature)] = *c
+	r.store.events = append(r.store.events, *event)
+	return nil
+}
+
+func (r *consentRepo) Events(_ context.Context, tenantID, userID uuid.UUID) ([]aiDomain.ConsentEvent, error) {
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	out := []aiDomain.ConsentEvent{}
+	for _, event := range r.store.events {
+		if event.TenantID == tenantID && event.UserID == userID {
+			out = append(out, event)
+		}
+	}
+	return out, nil
+}
 
 type policyRepo struct{ store *Store }
 

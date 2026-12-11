@@ -31,6 +31,7 @@ func (r *repos) Policies() aiApp.PolicyRepo    { return policyRepo{exec: r.exec}
 func (r *repos) Usage() aiApp.UsageRepo        { return usageRepo{exec: r.exec} }
 func (r *repos) Citations() aiApp.CitationRepo { return citationRepo{exec: r.exec} }
 func (r *repos) Feedback() aiApp.FeedbackRepo  { return feedbackRepo{exec: r.exec} }
+func (r *repos) Consents() aiApp.ConsentRepo   { return consentRepo{exec: r.exec} }
 
 const policyColumns = `id, tenant_id, enabled, allowed_models, default_model,
   retention_days, tutor_instructions, authoring_instructions, updated_by,
@@ -241,4 +242,78 @@ INSERT INTO ai_feedback (
 ) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
 		f.ID, f.TenantID, f.UsageEventID, f.UserID, f.Helpful, f.Comment, f.CreatedAt)
 	return db.MapError(err, "feedback not found")
+}
+
+type consentRepo struct{ exec db.Executor }
+
+func (r consentRepo) List(ctx context.Context, tenantID, userID uuid.UUID) ([]aiDomain.Consent, error) {
+	rows, err := r.exec.Query(ctx, `
+SELECT id, tenant_id, user_id, feature, granted, notice_version,
+  granted_at, revoked_at, updated_by, updated_at
+FROM ai_consents
+WHERE tenant_id = $1 AND user_id = $2
+ORDER BY feature`, tenantID, userID)
+	if err != nil {
+		return nil, db.MapError(err, "AI consent not found")
+	}
+	defer rows.Close()
+	out := make([]aiDomain.Consent, 0, 2)
+	for rows.Next() {
+		var c aiDomain.Consent
+		if err := rows.Scan(&c.ID, &c.TenantID, &c.UserID, &c.Feature, &c.Granted,
+			&c.NoticeVersion, &c.GrantedAt, &c.RevokedAt, &c.UpdatedBy, &c.UpdatedAt); err != nil {
+			return nil, db.MapError(err, "AI consent row")
+		}
+		out = append(out, c)
+	}
+	return out, db.MapError(rows.Err(), "AI consent")
+}
+
+func (r consentRepo) Save(ctx context.Context, c *aiDomain.Consent, event *aiDomain.ConsentEvent) error {
+	_, err := r.exec.Exec(ctx, `
+INSERT INTO ai_consents (
+  id, tenant_id, user_id, feature, granted, notice_version,
+  granted_at, revoked_at, updated_by, updated_at
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+ON CONFLICT (tenant_id, user_id, feature) DO UPDATE SET
+  granted = EXCLUDED.granted,
+  notice_version = EXCLUDED.notice_version,
+  granted_at = EXCLUDED.granted_at,
+  revoked_at = EXCLUDED.revoked_at,
+  updated_by = EXCLUDED.updated_by,
+  updated_at = EXCLUDED.updated_at`,
+		c.ID, c.TenantID, c.UserID, c.Feature, c.Granted, c.NoticeVersion,
+		c.GrantedAt, c.RevokedAt, c.UpdatedBy, c.UpdatedAt)
+	if err != nil {
+		return db.MapError(err, "AI consent could not be saved")
+	}
+	_, err = r.exec.Exec(ctx, `
+INSERT INTO ai_consent_events (
+  id, tenant_id, user_id, feature, granted, notice_version, actor_user_id, occurred_at
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		event.ID, event.TenantID, event.UserID, event.Feature, event.Granted,
+		event.NoticeVersion, event.ActorUserID, event.OccurredAt)
+	return db.MapError(err, "AI consent event could not be recorded")
+}
+
+func (r consentRepo) Events(ctx context.Context, tenantID, userID uuid.UUID) ([]aiDomain.ConsentEvent, error) {
+	rows, err := r.exec.Query(ctx, `
+SELECT id, tenant_id, user_id, feature, granted, notice_version, actor_user_id, occurred_at
+FROM ai_consent_events
+WHERE tenant_id = $1 AND user_id = $2
+ORDER BY occurred_at, id`, tenantID, userID)
+	if err != nil {
+		return nil, db.MapError(err, "AI consent events not found")
+	}
+	defer rows.Close()
+	out := make([]aiDomain.ConsentEvent, 0)
+	for rows.Next() {
+		var e aiDomain.ConsentEvent
+		if err := rows.Scan(&e.ID, &e.TenantID, &e.UserID, &e.Feature, &e.Granted,
+			&e.NoticeVersion, &e.ActorUserID, &e.OccurredAt); err != nil {
+			return nil, db.MapError(err, "AI consent event row")
+		}
+		out = append(out, e)
+	}
+	return out, db.MapError(rows.Err(), "AI consent events")
 }

@@ -227,5 +227,12 @@
     "sha256": "1144b9ade560f1c53811f49b15633e9dc3240d2940807b4a6faf1bcf4281f356",
     "source": "000033_school_attendance_revisions.sql",
     "sourceSha256": "1144b9ade560f1c53811f49b15633e9dc3240d2940807b4a6faf1bcf4281f356"
+  },
+  {
+    "version": 34,
+    "name": "000034_ai_consents.sql",
+    "sha256": "4aef4a5c2aa93c4e343163c535e1898c6559581757b5c26e59c7f201bcb5eb1a",
+    "source": "000034_ai_consents.sql",
+    "sourceSha256": "4aef4a5c2aa93c4e343163c535e1898c6559581757b5c26e59c7f201bcb5eb1a"
   }
 ]
