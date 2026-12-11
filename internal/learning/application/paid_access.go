@@ -15,18 +15,34 @@ import (
 // grant runs here rather than in the commerce module. It is idempotent: a
 // repeated grant for an already-enrolled learner is a no-op.
 //
-// Order id is accepted for audit correlation only; learning never reads commerce
-// tables. Capacity is not re-checked because the seat was already paid for and
-// checkout is responsible for that check before taking money.
-func (s *Service) GrantPaidAccess(ctx context.Context, tenantID, offeringID, learnerID, orderID uuid.UUID) error {
+// The caller supplies its tenant-scoped transaction; this operation never opens
+// another one. Order ID is not yet persisted; learning never reads commerce
+// tables. Capacity is not re-checked here. Checkout does not currently reserve
+// seats, so paid-capacity enforcement remains unresolved.
+func (s *Service) GrantPaidAccess(ctx context.Context, exec db.Executor, identities PaidIdentityDirectory, tenantID, offeringID, learnerID, orderID uuid.UUID) error {
 	_ = orderID
 	now := s.now()
-	return s.tx.Do(ctx, tenantScope(learnerID, tenantID), func(exec db.Executor) error {
-		repos := s.repos.For(exec)
-		if _, err := repos.Offerings().GetForUpdate(ctx, tenantID, offeringID); err != nil {
+	repos := s.repos.For(exec)
+	if _, err := repos.Offerings().GetForUpdate(ctx, tenantID, offeringID); err != nil {
+		return err
+	}
+	existing, err := repos.Enrollments().GetByOfferingLearner(ctx, tenantID, offeringID, learnerID)
+	if err != nil {
+		if e, ok := apperror.As(err); !ok || e.Code != apperror.CodeNotFound {
 			return err
 		}
-		existing, err := repos.Enrollments().GetByOfferingLearner(ctx, tenantID, offeringID, learnerID)
+		if identities == nil {
+			return apperror.New(apperror.CodeUnavailable, "verified learner identity is unavailable")
+		}
+		email, err := identities.VerifiedEmail(ctx, exec, tenantID, learnerID)
+		if err != nil {
+			return err
+		}
+		email, err = domain.NormalizeEmail(email)
+		if err != nil {
+			return apperror.New(apperror.CodeUnavailable, "verified learner email is unavailable")
+		}
+		existing, err = repos.Enrollments().GetByOfferingEmail(ctx, tenantID, offeringID, email)
 		if err != nil {
 			if e, ok := apperror.As(err); !ok || e.Code != apperror.CodeNotFound {
 				return err
@@ -34,49 +50,50 @@ func (s *Service) GrantPaidAccess(ctx context.Context, tenantID, offeringID, lea
 			id := learnerID
 			return repos.Enrollments().Create(ctx, &domain.Enrollment{
 				ID: uuid.New(), TenantID: tenantID, OfferingID: offeringID,
-				LearnerUserID: &id, State: domain.EnrollmentEnrolled,
+				LearnerUserID: &id, LearnerEmail: email, State: domain.EnrollmentEnrolled,
 				EnrolledAt: &now, CreatedAt: now, UpdatedAt: now,
 			})
 		}
-		if existing.State == domain.EnrollmentEnrolled {
-			return nil
+		if existing == nil || (existing.LearnerUserID != nil && *existing.LearnerUserID != learnerID) {
+			return apperror.New(apperror.CodeConflict, "enrollment belongs to a different account")
 		}
-		id := learnerID
-		existing.LearnerUserID = &id
-		existing.State = domain.EnrollmentEnrolled
-		existing.EnrolledAt = &now
-		existing.EndedAt = nil
-		existing.WaitlistPosition = nil
-		existing.UpdatedAt = now
-		return repos.Enrollments().Update(ctx, existing)
-	})
+	}
+	if existing.State == domain.EnrollmentEnrolled && existing.LearnerUserID != nil {
+		return nil
+	}
+	id := learnerID
+	existing.LearnerUserID = &id
+	existing.State = domain.EnrollmentEnrolled
+	existing.EnrolledAt = &now
+	existing.EndedAt = nil
+	existing.WaitlistPosition = nil
+	existing.UpdatedAt = now
+	return repos.Enrollments().Update(ctx, existing)
 }
 
 // RevokePaidAccess removes access after a full refund. A learner who was never
 // enrolled is a no-op so a retried refund webhook cannot fail on timing.
-func (s *Service) RevokePaidAccess(ctx context.Context, tenantID, offeringID, learnerID, orderID uuid.UUID, reason string) error {
+func (s *Service) RevokePaidAccess(ctx context.Context, exec db.Executor, tenantID, offeringID, learnerID, orderID uuid.UUID, reason string) error {
 	_ = orderID
 	_ = reason
 	now := s.now()
-	return s.tx.Do(ctx, tenantScope(learnerID, tenantID), func(exec db.Executor) error {
-		repos := s.repos.For(exec)
-		// Coordinate paid access changes with enrollment and assessment checks.
-		if _, err := repos.Offerings().GetForUpdate(ctx, tenantID, offeringID); err != nil {
-			return err
-		}
-		existing, err := repos.Enrollments().GetByOfferingLearner(ctx, tenantID, offeringID, learnerID)
-		if err != nil {
-			if e, ok := apperror.As(err); ok && e.Code == apperror.CodeNotFound {
-				return nil
-			}
-			return err
-		}
-		if existing.State == domain.EnrollmentRevoked {
+	repos := s.repos.For(exec)
+	// Coordinate paid access changes with enrollment and assessment checks.
+	if _, err := repos.Offerings().GetForUpdate(ctx, tenantID, offeringID); err != nil {
+		return err
+	}
+	existing, err := repos.Enrollments().GetByOfferingLearner(ctx, tenantID, offeringID, learnerID)
+	if err != nil {
+		if e, ok := apperror.As(err); ok && e.Code == apperror.CodeNotFound {
 			return nil
 		}
-		existing.State = domain.EnrollmentRevoked
-		existing.EndedAt = &now
-		existing.UpdatedAt = now
-		return repos.Enrollments().Update(ctx, existing)
-	})
+		return err
+	}
+	if existing.State == domain.EnrollmentRevoked {
+		return nil
+	}
+	existing.State = domain.EnrollmentRevoked
+	existing.EndedAt = &now
+	existing.UpdatedAt = now
+	return repos.Enrollments().Update(ctx, existing)
 }

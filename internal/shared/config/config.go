@@ -31,6 +31,11 @@ type Config struct {
 	// sets LMS_DB_MAX_CONNS deliberately. Size it against NFR-04: each read
 	// request uses several short transactions, so the ceiling binds hard.
 	DBMaxConns int
+	// Separate base64-encoded keys protect rate subjects and queued messages.
+	IdentityRateLimitKey     string
+	IdentityDeliveryKey      string
+	IdentityDeliveryEndpoint string
+	IdentityDeliveryAPIKey   string
 }
 
 // Load reads and validates configuration. Local .env loading is done by the
@@ -62,8 +67,12 @@ func Load() (Config, error) {
 		PlatformAdminEmails: splitCSV(os.Getenv("LMS_PLATFORM_ADMIN_EMAILS")),
 		// Provisional local media root (ADR-005). Production must point this at
 		// a persistent volume when no object-store adapter is approved yet.
-		MediaStorageDir: envOr("LMS_MEDIA_STORAGE_DIR", "./.data/media"),
-		DBMaxConns:      envInt("LMS_DB_MAX_CONNS", defaultDBMaxConns),
+		MediaStorageDir:          envOr("LMS_MEDIA_STORAGE_DIR", "./.data/media"),
+		DBMaxConns:               envInt("LMS_DB_MAX_CONNS", defaultDBMaxConns),
+		IdentityRateLimitKey:     strings.TrimSpace(os.Getenv("LMS_IDENTITY_RATE_LIMIT_KEY")),
+		IdentityDeliveryKey:      strings.TrimSpace(os.Getenv("LMS_IDENTITY_DELIVERY_KEY")),
+		IdentityDeliveryEndpoint: strings.TrimSpace(os.Getenv("LMS_IDENTITY_DELIVERY_ENDPOINT")),
+		IdentityDeliveryAPIKey:   strings.TrimSpace(os.Getenv("LMS_IDENTITY_DELIVERY_API_KEY")),
 	}
 	if cfg.DBMaxConns < 1 || cfg.DBMaxConns > maxDBMaxConns {
 		return Config{}, fmt.Errorf("LMS_DB_MAX_CONNS must be between 1 and %d, got %d", maxDBMaxConns, cfg.DBMaxConns)

@@ -4,7 +4,6 @@ package postgres_test
 
 import (
 	"context"
-	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -14,11 +13,34 @@ import (
 
 const appTestRole = "dexotic_app"
 
-func dsn() string {
-	if v := os.Getenv("LMS_TEST_DATABASE_URL"); v != "" {
-		return v
+// seedOffering inserts an offering against whichever schema the scratch
+// database has applied; older scratch clones predate the version pin migration.
+func seedOffering(
+	t *testing.T, ctx context.Context, pool *pgxpool.Pool,
+	offeringID, tenantID, courseID, versionID uuid.UUID,
+) {
+	t.Helper()
+	var versionPin bool
+	err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+		WHERE table_name = 'course_offerings'
+		AND column_name = 'course_version_id')`).Scan(&versionPin)
+	if err != nil {
+		t.Fatalf("inspect offering schema: %v", err)
 	}
-	return "postgres:///dexotic_lms_test?host=/tmp&sslmode=disable"
+	if versionPin {
+		_, err = pool.Exec(ctx, `INSERT INTO course_offerings
+			(id,tenant_id,course_id,course_version_id,mode,status)
+			VALUES ($1,$2,$3,$4,'self_paced','active')`,
+			offeringID, tenantID, courseID, versionID)
+	} else {
+		_, err = pool.Exec(ctx, `INSERT INTO course_offerings
+			(id,tenant_id,course_id,mode,status)
+			VALUES ($1,$2,$3,'self_paced','active')`,
+			offeringID, tenantID, courseID)
+	}
+	if err != nil {
+		t.Fatalf("seed offering: %v", err)
+	}
 }
 
 func ensureAppRole(ctx context.Context, pool *pgxpool.Pool, t *testing.T) {
@@ -79,15 +101,8 @@ func createTenant(t *testing.T, ctx context.Context, pool *pgxpool.Pool, slug st
 // cross-tenant writes are rejected by WITH CHECK.
 func TestCorporateRLSTenantIsolation(t *testing.T) {
 	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn())
-	if err != nil {
-		t.Skipf("pg pool: %v", err)
-	}
-	defer pool.Close()
-	if err := pool.Ping(ctx); err != nil {
-		t.Skipf("pg ping: %v", err)
-	}
-	ensureAppRole(ctx, pool, t)
+	guarded := openCorporateTestDB(t, ctx)
+	pool := guarded.Inner()
 
 	suffix := uuid.NewString()[:8]
 	tenantA := createTenant(t, ctx, pool, "corp-a-"+suffix)
@@ -141,8 +156,7 @@ func TestCorporateRLSTenantIsolation(t *testing.T) {
 	offeringB := uuid.New()
 	versionB := uuid.New()
 	mustExec(`INSERT INTO course_versions(id,tenant_id,course_id,version,content) VALUES ($1,$2,$3,1,'{"sections":[]}'::jsonb)`, versionB, tenantB, courseB)
-	mustExec(`INSERT INTO course_offerings(id,tenant_id,course_id,course_version_id,mode,status) VALUES ($1,$2,$3,$4,'self_paced','active')`,
-		offeringB, tenantB, courseB, versionB)
+	seedOffering(t, ctx, pool, offeringB, tenantB, courseB, versionB)
 	enrollmentB := uuid.New()
 	mustExec(`INSERT INTO course_enrollments(id,tenant_id,offering_id,learner_user_id,learner_email,state)
 		VALUES ($1,$2,$3,$4,$5,'enrolled')`, enrollmentB, tenantB, offeringB, learnerB, "corp-learner-"+suffix+"@example.com")

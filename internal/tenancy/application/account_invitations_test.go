@@ -8,8 +8,41 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
+	"github.com/dexotic/dexotic-lms/internal/shared/authn"
 	tenancyDomain "github.com/dexotic/dexotic-lms/internal/tenancy/domain"
 )
+
+func verifiedInvitationActor() authn.Actor {
+	who := actor()
+	who.EmailVerified = true
+	return who
+}
+
+func TestAccountInvitationsRequireVerifiedNonEmptyEmail(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		actor authn.Actor
+	}{
+		{"unverified", actor()},
+		{"verified blank", authn.Actor{UserID: uuid.New(), Email: "  ", EmailVerified: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			invites := &fakeInvitationRepo{}
+			svc, tx := newService(&fakeTenantRepo{}, &fakeMembershipRepo{}, invites)
+			items, err := svc.ListInvitations(context.Background(), tc.actor)
+			if ae, ok := apperror.As(err); !ok || ae.Code != apperror.CodeDenied || items != nil {
+				t.Fatalf("list = %v, %v; want denied and no data", items, err)
+			}
+			inv, err := svc.DeclineInvitation(context.Background(), tc.actor, uuid.New())
+			if ae, ok := apperror.As(err); !ok || ae.Code != apperror.CodeDenied || inv != nil {
+				t.Fatalf("decline = %v, %v; want denied and no data", inv, err)
+			}
+			if tx.calls != 0 || len(invites.declined) != 0 {
+				t.Fatalf("denied operations had side effects: transactions=%d declines=%v", tx.calls, invites.declined)
+			}
+		})
+	}
+}
 
 // --- DeclineInvitation ------------------------------------------------------
 
@@ -22,7 +55,7 @@ func TestDeclineInvitationRecordsOwnInvitation(t *testing.T) {
 		}, nil
 	}}
 	svc, _ := newService(&fakeTenantRepo{}, &fakeMembershipRepo{}, invites)
-	out, err := svc.DeclineInvitation(context.Background(), actor(), invitationID)
+	out, err := svc.DeclineInvitation(context.Background(), verifiedInvitationActor(), invitationID)
 	if err != nil {
 		t.Fatalf("DeclineInvitation: %v", err)
 	}
@@ -43,7 +76,7 @@ func TestDeclineInvitationRejectsAnotherRecipient(t *testing.T) {
 		return invite, nil
 	}}
 	svc, _ := newService(&fakeTenantRepo{}, &fakeMembershipRepo{}, invites)
-	_, err := svc.DeclineInvitation(context.Background(), actor(), invite.ID)
+	_, err := svc.DeclineInvitation(context.Background(), verifiedInvitationActor(), invite.ID)
 	if err == nil {
 		t.Fatal("DeclineInvitation accepted a stranger's invitation")
 	}
@@ -72,7 +105,7 @@ func TestDeclineInvitationRejectsAcceptedDeclinedAndExpired(t *testing.T) {
 			return inv, nil
 		}}
 		svc, _ := newService(&fakeTenantRepo{}, &fakeMembershipRepo{}, invites)
-		if _, err := svc.DeclineInvitation(context.Background(), actor(), inv.ID); err == nil {
+		if _, err := svc.DeclineInvitation(context.Background(), verifiedInvitationActor(), inv.ID); err == nil {
 			t.Fatalf("%s: DeclineInvitation succeeded when it must not", tc.name)
 		}
 		if len(invites.declined) != 0 {
@@ -83,7 +116,7 @@ func TestDeclineInvitationRejectsAcceptedDeclinedAndExpired(t *testing.T) {
 
 func TestDeclineInvitationRequiresID(t *testing.T) {
 	svc, tx := newService(&fakeTenantRepo{}, &fakeMembershipRepo{}, &fakeInvitationRepo{})
-	if _, err := svc.DeclineInvitation(context.Background(), actor(), uuid.Nil); err == nil {
+	if _, err := svc.DeclineInvitation(context.Background(), verifiedInvitationActor(), uuid.Nil); err == nil {
 		t.Fatal("DeclineInvitation accepted an empty invitation id")
 	}
 	if tx.calls != 0 {
@@ -115,7 +148,7 @@ func TestListInvitationsMapsTenantAndExpiry(t *testing.T) {
 		}
 	}}
 	svc, _ := newService(tenants, &fakeMembershipRepo{}, invites)
-	items, err := svc.ListInvitations(context.Background(), actor())
+	items, err := svc.ListInvitations(context.Background(), verifiedInvitationActor())
 	if err != nil {
 		t.Fatalf("ListInvitations: %v", err)
 	}

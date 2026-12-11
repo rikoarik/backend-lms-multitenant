@@ -22,6 +22,7 @@ type TenantRepo interface {
 type MembershipRepo interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*tenancyDomain.Membership, error)
 	FindByTenantAndUser(ctx context.Context, tenantID, userID uuid.UUID) (*tenancyDomain.Membership, error)
+	FindByTenantAndUserForUpdate(ctx context.Context, tenantID, userID uuid.UUID) (*tenancyDomain.Membership, error)
 	Create(ctx context.Context, m *tenancyDomain.Membership) error
 	ListByUser(ctx context.Context, userID uuid.UUID) ([]tenancyDomain.Membership, error)
 	ListByTenant(ctx context.Context, tenantID uuid.UUID) ([]tenancyDomain.Member, error)

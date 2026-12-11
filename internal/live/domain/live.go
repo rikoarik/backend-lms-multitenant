@@ -241,26 +241,14 @@ func CanHost(role string, hostUserID, actorID uuid.UUID) bool {
 
 // CanModerate gates a moderation action: the host or an authorized teacher or
 // administrator.
-func CanModerate(role string, isHost bool) bool {
-	if isHost {
-		return true
-	}
-	switch role {
-	case "owner", "admin", "branch_admin", "instructor":
-		return true
-	default:
-		return false
-	}
+func CanModerate(role string) bool {
+	return CanReviewSession(role)
 }
 
-// CanReadSession gates the staff surface (participants, moderation, records).
-func CanReadSession(role string) bool {
-	switch role {
-	case "owner", "admin", "branch_admin", "instructor":
-		return true
-	default:
-		return false
-	}
+// CanReviewSession permits tenant-wide operators only. Live cannot yet verify
+// branch or teaching assignments, and the scheduled host is not such a grant.
+func CanReviewSession(role string) bool {
+	return role == "owner" || role == "admin"
 }
 
 // IsMemberRole reports any workspace role that may discover live sessions.

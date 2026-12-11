@@ -54,6 +54,16 @@ func (r *UserRepo) FindByEmail(ctx context.Context, email string) (*identityDoma
 	return scanUser(r.exec.QueryRow(ctx, q, email))
 }
 
+func (r *UserRepo) LockByID(ctx context.Context, id uuid.UUID) (*identityDomain.User, error) {
+	const q = `SELECT ` + userCols + ` FROM users WHERE id=$1 FOR UPDATE`
+	return scanUser(r.exec.QueryRow(ctx, q, id))
+}
+
+func (r *UserRepo) LockByEmail(ctx context.Context, email string) (*identityDomain.User, error) {
+	const q = `SELECT ` + userCols + ` FROM users WHERE email=$1 AND deleted_at IS NULL FOR UPDATE`
+	return scanUser(r.exec.QueryRow(ctx, q, email))
+}
+
 func scanUser(row pgx.Row) (*identityDomain.User, error) {
 	var u identityDomain.User
 	err := row.Scan(&u.ID, &u.Email, &u.EmailVerified, &u.DisplayName, &u.PasswordHash, &u.MFAEnabled, &u.DeletedAt, &u.CreatedAt, &u.UpdatedAt)
@@ -72,17 +82,15 @@ func (r *UserRepo) Create(ctx context.Context, u *identityDomain.User) error {
 	return nil
 }
 
-func (r *UserRepo) Update(ctx context.Context, u *identityDomain.User) error {
-	_, err := r.exec.Exec(ctx, `UPDATE users SET display_name=$2, password_hash=$3, updated_at=$4 WHERE id=$1`,
-		u.ID, u.DisplayName, u.PasswordHash, u.UpdatedAt)
+func (r *UserRepo) SetPassword(ctx context.Context, id uuid.UUID, hash string, at time.Time) error {
+	_, err := r.exec.Exec(ctx, `UPDATE users SET password_hash=$2, updated_at=$3 WHERE id=$1`, id, hash, at)
 	if err != nil {
 		return mapErr(err, "failed to update user")
 	}
 	return nil
 }
 
-// SetMFAEnabled changes the authentication factor only. It is separate from
-// Update so a profile write can never reset the MFA requirement.
+// SetMFAEnabled changes the authentication factor only.
 func (r *UserRepo) SetMFAEnabled(ctx context.Context, id uuid.UUID, enabled bool, at time.Time) error {
 	_, err := r.exec.Exec(ctx, `UPDATE users SET mfa_enabled=$2, updated_at=$3 WHERE id=$1`, id, enabled, at)
 	if err != nil {
@@ -208,10 +216,28 @@ func (r *PasswordResetRepo) FindByTokenHash(ctx context.Context, hash string) (*
 	return &p, nil
 }
 
-func (r *PasswordResetRepo) MarkUsed(ctx context.Context, id uuid.UUID, at time.Time) error {
-	_, err := r.exec.Exec(ctx, `UPDATE password_resets SET used_at=$2 WHERE id=$1 AND used_at IS NULL`, id, at)
+func (r *PasswordResetRepo) LockByID(ctx context.Context, id uuid.UUID) (*identityDomain.PasswordReset, error) {
+	var p identityDomain.PasswordReset
+	err := r.exec.QueryRow(ctx, `SELECT id,user_id,token_hash,expires_at,used_at,created_at FROM password_resets WHERE id=$1 FOR UPDATE`, id).
+		Scan(&p.ID, &p.UserID, &p.TokenHash, &p.ExpiresAt, &p.UsedAt, &p.CreatedAt)
 	if err != nil {
-		return mapErr(err, "failed to mark password reset used")
+		return nil, mapErr(err, "password reset not found")
+	}
+	return &p, nil
+}
+
+func (r *PasswordResetRepo) Claim(ctx context.Context, id uuid.UUID, at time.Time) (bool, error) {
+	tag, err := r.exec.Exec(ctx, `UPDATE password_resets SET used_at=$2 WHERE id=$1 AND used_at IS NULL AND expires_at>$2`, id, at)
+	if err != nil {
+		return false, mapErr(err, "failed to claim password reset")
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func (r *PasswordResetRepo) InvalidateOutstanding(ctx context.Context, userID uuid.UUID, at time.Time) error {
+	_, err := r.exec.Exec(ctx, `UPDATE password_resets SET used_at=$2 WHERE user_id=$1 AND used_at IS NULL AND expires_at>$2`, userID, at)
+	if err != nil {
+		return mapErr(err, "failed to invalidate outstanding password resets")
 	}
 	return nil
 }

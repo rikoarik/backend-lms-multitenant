@@ -154,6 +154,17 @@ components:
         status: { type: string, enum: [pending, succeeded, failed, partially_refunded, refunded] }
         amountMinor: { type: integer, minimum: 0 }
         currency: { type: string }
+    CommerceRefundQuote:
+      type: object
+      description: >
+        Current full-order refund amount for an eligible owner/admin order read.
+        This does not reserve the amount or guarantee provider availability.
+      required: [paymentId, amountMinor, currency, simulated]
+      properties:
+        paymentId: { type: string, format: uuid }
+        amountMinor: { type: integer, format: int64, minimum: 1 }
+        currency: { type: string, const: IDR }
+        simulated: { type: boolean, description: True when the stored payment used local-stub. }
     CommerceOrder:
       type: object
       required: [id, userId, status, currency, totalMinor, items, createdAt, updatedAt]
@@ -173,6 +184,7 @@ components:
           oneOf:
             - $ref: "#/components/schemas/CommercePayment"
             - type: "null"
+        refundQuote: { $ref: "#/components/schemas/CommerceRefundQuote" }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         paidAt: { type: [string, "null"], format: date-time }
@@ -207,6 +219,10 @@ components:
           type: string
           format: uuid
           description: Present for a line refund; absent for a full-order refund.
+        expectedPaymentId:
+          type: string
+          format: uuid
+          description: Optional payment ID from the quote. A changed payment returns a conflict.
         amountMinor:
           type: integer
           minimum: 1
@@ -224,17 +240,26 @@ components:
         amountMinor: { type: integer, minimum: 1 }
         currency: { type: string }
         reason: { type: string }
-        providerRefundId: { type: string }
+        providerRefundId:
+          type: string
+          description: A nonempty provider reference is required for a confirmed refund.
         createdAt: { type: string, format: date-time }
         completedAt: { type: [string, "null"], format: date-time }
     CommerceRefundOutcome:
       type: object
-      required: [refund, orderStatus, remainingMinor]
+      required: [refund, orderStatus, remainingMinor, simulated]
       properties:
         scope: { $ref: "#/components/schemas/CommerceScope" }
-        refund: { $ref: "#/components/schemas/CommerceRefund" }
+        refund:
+          allOf:
+            - $ref: "#/components/schemas/CommerceRefund"
+            - required: [providerRefundId]
+              properties:
+                status: { const: succeeded }
+                providerRefundId: { minLength: 1 }
         orderStatus: { type: string, enum: [partially_refunded, refunded] }
         remainingMinor: { type: integer, minimum: 0 }
+        simulated: { type: boolean, description: Mode reported by the server's invoked refund adapter. }
     CommerceSettlement:
       type: object
       required: [id, orderId, kind, reference, amountMinor, currency, createdAt]
@@ -492,8 +517,24 @@ paths:
           required: false
           schema: { type: integer, minimum: 1, maximum: 100 }
       responses:
-        "200": { description: Orders with items and payment }
-        "403": { description: Another buyer's orders require finance/admin/owner }
+        "200":
+          description: Orders with items and payment, plus eligible owner/admin refund quotes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data:
+                    type: object
+                    required: [scope, orders]
+                    properties:
+                      scope: { $ref: "#/components/schemas/CommerceScope" }
+                      orders:
+                        type: array
+                        items: { $ref: "#/components/schemas/CommerceOrder" }
+                  correlationId: { type: string }
+        "403": { description: Another buyer's orders require a staff order-view grant }
   /tenants/{tenantSlug}/commerce/orders/{orderId}:
     get:
       operationId: getCommerceOrder
@@ -503,7 +544,21 @@ paths:
         - $ref: "#/components/parameters/TenantSlug"
         - $ref: "#/components/parameters/OrderId"
       responses:
-        "200": { description: Order detail }
+        "200":
+          description: Order detail with a refund quote for eligible owner/admin reads
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data:
+                    type: object
+                    required: [scope, order]
+                    properties:
+                      scope: { $ref: "#/components/schemas/CommerceScope" }
+                      order: { $ref: "#/components/schemas/CommerceOrder" }
+                  correlationId: { type: string }
         "404": { description: Order not found or not visible }
   /tenants/{tenantSlug}/commerce/orders/{orderId}/refunds:
     post:
@@ -512,8 +567,8 @@ paths:
       description: >
         Owner/admin only. The amount is computed server-side from stored order
         rows: a line refund equals the line amount, a full refund uses the
-        remaining paid amount. Over-refunds and client-supplied amounts that do
-        not match are rejected. A successful refund revokes paid learning access
+        remaining paid amount. Over-refunds and mismatched payment IDs or
+        amounts are rejected. A successful refund revokes paid learning access
         for the affected offerings and appends a negative settlement entry.
       x-provisional: true
       parameters:
@@ -525,12 +580,21 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/CommerceRefundInput" }
       responses:
-        "201": { description: Refund recorded, order state and remaining amount }
-        "400": { description: Missing reason }
+        "201":
+          description: Confirmed refund with order state, remaining amount and adapter mode
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: "#/components/schemas/CommerceRefundOutcome" }
+                  correlationId: { type: string }
+        "400": { description: Invalid input, including a missing reason or invalid payment ID }
         "403": { description: Not owner/admin }
         "404": { description: Order or line not found }
-        "409": { description: Not refundable, already refunded, over-refund or amount mismatch }
-        "503": { description: Payment provider or enrollment grantor not configured }
+        "409": { description: Not refundable, already refunded, over-refund, or payment or amount mismatch }
+        "503": { description: Refund adapter or grantor unavailable, or incomplete provider confirmation }
   /tenants/{tenantSlug}/commerce/settlements:
     get:
       operationId: listCommerceSettlements

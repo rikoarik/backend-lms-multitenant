@@ -1,0 +1,10 @@
+# Identity concurrency follow-up
+
+These are unresolved review items, not policy decisions or release evidence.
+
+- **Session resolution:** `ResolveSession` reads a session and user in a separate transaction from the protected operation. A reset, MFA change, or revocation can commit after those reads while an in-flight request continues with the already-resolved actor. Define and test the required authorization/revocation boundary across request handling before claiming immediate revocation of in-flight actions.
+- **Reset token policy:** Successful reset invalidates other usable reset tokens in the same transaction. Password-only recovery is denied while MFA is enabled. Treatment of codes across MFA enrollment and later MFA changes still needs an approved policy.
+- **Expiry while claiming:** Reset now locks the user and token rows in that order before sampling the application clock and conditionally claiming the token. Unit coverage simulates expiry during the token-lock wait. Real PostgreSQL lock-wait verification, clock synchronization, and an approved exact expiry boundary remain outstanding; the timestamp represents the post-lock check, not commit time.
+- **Lock contention:** Sign-in holds a user row lock during password verification; reset and MFA changes serialize on that row. Measure contention, timeout and denial-of-service implications and assess safe optimizations without weakening the lock ordering.
+- **Reset request observability:** Public service failures produce a fixed redacted log event and the same generic response, without recording email, token, or raw error. Logging availability, alerting, failure classification, delivery reliability and abuse controls require operational review; a generic response does not establish that reset delivery succeeded. Development token exposure remains a non-production-only existing behavior.
+- **Database evidence:** Real PostgreSQL tests remain required for competing sign-in/reset/MFA transactions, token claim and rollback, expiry during lock waits, runtime-role/RLS access, and deadlocks. Unit fakes do not establish database isolation behavior.

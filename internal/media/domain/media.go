@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -31,13 +32,13 @@ const (
 type State string
 
 const (
-	StateUploading  State = "uploading"
-	StateScanning   State = "scanning"
-	StateProcessing State = "processing"
-	StateReady      State = "ready"
-	StateFailed     State = "failed"
+	StateUploading   State = "uploading"
+	StateScanning    State = "scanning"
+	StateProcessing  State = "processing"
+	StateReady       State = "ready"
+	StateFailed      State = "failed"
 	StateQuarantined State = "quarantined"
-	StateArchived   State = "archived"
+	StateArchived    State = "archived"
 )
 
 // UploadTTL and PlaybackTTL are provisional named constants (ADR-005).
@@ -81,21 +82,21 @@ var (
 
 // Asset is one uploaded object and its processing state.
 type Asset struct {
-	ID          uuid.UUID
-	TenantID    uuid.UUID
-	BranchID    *uuid.UUID
-	Name        string
-	Kind        Kind
-	Mime        string
-	SizeBytes   int64
-	Checksum    string
-	State       State
-	StorageKey  string
-	Error       string
-	UploadedBy  uuid.UUID
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	ReadyAt     *time.Time
+	ID         uuid.UUID
+	TenantID   uuid.UUID
+	BranchID   *uuid.UUID
+	Name       string
+	Kind       Kind
+	Mime       string
+	SizeBytes  int64
+	Checksum   string
+	State      State
+	StorageKey string
+	Error      string
+	UploadedBy uuid.UUID
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	ReadyAt    *time.Time
 }
 
 // UploadSession authorizes exactly one body upload for one asset.
@@ -170,7 +171,7 @@ type EmbedHost struct {
 // Usage reports tenant storage consumption against an optional plan limit.
 type Usage struct {
 	UsedBytes  int64
-	LimitBytes int64 // 0 means no published limit
+	LimitBytes int64
 	Unlimited  bool
 }
 
@@ -241,13 +242,13 @@ func MimeMatches(declared, sniffed string) bool {
 }
 
 var transitions = map[State][]State{
-	StateUploading:  {StateScanning},
-	StateScanning:   {StateProcessing, StateQuarantined, StateFailed},
-	StateProcessing: {StateReady, StateFailed},
-	StateReady:      {StateArchived},
-	StateFailed:     {StateScanning, StateArchived},
+	StateUploading:   {StateScanning},
+	StateScanning:    {StateProcessing, StateQuarantined, StateFailed},
+	StateProcessing:  {StateReady, StateFailed},
+	StateReady:       {StateArchived},
+	StateFailed:      {StateScanning, StateArchived},
 	StateQuarantined: {StateArchived},
-	StateArchived:   {},
+	StateArchived:    {},
 }
 
 // Transition advances the asset state or rejects the change. It mutates the
@@ -322,29 +323,20 @@ func StorageKey(tenantID, assetID uuid.UUID) string {
 	return tenantID.String() + "/" + assetID.String()
 }
 
-// UsageFor computes quota presentation values. A zero limit means the plan has
-// not published a storage limit; the UI must not invent one.
-func UsageFor(used, limit int64) Usage {
-	u := Usage{UsedBytes: used, LimitBytes: limit}
-	if limit <= 0 {
-		u.Unlimited = true
-		u.LimitBytes = 0
+// A nil limit means no published quota; zero means no allowance.
+func UsageFor(used int64, limit *int64) Usage {
+	if limit == nil {
+		return Usage{UsedBytes: used, Unlimited: true}
 	}
-	return u
+	return Usage{UsedBytes: used, LimitBytes: *limit}
 }
 
-// Percent returns the rounded integer percentage used by the quota meter. With
-// no published limit it returns 0 and the caller renders "not published".
 func (u Usage) Percent() int {
-	if u.Unlimited || u.LimitBytes <= 0 {
+	if u.Unlimited {
 		return 0
 	}
-	if u.UsedBytes <= 0 {
-		return 0
+	if u.UsedBytes >= u.LimitBytes {
+		return 100
 	}
-	p := int((u.UsedBytes*100 + u.LimitBytes - 1) / u.LimitBytes)
-	if p > 100 {
-		p = 100
-	}
-	return p
+	return int(math.Ceil(float64(u.UsedBytes) / float64(u.LimitBytes) * 100))
 }

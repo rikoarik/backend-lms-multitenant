@@ -2,6 +2,11 @@ package application
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -354,7 +359,7 @@ func (s *Service) AddCartItem(ctx context.Context, actor authn.Actor, access Wor
 		if err != nil {
 			return err
 		}
-		cart, err := repos.Carts().OpenCart(ctx, access.TenantID, actor.UserID)
+		cart, err := repos.Carts().OpenCartForUpdate(ctx, access.TenantID, actor.UserID)
 		if err != nil {
 			return err
 		}
@@ -400,7 +405,7 @@ func (s *Service) UpdateCartItem(ctx context.Context, actor authn.Actor, access 
 	var out CartView
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		cart, err := repos.Carts().OpenCart(ctx, access.TenantID, actor.UserID)
+		cart, err := repos.Carts().OpenCartForUpdate(ctx, access.TenantID, actor.UserID)
 		if err != nil {
 			return err
 		}
@@ -434,7 +439,7 @@ func (s *Service) RemoveCartItem(ctx context.Context, actor authn.Actor, access 
 	var out CartView
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		cart, err := repos.Carts().OpenCart(ctx, access.TenantID, actor.UserID)
+		cart, err := repos.Carts().OpenCartForUpdate(ctx, access.TenantID, actor.UserID)
 		if err != nil {
 			return err
 		}
@@ -457,8 +462,8 @@ func (s *Service) RemoveCartItem(ctx context.Context, actor authn.Actor, access 
 	return out, nil
 }
 
-// cartView rebuilds the buyer's basket from current catalog rows. Amounts are
-// computed with integer arithmetic; a mixed-currency basket is rejected.
+// cartView prices the cart from one catalog snapshot. An unavailable line keeps
+// the basket visible but prevents issuing a checkout precondition.
 func cartView(ctx context.Context, repos Repos, tenantID, userID uuid.UUID) (CartView, error) {
 	cart, err := repos.Carts().OpenCart(ctx, tenantID, userID)
 	if err != nil {
@@ -467,13 +472,24 @@ func cartView(ctx context.Context, repos Repos, tenantID, userID uuid.UUID) (Car
 	if cart == nil {
 		return CartView{Items: []domain.CartItem{}}, nil
 	}
-	items, err := repos.Carts().Items(ctx, tenantID, cart.ID)
+	return priceCart(ctx, repos.Carts(), cart)
+}
+
+func priceCart(ctx context.Context, repo CartRepo, cart *domain.Cart) (CartView, error) {
+	items, err := repo.Items(ctx, cart.TenantID, cart.ID)
 	if err != nil {
 		return CartView{}, err
 	}
-	out := CartView{Cart: cart, Items: items, Currency: ""}
+	out := CartView{Cart: cart, Items: items}
+	available := len(items) > 0
 	for i := range items {
 		item := &items[i]
+		if item.ProductStatus != domain.ProductActive || item.PriceID == uuid.Nil {
+			available = false
+		}
+		if item.Currency == "" {
+			continue
+		}
 		if out.Currency == "" {
 			out.Currency = item.Currency
 		} else if item.Currency != out.Currency {
@@ -483,11 +499,35 @@ func cartView(ctx context.Context, repos Repos, tenantID, userID uuid.UUID) (Car
 		if err != nil {
 			return CartView{}, err
 		}
+		if out.SubtotalMinor > math.MaxInt64-line {
+			return CartView{}, apperror.New(apperror.CodeValidation, "order total overflows")
+		}
 		item.LineAmountMinor = line
 		out.SubtotalMinor += line
 	}
-	out.Items = items
-	return out, nil
+	if available && out.SubtotalMinor > 0 {
+		out.Revision, err = cartRevision(cart, items)
+	}
+	return out, err
+}
+
+func cartRevision(cart *domain.Cart, items []domain.CartItem) (string, error) {
+	// Use the exact priced lines, independent of repository row order. The
+	// revision is a precondition, not a credential or a time-limited quote.
+	ordered := append([]domain.CartItem(nil), items...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ID.String() < ordered[j].ID.String() })
+	data, err := json.Marshal(struct {
+		Version string
+		Cart    uuid.UUID
+		Tenant  uuid.UUID
+		Buyer   uuid.UUID
+		Lines   []domain.CartItem
+	}{"v1", cart.ID, cart.TenantID, cart.UserID, ordered})
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:]), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -499,6 +539,10 @@ func cartView(ctx context.Context, repos Repos, tenantID, userID uuid.UUID) (Car
 func (s *Service) Checkout(ctx context.Context, actor authn.Actor, access WorkspaceAccess, in CheckoutInput) (CheckoutResult, error) {
 	if err := domain.ValidateIdempotencyKey(in.IdempotencyKey); err != nil {
 		return CheckoutResult{}, err
+	}
+	revision, err := hex.DecodeString(in.CartRevision)
+	if err != nil || len(revision) != sha256.Size || in.CartRevision != strings.ToLower(in.CartRevision) {
+		return CheckoutResult{}, apperror.New(apperror.CodeValidation, "a valid cartRevision is required")
 	}
 	if err := s.ensureLearning(ctx, actor, access); err != nil {
 		return CheckoutResult{}, err
@@ -515,7 +559,7 @@ func (s *Service) Checkout(ctx context.Context, actor authn.Actor, access Worksp
 	var out CheckoutResult
 	err = s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		reused, ok, err := reuseCheckout(ctx, repos, provider, access.TenantID, actor.UserID, key, now)
+		reused, ok, err := reuseCheckout(ctx, repos, access.TenantID, actor.UserID, key, in.CartRevision)
 		if err != nil {
 			return err
 		}
@@ -528,64 +572,46 @@ func (s *Service) Checkout(ctx context.Context, actor authn.Actor, access Worksp
 			return err
 		}
 		if cart == nil {
-			return apperror.New(apperror.CodeConflict, "the cart is empty or already checked out")
+			return apperror.New(apperror.CodeConflict, "the cart changed; reload it before checking out")
 		}
-		items, err := repos.Carts().Items(ctx, access.TenantID, cart.ID)
+		view, err := priceCart(ctx, repos.Carts(), cart)
 		if err != nil {
 			return err
 		}
-		if len(items) == 0 {
+		if len(view.Items) == 0 {
 			return apperror.New(apperror.CodeValidation, "the cart is empty")
 		}
-		order := &domain.Order{
-			ID: uuid.New(), TenantID: access.TenantID, UserID: actor.UserID,
-			Status: domain.OrderPending, IdempotencyKey: key,
-			CreatedAt: now, UpdatedAt: now,
+		if view.Revision == "" {
+			return apperror.New(apperror.CodeConflict, "a cart line is no longer for sale; reload the cart")
 		}
-		orderItems := make([]domain.OrderItem, 0, len(items))
-		for _, item := range items {
-			product, err := repos.Products().FindByID(ctx, access.TenantID, item.ProductID)
-			if err != nil {
-				if isNotFound(err) {
-					return apperror.New(apperror.CodeConflict, "a product in the cart is no longer available")
-				}
-				return err
-			}
-			if product.Status != domain.ProductActive {
-				return apperror.New(apperror.CodeConflict, "a product in the cart is no longer available")
-			}
-			price, err := repos.Products().ActivePrice(ctx, access.TenantID, item.ProductID)
-			if err != nil {
-				if isNotFound(err) {
-					return apperror.New(apperror.CodeConflict, "a product in the cart has no active price")
-				}
-				return err
-			}
-			if order.Currency != "" && order.Currency != price.Currency {
-				return apperror.New(apperror.CodeConflict, "the cart mixes currencies")
-			}
-			line, err := domain.LineAmount(price.AmountMinor, item.Quantity)
-			if err != nil {
-				return err
-			}
-			order.Currency = price.Currency
-			orderItems = append(orderItems, domain.OrderItem{
-				ID: uuid.New(), TenantID: access.TenantID, OrderID: order.ID,
-				ProductID: product.ID, OfferingID: product.OfferingID, Title: product.Title,
-				UnitAmountMinor: price.AmountMinor, Quantity: item.Quantity, LineAmountMinor: line,
-			})
+		if view.Revision != in.CartRevision {
+			return apperror.New(apperror.CodeConflict, "the cart changed; reload it before checking out")
 		}
-		total, err := domain.OrderTotal(orderItems)
-		if err != nil {
-			return err
-		}
+		total := view.SubtotalMinor
 		if total <= 0 {
 			return apperror.New(apperror.CodeValidation, "a paid checkout needs a positive total")
 		}
-		if _, err := money.New(total, order.Currency); err != nil {
+		if _, err := money.New(total, view.Currency); err != nil {
 			return err
 		}
-		order.TotalMinor = total
+		order := &domain.Order{
+			ID: uuid.New(), TenantID: access.TenantID, UserID: actor.UserID,
+			Status: domain.OrderPending, IdempotencyKey: key, CartRevision: view.Revision,
+			Currency: view.Currency, TotalMinor: total, CreatedAt: now, UpdatedAt: now,
+		}
+		orderItems := make([]domain.OrderItem, 0, len(view.Items))
+		for _, item := range view.Items {
+			orderItems = append(orderItems, domain.OrderItem{
+				ID: uuid.New(), TenantID: access.TenantID, OrderID: order.ID,
+				ProductID: item.ProductID, OfferingID: item.OfferingID, Title: item.Title,
+				UnitAmountMinor: item.UnitAmountMinor, Quantity: item.Quantity, LineAmountMinor: item.LineAmountMinor,
+			})
+		}
+		// Claim the key before any provider call, including when a same-key
+		// request locks a different cart after the original one converts.
+		if err := repos.Orders().Insert(ctx, order); err != nil {
+			return err
+		}
 		intent, err := provider.CreateIntent(ctx, IntentInput{
 			TenantID: access.TenantID, OrderID: order.ID, AmountMinor: total,
 			Currency: order.Currency, Reference: "order:" + order.ID.String(),
@@ -600,9 +626,6 @@ func (s *Service) Checkout(ctx context.Context, actor authn.Actor, access Worksp
 			ID: uuid.New(), TenantID: access.TenantID, OrderID: order.ID,
 			Provider: intent.Provider, IntentID: intent.IntentID, Status: domain.PaymentPending,
 			AmountMinor: total, Currency: order.Currency, CreatedAt: now, UpdatedAt: now,
-		}
-		if err := repos.Orders().Insert(ctx, order); err != nil {
-			return err
 		}
 		for i := range orderItems {
 			if err := repos.Orders().InsertItem(ctx, &orderItems[i]); err != nil {
@@ -623,8 +646,18 @@ func (s *Service) Checkout(ctx context.Context, actor authn.Actor, access Worksp
 		// Two concurrent requests with the same key: the unique constraint picks
 		// one winner, and the loser returns that same order.
 		if isConflict(err) {
-			if existing, ok := s.reuseCheckout(ctx, actor, access, provider, key); ok {
-				return existing, nil
+			var reused CheckoutResult
+			var ok bool
+			retryErr := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
+				var lookupErr error
+				reused, ok, lookupErr = reuseCheckout(ctx, s.repos.For(exec), access.TenantID, actor.UserID, key, in.CartRevision)
+				return lookupErr
+			})
+			if retryErr != nil {
+				return CheckoutResult{}, retryErr
+			}
+			if ok {
+				return reused, nil
 			}
 		}
 		return CheckoutResult{}, err
@@ -632,9 +665,8 @@ func (s *Service) Checkout(ctx context.Context, actor authn.Actor, access Worksp
 	return out, nil
 }
 
-// reuseCheckout loads an existing order for the key and fills a missing intent.
-// It is used both on the fast path and after a duplicate-key race.
-func reuseCheckout(ctx context.Context, repos Repos, provider PaymentProvider, tenantID, userID uuid.UUID, key string, now time.Time) (CheckoutResult, bool, error) {
+// reuseCheckout only reports stored state. It never creates another intent.
+func reuseCheckout(ctx context.Context, repos Repos, tenantID, userID uuid.UUID, key, revision string) (CheckoutResult, bool, error) {
 	order, err := repos.Orders().FindByIdempotency(ctx, tenantID, userID, key)
 	if err != nil {
 		return CheckoutResult{}, false, err
@@ -642,51 +674,36 @@ func reuseCheckout(ctx context.Context, repos Repos, provider PaymentProvider, t
 	if order == nil {
 		return CheckoutResult{}, false, nil
 	}
+	if order.CartRevision != revision {
+		return CheckoutResult{}, false, apperror.New(apperror.CodeConflict, "the checkout key belongs to a different cart revision")
+	}
 	payment, err := repos.Payments().FindByOrder(ctx, tenantID, order.ID)
 	if err != nil {
 		return CheckoutResult{}, false, err
 	}
-	if payment == nil {
-		return CheckoutResult{}, false, apperror.New(apperror.CodeInternal, "the order has no payment attempt")
+	if payment == nil || payment.IntentID == "" {
+		return CheckoutResult{}, false, apperror.New(apperror.CodeUnavailable, "the stored payment attempt requires reconciliation")
 	}
-	out := CheckoutResult{Order: order, Payment: payment, Reused: true}
-	if payment.IntentID != "" {
-		return out, true, nil
-	}
-	intent, err := provider.CreateIntent(ctx, IntentInput{
-		TenantID: tenantID, OrderID: order.ID, AmountMinor: order.TotalMinor,
-		Currency: order.Currency, Reference: "order:" + order.ID.String(),
-	})
-	if err != nil {
-		return CheckoutResult{}, false, err
-	}
-	if intent.IntentID == "" || intent.Provider == "" {
-		return CheckoutResult{}, false, apperror.New(apperror.CodeUnavailable, "the payment provider returned an incomplete intent")
-	}
-	if err := repos.Payments().SetIntent(ctx, tenantID, payment.ID, intent.IntentID, now); err != nil {
-		return CheckoutResult{}, false, err
-	}
-	payment.IntentID, payment.Provider, payment.UpdatedAt = intent.IntentID, intent.Provider, now
-	out.RedirectURL = intent.RedirectURL
-	return out, true, nil
+	return CheckoutResult{Order: order, Payment: payment, Reused: true}, true, nil
 }
 
-func (s *Service) reuseCheckout(ctx context.Context, actor authn.Actor, access WorkspaceAccess, provider PaymentProvider, key string) (CheckoutResult, bool) {
-	var out CheckoutResult
-	var ok bool
-	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
-		var err error
-		out, ok, err = reuseCheckout(ctx, s.repos.For(exec), provider, access.TenantID, actor.UserID, key, s.now())
-		return err
-	})
-	if err != nil {
-		return CheckoutResult{}, false
-	}
-	return out, ok
+// Order returns an order to its buyer or to staff, with a quote for eligible owner/admin reads.
+func (s *Service) Order(
+	ctx context.Context, actor authn.Actor, access WorkspaceAccess, orderID uuid.UUID,
+) (OrderView, error) {
+	return s.readOrder(ctx, actor, access, orderID, domain.CanRefund(access.Role))
 }
 
-// Order returns one order to its buyer or to staff with order visibility.
-func (s *Service) Order(ctx context.Context, actor authn.Actor, access WorkspaceAccess, orderID uuid.UUID) (OrderView, error) {
+// CheckoutOrder uses the same visibility rules without exposing refund details.
+func (s *Service) CheckoutOrder(
+	ctx context.Context, actor authn.Actor, access WorkspaceAccess, orderID uuid.UUID,
+) (OrderView, error) {
+	return s.readOrder(ctx, actor, access, orderID, false)
+}
+
+func (s *Service) readOrder(
+	ctx context.Context, actor authn.Actor, access WorkspaceAccess, orderID uuid.UUID, includeQuote bool,
+) (OrderView, error) {
 	if err := s.ensureLearning(ctx, actor, access); err != nil {
 		return OrderView{}, err
 	}
@@ -700,17 +717,8 @@ func (s *Service) Order(ctx context.Context, actor authn.Actor, access Workspace
 		if order.UserID != actor.UserID && !domain.CanViewOrders(access.Role) {
 			return apperror.New(apperror.CodeNotFound, "order not found")
 		}
-		items, err := repos.Orders().Items(ctx, access.TenantID, order.ID)
-		if err != nil {
-			return err
-		}
-		order.Items = items
-		payment, err := repos.Payments().FindByOrder(ctx, access.TenantID, order.ID)
-		if err != nil && !isNotFound(err) {
-			return err
-		}
-		out = OrderView{Order: order, Payment: payment}
-		return nil
+		out, err = orderView(ctx, repos, access.TenantID, order, includeQuote)
+		return err
 	})
 	if err != nil {
 		return OrderView{}, err
@@ -745,17 +753,13 @@ func (s *Service) Orders(ctx context.Context, actor authn.Actor, access Workspac
 			return err
 		}
 		out = make([]OrderView, 0, len(orders))
+		includeQuote := domain.CanRefund(access.Role)
 		for i := range orders {
-			items, err := repos.Orders().Items(ctx, access.TenantID, orders[i].ID)
+			view, err := orderView(ctx, repos, access.TenantID, &orders[i], includeQuote)
 			if err != nil {
 				return err
 			}
-			orders[i].Items = items
-			payment, err := repos.Payments().FindByOrder(ctx, access.TenantID, orders[i].ID)
-			if err != nil && !isNotFound(err) {
-				return err
-			}
-			out = append(out, OrderView{Order: &orders[i], Payment: payment})
+			out = append(out, view)
 		}
 		return nil
 	})
@@ -763,6 +767,37 @@ func (s *Service) Orders(ctx context.Context, actor authn.Actor, access Workspac
 		return nil, err
 	}
 	return out, nil
+}
+
+func orderView(
+	ctx context.Context, repos Repos, tenantID uuid.UUID, order *domain.Order, includeQuote bool,
+) (OrderView, error) {
+	items, err := repos.Orders().Items(ctx, tenantID, order.ID)
+	if err != nil {
+		return OrderView{}, err
+	}
+	order.Items = items
+	payment, err := repos.Payments().FindByOrder(ctx, tenantID, order.ID)
+	if err != nil && !isNotFound(err) {
+		return OrderView{}, err
+	}
+	view := OrderView{Order: order, Payment: payment}
+	if !includeQuote || !domain.IsRefundableOrderStatus(order.Status) || payment == nil ||
+		!domain.IsRefundablePaymentStatus(payment.Status) ||
+		order.Currency != "IDR" || payment.Currency != order.Currency {
+		return view, nil
+	}
+	refunded, err := repos.Refunds().Total(ctx, tenantID, order.ID)
+	if err != nil {
+		return OrderView{}, err
+	}
+	if remaining := domain.RemainingRefundable(order.TotalMinor, refunded); remaining > 0 {
+		view.RefundQuote = &RefundQuote{
+			PaymentID: payment.ID, AmountMinor: remaining, Currency: order.Currency,
+			Simulated: payment.Provider == domain.LocalStubProvider,
+		}
+	}
+	return view, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -790,7 +825,7 @@ func (s *Service) Webhook(ctx context.Context, slug, providerName string, header
 	if event.Provider == "" || event.EventID == "" || event.EventType == "" {
 		return WebhookResult{}, apperror.New(apperror.CodeUnavailable, "the payment provider returned an incomplete event")
 	}
-	if providerName != "" && !strings.EqualFold(event.Provider, providerName) {
+	if providerName != "" && event.Provider != providerName {
 		return WebhookResult{}, apperror.New(apperror.CodeDenied, "the webhook does not belong to the configured provider")
 	}
 	now := s.now()
@@ -800,6 +835,18 @@ func (s *Service) Webhook(ctx context.Context, slug, providerName string, header
 		payment, order, resolveErr := resolveEventTarget(ctx, repos, tenant.TenantID, event)
 		if resolveErr != nil {
 			return resolveErr
+		}
+		// An intent may not yet be committed, or this may be the wrong tenant.
+		// Do not consume the globally unique event ID until its target resolves.
+		if event.IntentID != "" && (payment == nil || order == nil) {
+			return apperror.New(apperror.CodeUnavailable, "the payment event target is not yet available")
+		}
+		if event.IntentID == "" {
+			out = WebhookResult{Status: "ignored", Outcome: domain.OutcomeIgnored}
+			if event.EventType == domain.EventPaymentSucceeded || event.EventType == domain.EventPaymentFailed {
+				out = WebhookResult{Status: "rejected", Outcome: domain.OutcomeRejected}
+			}
+			return nil
 		}
 		record := &domain.PaymentEvent{
 			ID: uuid.New(), TenantID: tenant.TenantID, Provider: event.Provider,
@@ -832,9 +879,16 @@ func (s *Service) Webhook(ctx context.Context, slug, providerName string, header
 			}
 			return nil
 		}
+		if (event.EventType == domain.EventPaymentSucceeded || event.EventType == domain.EventPaymentFailed) && !eventMatchesPayment(tenant.TenantID, event, payment, order) {
+			if err := repos.Events().MarkOutcome(ctx, tenant.TenantID, record.ID, domain.OutcomeRejected, now); err != nil {
+				return err
+			}
+			out = WebhookResult{Status: "rejected", Outcome: domain.OutcomeRejected}
+			return nil
+		}
 		switch event.EventType {
 		case domain.EventPaymentSucceeded:
-			out, err = s.applyPaidEvent(ctx, repos, tenant.TenantID, record, event, payment, order, now)
+			out, err = s.applyPaidEvent(ctx, exec, repos, tenant.TenantID, record, event, payment, order, now)
 			return err
 		case domain.EventPaymentFailed:
 			out, err = s.applyFailedEvent(ctx, repos, tenant.TenantID, record, payment, order, now)
@@ -858,8 +912,7 @@ func (s *Service) Webhook(ctx context.Context, slug, providerName string, header
 }
 
 // resolveEventTarget finds the intent's payment and order inside the tenant
-// scope. A missing target is not an error here: the event is still recorded and
-// reported as rejected.
+// scope. The caller handles missing targets without claiming an event ID.
 func resolveEventTarget(ctx context.Context, repos Repos, tenantID uuid.UUID, event WebhookEvent) (*domain.Payment, *domain.Order, error) {
 	var payment *domain.Payment
 	var err error
@@ -867,15 +920,6 @@ func resolveEventTarget(ctx context.Context, repos Repos, tenantID uuid.UUID, ev
 		payment, err = repos.Payments().FindByIntent(ctx, tenantID, event.Provider, event.IntentID)
 		if err != nil && !isNotFound(err) {
 			return nil, nil, err
-		}
-	}
-	if payment == nil && event.OrderID != "" {
-		orderID, perr := uuid.Parse(event.OrderID)
-		if perr == nil {
-			payment, err = repos.Payments().FindByOrder(ctx, tenantID, orderID)
-			if err != nil && !isNotFound(err) {
-				return nil, nil, err
-			}
 		}
 	}
 	if payment == nil {
@@ -891,7 +935,25 @@ func resolveEventTarget(ctx context.Context, repos Repos, tenantID uuid.UUID, ev
 	return payment, order, nil
 }
 
-func (s *Service) applyPaidEvent(ctx context.Context, repos Repos, tenantID uuid.UUID, record *domain.PaymentEvent, event WebhookEvent, payment *domain.Payment, order *domain.Order, now time.Time) (WebhookResult, error) {
+// eventMatchesPayment requires every supplied reference to identify the same
+// tenant-scoped payment. An order alone does not identify a payment attempt.
+func eventMatchesPayment(tenantID uuid.UUID, event WebhookEvent, payment *domain.Payment, order *domain.Order) bool {
+	if payment == nil || order == nil || payment.TenantID != tenantID || order.TenantID != tenantID || payment.OrderID != order.ID || payment.Provider != event.Provider {
+		return false
+	}
+	if event.IntentID == "" || payment.IntentID == "" || event.IntentID != payment.IntentID {
+		return false
+	}
+	if event.OrderID != "" {
+		id, err := uuid.Parse(event.OrderID)
+		if err != nil || id != order.ID {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) applyPaidEvent(ctx context.Context, exec db.Executor, repos Repos, tenantID uuid.UUID, record *domain.PaymentEvent, event WebhookEvent, payment *domain.Payment, order *domain.Order, now time.Time) (WebhookResult, error) {
 	reject := func(status string) (WebhookResult, error) {
 		if err := repos.Events().MarkOutcome(ctx, tenantID, record.ID, domain.OutcomeRejected, now); err != nil {
 			return WebhookResult{}, err
@@ -906,7 +968,7 @@ func (s *Service) applyPaidEvent(ctx context.Context, repos Repos, tenantID uuid
 	if payment == nil || order == nil {
 		return reject("rejected")
 	}
-	if !strings.EqualFold(payment.Provider, event.Provider) {
+	if payment.Provider != event.Provider {
 		return reject("rejected")
 	}
 	if event.AmountMinor != order.TotalMinor || !strings.EqualFold(event.Currency, order.Currency) {
@@ -944,8 +1006,8 @@ func (s *Service) applyPaidEvent(ctx context.Context, repos Repos, tenantID uuid
 	if len(items) == 0 {
 		return WebhookResult{}, apperror.New(apperror.CodeConflict, "the paid order has no items to fulfil")
 	}
-	for _, item := range items {
-		if err := grantor.GrantPaidAccess(ctx, tenantID, item.OfferingID, order.UserID, order.ID); err != nil {
+	for _, offeringID := range orderedOfferingIDs(items) {
+		if err := grantor.GrantPaidAccess(ctx, exec, tenantID, offeringID, order.UserID, order.ID); err != nil {
 			return WebhookResult{}, err
 		}
 	}
@@ -1028,9 +1090,7 @@ func (s *Service) Refund(ctx context.Context, actor authn.Actor, access Workspac
 		if err != nil {
 			return err
 		}
-		switch order.Status {
-		case domain.OrderPaid, domain.OrderFulfilled, domain.OrderPartiallyRefunded:
-		default:
+		if !domain.IsRefundableOrderStatus(order.Status) {
 			return apperror.New(apperror.CodeConflict, "only a paid order can be refunded")
 		}
 		items, err := repos.Orders().Items(ctx, access.TenantID, order.ID)
@@ -1046,13 +1106,20 @@ func (s *Service) Refund(ctx context.Context, actor authn.Actor, access Workspac
 			return apperror.New(apperror.CodeConflict, "the order is already fully refunded")
 		}
 		payment, err := repos.Payments().FindByOrder(ctx, access.TenantID, order.ID)
-		if err != nil {
+		if err != nil && !isNotFound(err) {
 			return err
 		}
-		switch payment.Status {
-		case domain.PaymentSucceeded, domain.PaymentPartiallyRefunded:
-		default:
+		if payment == nil {
+			return apperror.New(apperror.CodeConflict, "the order has no payment to refund")
+		}
+		if cmd.ExpectedPaymentID != nil && *cmd.ExpectedPaymentID != payment.ID {
+			return apperror.New(apperror.CodeConflict, "the order payment changed; refresh the refund quote")
+		}
+		if !domain.IsRefundablePaymentStatus(payment.Status) {
 			return apperror.New(apperror.CodeConflict, "the order payment is not refundable")
+		}
+		if payment.Currency != order.Currency {
+			return apperror.New(apperror.CodeConflict, "the order payment currency does not match the order")
 		}
 		var amount int64
 		var affected []domain.OrderItem
@@ -1084,6 +1151,10 @@ func (s *Service) Refund(ctx context.Context, actor authn.Actor, access Workspac
 		if _, err := money.New(amount, order.Currency); err != nil {
 			return err
 		}
+		providerName, simulated := provider.RefundProvider()
+		if providerName == "" || providerName != payment.Provider {
+			return apperror.New(apperror.CodeUnavailable, "the refund provider for this payment is not available")
+		}
 		result, err := provider.Refund(ctx, RefundInput{
 			TenantID: access.TenantID, OrderID: order.ID, IntentID: payment.IntentID,
 			AmountMinor: amount, Currency: order.Currency, Reason: reason,
@@ -1092,7 +1163,7 @@ func (s *Service) Refund(ctx context.Context, actor authn.Actor, access Workspac
 		if err != nil {
 			return err
 		}
-		if result.Status != domain.RefundSucceeded {
+		if result.Status != domain.RefundSucceeded || strings.TrimSpace(result.ProviderRefundID) == "" {
 			return apperror.New(apperror.CodeUnavailable, "the payment provider did not confirm the refund")
 		}
 		refund := &domain.Refund{
@@ -1122,19 +1193,14 @@ func (s *Service) Refund(ctx context.Context, actor authn.Actor, access Workspac
 		}); err != nil {
 			return err
 		}
-		seen := map[uuid.UUID]bool{}
-		for _, item := range affected {
-			if seen[item.OfferingID] {
-				continue
-			}
-			seen[item.OfferingID] = true
-			if err := grantor.RevokePaidAccess(ctx, access.TenantID, item.OfferingID, order.UserID, order.ID, reason); err != nil {
+		for _, offeringID := range orderedOfferingIDs(affected) {
+			if err := grantor.RevokePaidAccess(ctx, exec, access.TenantID, offeringID, order.UserID, order.ID, reason); err != nil {
 				return err
 			}
 		}
 		out = RefundOutcome{
 			Refund: refund, OrderStatus: orderStatus,
-			RemainingMinor: domain.RemainingRefundable(order.TotalMinor, totalRefunded),
+			RemainingMinor: domain.RemainingRefundable(order.TotalMinor, totalRefunded), Simulated: simulated,
 		}
 		return nil
 	})
@@ -1142,6 +1208,21 @@ func (s *Service) Refund(ctx context.Context, actor authn.Actor, access Workspac
 		return RefundOutcome{}, err
 	}
 	return out, nil
+}
+
+// Commerce locks the order first, then learning offerings in UUID order. All
+// multi-offering paths must keep this order to avoid cross-order deadlocks.
+func orderedOfferingIDs(items []domain.OrderItem) []uuid.UUID {
+	seen := make(map[uuid.UUID]bool, len(items))
+	ids := make([]uuid.UUID, 0, len(items))
+	for _, item := range items {
+		if !seen[item.OfferingID] {
+			seen[item.OfferingID] = true
+			ids = append(ids, item.OfferingID)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
+	return ids
 }
 
 func findItem(items []domain.OrderItem, id uuid.UUID) (domain.OrderItem, bool) {

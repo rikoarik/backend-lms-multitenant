@@ -29,12 +29,16 @@ func (f *Factory) For(exec db.Executor) engagementApp.Repos { return &repos{exec
 
 type repos struct{ exec db.Executor }
 
-func (r *repos) Calendar() engagementApp.CalendarRepo          { return &CalendarRepo{exec: r.exec} }
-func (r *repos) Announcements() engagementApp.AnnouncementRepo { return &AnnouncementRepo{exec: r.exec} }
-func (r *repos) Notifications() engagementApp.NotificationRepo { return &NotificationRepo{exec: r.exec} }
-func (r *repos) Certificates() engagementApp.CertificateRepo   { return &CertificateRepo{exec: r.exec} }
-func (r *repos) Reports() engagementApp.ReportRepo             { return &ReportRepo{exec: r.exec} }
-func (r *repos) Members() engagementApp.MemberRepo             { return &MemberRepo{exec: r.exec} }
+func (r *repos) Calendar() engagementApp.CalendarRepo { return &CalendarRepo{exec: r.exec} }
+func (r *repos) Announcements() engagementApp.AnnouncementRepo {
+	return &AnnouncementRepo{exec: r.exec}
+}
+func (r *repos) Notifications() engagementApp.NotificationRepo {
+	return &NotificationRepo{exec: r.exec}
+}
+func (r *repos) Certificates() engagementApp.CertificateRepo { return &CertificateRepo{exec: r.exec} }
+func (r *repos) Reports() engagementApp.ReportRepo           { return &ReportRepo{exec: r.exec} }
+func (r *repos) Members() engagementApp.MemberRepo           { return &MemberRepo{exec: r.exec} }
 
 // ---------------------------------------------------------------------------
 // Calendar
@@ -551,7 +555,14 @@ func (r *ReportRepo) Exports(ctx context.Context, tenantID uuid.UUID) ([]engagem
 	return out, db.MapError(rows.Err(), "export jobs")
 }
 
-// FindActiveExport finds a queued or running job for idempotency.
+func (r *ReportRepo) LockExportRequest(ctx context.Context, tenantID uuid.UUID, definitionID, format string) error {
+	_, err := r.exec.Exec(ctx, `SELECT pg_catalog.pg_advisory_xact_lock(
+		pg_catalog.hashtextextended('engagement:report-export:' || $1::uuid::text || ':' || $2::text || ':' || $3::text, 0))`,
+		tenantID, definitionID, format)
+	return db.MapError(err, "lock report export request")
+}
+
+// FindActiveExport runs after the transaction lock in a separate read-committed statement.
 func (r *ReportRepo) FindActiveExport(ctx context.Context, tenantID uuid.UUID, definitionID, format string) (*engagementDomain.ReportExport, error) {
 	rows, err := r.exec.Query(ctx, `SELECT `+exportCols+`
 		FROM report_exports x

@@ -62,16 +62,20 @@ func ValidateEmail(email string) error {
 	return nil
 }
 
-// ValidateDisplayName — non-empty, length-limited.
 func ValidateDisplayName(name string) error {
-	n := strings.TrimSpace(name)
-	if n == "" {
-		return apperror.New(apperror.CodeValidation, "display name is required")
-	}
-	if len([]rune(n)) > 120 {
-		return apperror.New(apperror.CodeValidation, "display name too long")
+	length := len([]rune(strings.TrimSpace(name)))
+	if length < 2 || length > 100 {
+		return apperror.New(apperror.CodeValidation, "display name must be 2-100 characters")
 	}
 	return nil
+}
+
+// ValidateRegistrationPassword applies the public registration contract in addition to the password policy.
+func ValidateRegistrationPassword(pw string) error {
+	if len([]rune(pw)) < 10 {
+		return apperror.New(apperror.CodeValidation, "registration password must be at least 10 characters")
+	}
+	return ValidatePassword(pw)
 }
 
 // ValidatePassword — minimal policy, server-enforced (FR-02).
@@ -80,7 +84,7 @@ func ValidatePassword(pw string) error {
 	if len(pw) < 8 {
 		return apperror.New(apperror.CodeValidation, "password must be at least 8 characters")
 	}
-	if len(pw) > 128 {
+	if len(pw) > bcryptPasswordMaxBytes {
 		return apperror.New(apperror.CodeValidation, "password too long")
 	}
 	var hasLetter, hasDigitOrSym bool

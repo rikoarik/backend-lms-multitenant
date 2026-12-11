@@ -214,6 +214,40 @@ func TestImportMembersDeniesRolesOutsidePolicy(t *testing.T) {
 	}
 }
 
+func TestImportMembersDeniesBranchAdminBeforeTenantWideReadsOrWrites(t *testing.T) {
+	tenantID := uuid.New()
+	members := membershipIn(tenantID, tenancyDomain.RoleBranchAdmin)
+	invites := &fakeInvitationRepo{}
+	invited := 0
+	repos := fakeRepos{tenants: &fakeTenantRepo{}, memberships: members, invitations: invites, invited: &invited}
+	svc := NewTenantService(fakeFactory{repos: repos}, &fakeTransactor{}, fixedClock{at: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}, nil)
+	out, err := svc.ImportMembers(context.Background(), importInput(tenantID, ImportMemberRow{Email: "a@example.com", Role: "learner"}))
+	if ae, ok := apperror.As(err); !ok || ae.Code != apperror.CodeDenied || out != nil {
+		t.Fatalf("import = %v, %v; want denied and no report", out, err)
+	}
+	if members.listCalls != 0 || invites.listCalls != 0 || len(invites.created) != 0 || invited != 0 {
+		t.Fatalf("denied import accessed tenant-wide data or wrote invitations/events: members=%d invites=%d created=%d events=%d", members.listCalls, invites.listCalls, len(invites.created), invited)
+	}
+}
+
+func TestImportMembersDeniesNilMembershipWithoutSideEffects(t *testing.T) {
+	tenantID := uuid.New()
+	members := &fakeMembershipRepo{find: func(context.Context, uuid.UUID, uuid.UUID) (*tenancyDomain.Membership, error) {
+		return nil, nil
+	}}
+	invites := &fakeInvitationRepo{}
+	invited := 0
+	repos := fakeRepos{tenants: &fakeTenantRepo{}, memberships: members, invitations: invites, invited: &invited}
+	svc := NewTenantService(fakeFactory{repos: repos}, &fakeTransactor{}, fixedClock{at: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}, nil)
+	out, err := svc.ImportMembers(context.Background(), importInput(tenantID, ImportMemberRow{Email: "a@example.com", Role: "learner"}))
+	if ae, ok := apperror.As(err); !ok || ae.Code != apperror.CodeDenied || out != nil {
+		t.Fatalf("import = %v, %v; want denied and no report", out, err)
+	}
+	if members.listCalls != 0 || invites.listCalls != 0 || len(invites.created) != 0 || invited != 0 {
+		t.Fatalf("denied import accessed tenant-wide data or wrote invitations/events: members=%d invites=%d created=%d events=%d", members.listCalls, invites.listCalls, len(invites.created), invited)
+	}
+}
+
 func TestImportMembersRejectsCrossTenantMembership(t *testing.T) {
 	tenantA, tenantB := uuid.New(), uuid.New()
 	invites := &fakeInvitationRepo{}
@@ -248,7 +282,7 @@ func TestImportMembersRequiresRows(t *testing.T) {
 func TestImportMembersReportsEveryRow(t *testing.T) {
 	tenantID := uuid.New()
 	existing := uuid.New()
-	members := membershipIn(tenantID, tenancyDomain.RoleBranchAdmin)
+	members := membershipIn(tenantID, tenancyDomain.RoleAdmin)
 	members.list = []tenancyDomain.Member{{
 		MembershipID: existing, UserID: uuid.New(), Email: "member@example.com",
 		Role: "learner", Status: tenancyDomain.MembershipActive,
@@ -266,7 +300,7 @@ func TestImportMembersReportsEveryRow(t *testing.T) {
 		{Name: "Existing", Email: "member@example.com", Role: "learner"},
 		{Name: "Pending", Email: "pending@example.com", Role: "learner"},
 		{Name: "Branch", Email: "branch@example.com", Role: "learner", Branch: "Main Campus"},
-		{Name: "Escalation", Email: "escalate@example.com", Role: "admin"},
+		{Name: "Escalation", Email: "escalate@example.com", Role: "owner"},
 		{Name: "Owner attempt", Email: "owner2@example.com", Role: "owner"},
 	}
 	out, err := svc.ImportMembers(context.Background(), importInput(tenantID, rows...))
@@ -279,7 +313,7 @@ func TestImportMembersReportsEveryRow(t *testing.T) {
 	if len(out.Rows) != len(rows) {
 		t.Fatalf("report has %d rows, want %d", len(out.Rows), len(rows))
 	}
-	wantCodes := []string{"", codeInvalidEmail, codeDuplicateInFile, codeAlreadyMember, codeInvitationPending, codeBranchNotSupported, codeRoleExceedsCeiling, codeInvalidRole}
+	wantCodes := []string{"", codeInvalidEmail, codeDuplicateInFile, codeAlreadyMember, codeInvitationPending, codeBranchNotSupported, codeInvalidRole, codeInvalidRole}
 	for i, want := range wantCodes {
 		if out.Rows[i].Row != i+1 {
 			t.Fatalf("row %d reports row number %d", i, out.Rows[i].Row)

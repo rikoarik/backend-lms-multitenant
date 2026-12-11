@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -17,7 +19,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 
-	"github.com/dexotic/dexotic-lms/contracts/openapi"
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
 	"github.com/dexotic/dexotic-lms/internal/shared/authn"
 	"github.com/dexotic/dexotic-lms/internal/shared/clock"
@@ -25,8 +26,10 @@ import (
 	"github.com/dexotic/dexotic-lms/internal/shared/db"
 	"github.com/dexotic/dexotic-lms/internal/shared/httpapi"
 	"github.com/dexotic/dexotic-lms/internal/shared/httpauth"
+	"github.com/dexotic/dexotic-lms/contracts/openapi"
 
 	identityApp "github.com/dexotic/dexotic-lms/internal/identity/application"
+	identityDelivery "github.com/dexotic/dexotic-lms/internal/identity/infrastructure/delivery"
 	identityInfra "github.com/dexotic/dexotic-lms/internal/identity/infrastructure/postgres"
 	identityHttp "github.com/dexotic/dexotic-lms/internal/identity/transport/http"
 
@@ -57,7 +60,6 @@ import (
 
 	liveApp "github.com/dexotic/dexotic-lms/internal/live/application"
 	liveInfra "github.com/dexotic/dexotic-lms/internal/live/infrastructure/postgres"
-	liveRtc "github.com/dexotic/dexotic-lms/internal/live/infrastructure/rtc"
 	liveHttp "github.com/dexotic/dexotic-lms/internal/live/transport/http"
 
 	commerceApp "github.com/dexotic/dexotic-lms/internal/commerce/application"
@@ -109,6 +111,13 @@ import (
 
 // Version is the provisional API version (reversible at G1).
 const Version = "v0.0.15-wp14-wp15-provisional"
+
+type workspaceEntitlements struct{ svc *entApp.Service }
+
+func (a workspaceEntitlements) ResolveWorkspace(ctx context.Context, actorID, tenantID uuid.UUID) (tenancyApp.WorkspaceEntitlement, error) {
+	resolved, err := a.svc.ResolveWorkspace(ctx, actorID, tenantID)
+	return tenancyApp.WorkspaceEntitlement{PlanName: resolved.PlanName, Modules: resolved.Modules}, err
+}
 
 // workspaceAccessor adapts tenancy membership resolution to the entitlements
 // transport port without coupling the entitlements module to tenancy internals.
@@ -379,26 +388,6 @@ func (g liveGate) LearningEnabled(ctx context.Context, actorID, tenantID uuid.UU
 	return false, nil
 }
 
-// liveRecordingSink verifies that a recording asset exists in the same tenant
-// and is ready before live stores the reference. RLS does not cover a plain FK,
-// so without this check a cross-tenant asset id would be accepted.
-type liveRecordingSink struct{ media *mediaApp.Service }
-
-func (s liveRecordingSink) AttachRecording(ctx context.Context, tenantID, sessionID, assetID uuid.UUID) error {
-	states, err := s.media.Statuses(ctx, uuid.Nil, tenantID, []uuid.UUID{assetID})
-	if err != nil {
-		return err
-	}
-	state, ok := states[assetID]
-	if !ok {
-		return apperror.New(apperror.CodeNotFound, "the recording asset is not part of this tenant")
-	}
-	if state.State != "ready" {
-		return apperror.New(apperror.CodeUnavailable, "the recording asset is not ready")
-	}
-	return nil
-}
-
 // commerceAccessor adapts tenancy membership resolution to the commerce port.
 type commerceAccessor struct{ svc *tenancyApp.TenantService }
 
@@ -432,36 +421,56 @@ func (g commerceGate) LearningEnabled(ctx context.Context, actorID, tenantID uui
 
 // learningGrantor adapts the learning paid-access use cases to the commerce
 // EnrollmentGrantor port. Commerce never writes learning tables directly.
-type learningGrantor struct{ svc *learningApp.Service }
-
-func (g learningGrantor) GrantPaidAccess(ctx context.Context, tenantID, offeringID, learnerID, orderID uuid.UUID) error {
-	return g.svc.GrantPaidAccess(ctx, tenantID, offeringID, learnerID, orderID)
+type learningGrantor struct {
+	svc        *learningApp.Service
+	identities learningApp.PaidIdentityDirectory
 }
 
-func (g learningGrantor) RevokePaidAccess(ctx context.Context, tenantID, offeringID, learnerID, orderID uuid.UUID, reason string) error {
-	return g.svc.RevokePaidAccess(ctx, tenantID, offeringID, learnerID, orderID, reason)
+type paidIdentityDirectory struct{ repos identityApp.RepoFactory }
+
+func (d paidIdentityDirectory) VerifiedEmail(ctx context.Context, exec db.Executor, tenantID, userID uuid.UUID) (string, error) {
+	if tenantID == uuid.Nil || userID == uuid.Nil || exec == nil {
+		return "", apperror.New(apperror.CodeUnavailable, "verified learner identity is unavailable")
+	}
+	u, err := d.repos.For(exec).Users().FindByID(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	if u == nil || u.ID != userID || u.DeletedAt != nil || !u.EmailVerified {
+		return "", apperror.New(apperror.CodeUnavailable, "verified learner identity is unavailable")
+	}
+	return u.Email, nil
+}
+
+func (g learningGrantor) GrantPaidAccess(ctx context.Context, exec db.Executor, tenantID, offeringID, learnerID, orderID uuid.UUID) error {
+	return g.svc.GrantPaidAccess(ctx, exec, g.identities, tenantID, offeringID, learnerID, orderID)
+}
+
+func (g learningGrantor) RevokePaidAccess(ctx context.Context, exec db.Executor, tenantID, offeringID, learnerID, orderID uuid.UUID, reason string) error {
+	return g.svc.RevokePaidAccess(ctx, exec, tenantID, offeringID, learnerID, orderID, reason)
 }
 
 // mediaQuota reads the published `storage_gb` plan limit through the
-// entitlements catalog. A missing limit is reported as 0 (no published ceiling);
-// media must never invent a quota.
+// entitlements catalog. A missing limit is distinct from a published zero.
 type mediaQuota struct{ svc *entApp.Service }
 
-func (q mediaQuota) StorageLimitBytes(ctx context.Context, actorID, tenantID uuid.UUID) (int64, error) {
+func (q mediaQuota) StorageLimitBytes(ctx context.Context, actorID, tenantID uuid.UUID) (*int64, error) {
 	cat, err := q.svc.Catalog(ctx, actorID, tenantID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	for _, limit := range cat.Resolution.Limits {
 		if limit.Key != "storage_gb" || limit.Value == nil {
 			continue
 		}
-		if *limit.Value <= 0 {
-			return 0, nil
+		const bytesPerGB = 1 << 30
+		if *limit.Value < 0 || *limit.Value > math.MaxInt64/bytesPerGB {
+			return nil, apperror.New(apperror.CodeUnavailable, "workspace storage limit is invalid")
 		}
-		return *limit.Value * 1024 * 1024 * 1024, nil
+		bytes := *limit.Value * bytesPerGB
+		return &bytes, nil
 	}
-	return 0, nil
+	return nil, nil
 }
 
 // dnsResolver is the production DNS TXT resolver for custom-domain challenges.
@@ -644,6 +653,30 @@ func (a schoolAccessor) WorkspaceAccess(ctx context.Context, actor authn.Actor, 
 		TenantID: t.ID, TenantSlug: t.Slug, TenantName: t.Name,
 		Preset: string(t.Preset), Lifecycle: string(t.Lifecycle), Role: m.Role,
 	}, nil
+}
+
+type schoolAttendanceMembership struct{ repos tenancyApp.RepoFactory }
+
+func (a schoolAttendanceMembership) IsActiveMember(ctx context.Context, exec db.Executor, tenantID, userID uuid.UUID) (bool, error) {
+	m, err := a.repos.For(exec).Memberships().FindByTenantAndUser(ctx, tenantID, userID)
+	if appErr, ok := apperror.As(err); ok && appErr.Code == apperror.CodeNotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return m.Status == tenancyDomain.MembershipActive, nil
+}
+
+func (a schoolAttendanceMembership) LockActiveMember(ctx context.Context, exec db.Executor, tenantID, userID uuid.UUID) (bool, error) {
+	m, err := a.repos.For(exec).Memberships().FindByTenantAndUserForUpdate(ctx, tenantID, userID)
+	if appErr, ok := apperror.As(err); ok && appErr.Code == apperror.CodeNotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return m.Status == tenancyDomain.MembershipActive, nil
 }
 
 // heAccessor adapts tenancy membership resolution to the higher-education port.
@@ -834,15 +867,14 @@ func main() {
 
 	clk := clock.SystemClock{}
 
-	// Tenancy is constructed first: it satisfies the identity TenantAccess port.
-	tenancySvc := tenancyApp.NewTenantService(tenancyInfra.NewFactory(), pool, clk, nil)
+	entSvc := entApp.NewService(entInfra.NewFactory(), pool, clk, dnsResolver{})
+	tenancySvc := tenancyApp.NewTenantService(tenancyInfra.NewFactory(), pool, clk, workspaceEntitlements{svc: entSvc})
 	tenancyHandler := tenancyHttp.NewHandler(tenancySvc)
 	// Assisted onboarding (ON-03) is a platform-support workflow: cases live in
 	// platform scope and the routes are mounted behind the operator policy.
 	onboardingSvc := tenancyApp.NewOnboardingService(tenancyInfra.NewFactory(), pool, clk)
 	onboardingHandler := tenancyHttp.NewOnboardingHandler(onboardingSvc)
 
-	entSvc := entApp.NewService(entInfra.NewFactory(), pool, clk, dnsResolver{})
 	entHandler := entHttp.NewHandler(entSvc, workspaceAccessor{svc: tenancySvc})
 	// Password-only sessions cannot authorize production platform operations.
 	platformPolicy := httpauth.NewPlatformPolicy(cfg.PlatformPolicyEmails())
@@ -885,19 +917,10 @@ func main() {
 	)
 	engagementHandler := engagementHttp.NewHandler(engagementSvc, engagementAccessor{svc: tenancySvc})
 
-	// WP08 live: server-derived session state, consent-gated join and scoped
-	// replay (ADR-009). The real-time provider stays fail-closed in production;
-	// the deterministic local stub is wired only outside production.
-	var liveRTC liveApp.RTCProvider
-	liveMode := platformDomain.ModeUnavailable
-	if !cfg.IsProduction() {
-		liveRTC = liveRtc.NewStub()
-		liveMode = platformDomain.ModeSimulator
-	}
+	// Keep media adapters unwired: saved consent must not activate join or replay.
 	liveSvc := liveApp.NewService(
 		liveInfra.NewFactory(), pool, clk,
-		liveGate{svc: entSvc}, liveRTC,
-		liveRecordingSink{media: mediaSvc},
+		liveGate{svc: entSvc}, learningSvc, nil, nil,
 		liveApp.DefaultPolicy(),
 	)
 	liveHandler := liveHttp.NewHandler(liveSvc, liveAccessor{svc: tenancySvc})
@@ -919,7 +942,7 @@ func main() {
 		commerceGate{svc: entSvc},
 		commerceInfra.NewDirectory(pool),
 		commerceProvider,
-		learningGrantor{svc: learningSvc},
+		learningGrantor{svc: learningSvc, identities: paidIdentityDirectory{repos: identityInfra.NewFactory()}},
 	)
 	commerceHandler := commerceHttp.NewHandler(commerceSvc, commerceAccessor{svc: tenancySvc})
 
@@ -949,7 +972,7 @@ func main() {
 	// fail-closed by passing nil commerce/live adapters.
 	schoolSvc := schoolApp.NewService(
 		schoolInfra.NewFactory(), pool, clk,
-		learningGate{svc: entSvc}, nil, nil,
+		learningGate{svc: entSvc}, schoolAttendanceMembership{repos: tenancyInfra.NewFactory()}, nil, nil,
 	)
 	schoolHandler := schoolHttp.NewHandler(schoolSvc, schoolAccessor{svc: tenancySvc})
 
@@ -1016,7 +1039,7 @@ func main() {
 		MediaStorageReady:      true,
 		PaymentProvider:        paymentMode,
 		AIProvider:             aiMode,
-		LiveRTC:                liveMode,
+		LiveRTC:                platformDomain.ModeUnavailable,
 		ExportSink:             exportMode,
 		Anonymizer:             anonymMode,
 		SSO:                    platformDomain.ModeUnavailable,
@@ -1031,14 +1054,37 @@ func main() {
 	)
 	platformHandler := platformHttp.NewHandler(platformSvc)
 
-	userSvc := identityApp.NewUserService(identityInfra.NewFactory(), pool, tenancySvc, clk)
-	identityHandler := identityHttp.NewHandler(userSvc, !cfg.IsProduction())
+	identityFactory := identityInfra.NewFactory()
+	userSvc := identityApp.NewUserService(identityFactory, pool, tenancySvc, clk)
+	identityHandler := identityHttp.NewHandler(userSvc, false)
+	identityHandler.ConfigurePlatformAccess(platformPolicy.Allows)
+	rateKey, rateErr := base64.StdEncoding.DecodeString(cfg.IdentityRateLimitKey)
+	if rateErr != nil || (cfg.IdentityRateLimitKey != "" && len(rateKey) < 32) {
+		log.Fatal("invalid identity rate limit key")
+	}
+	if cfg.IdentityDeliveryKey != "" && cfg.IdentityDeliveryKey == cfg.IdentityRateLimitKey {
+		log.Fatal("identity delivery and rate limit keys must differ")
+	}
+	identityHandler.ConfigurePublicLimit(identityHttp.PublicRateLimit{Store: identityInfra.PublicRateStore{Tx: pool}, Key: rateKey, Limit: 30, Window: identityApp.PublicRateWindow}.Middleware)
+	if cfg.IdentityDeliveryKey != "" {
+		key, err := base64.StdEncoding.DecodeString(cfg.IdentityDeliveryKey)
+		if err != nil {
+			log.Fatal("invalid identity delivery key encoding")
+		}
+		sealer, err := identityDelivery.NewSealer(key)
+		if err != nil {
+			log.Fatal("invalid identity delivery key")
+		}
+		userSvc.ConfigureResetDelivery(identityInfra.ResetDelivery{Sealer: sealer, ResendInterval: time.Minute})
+		identityHandler.ConfigureVerification(&identityApp.VerificationService{Repos: identityFactory, Tx: pool, Clock: clk, Store: identityInfra.VerificationStore{Sealer: sealer, ResendInterval: time.Minute}})
+	}
 	authMiddleware := httpauth.New(userSvc)
 
 	cors := httpapi.NewCORS(cfg.CORSOrigins)
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
+	r.Use(identityHttp.CapturePeer)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(15 * time.Second))

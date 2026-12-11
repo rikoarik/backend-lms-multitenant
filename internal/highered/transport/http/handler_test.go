@@ -407,6 +407,99 @@ func TestAcademicGatesByPresetAndEntitlement(t *testing.T) {
 	}
 }
 
+func TestHEAcademicSetupRolesInEmptyWorkspace(t *testing.T) {
+	const path = "/tenants/acme/higher-education/academic/setup"
+	actor := uuid.New()
+	for _, tc := range []struct {
+		name     string
+		access   fakeAccessor
+		learning bool
+		want     int
+	}{
+		{"owner", fakeAccessor{fixed: heDomain.RoleOwner}, true, http.StatusOK},
+		{"admin", fakeAccessor{fixed: heDomain.RoleAdmin}, true, http.StatusOK},
+		{"instructor", fakeAccessor{fixed: heDomain.RoleInstructor}, true, http.StatusForbidden},
+		{"branch admin", fakeAccessor{fixed: heDomain.RoleBranchAdmin}, true, http.StatusForbidden},
+		{"learner", fakeAccessor{fixed: heDomain.RoleLearner}, true, http.StatusForbidden},
+		{"disabled learning", fakeAccessor{fixed: heDomain.RoleOwner}, false, http.StatusForbidden},
+		{"wrong preset", fakeAccessor{preset: "corporate", fixed: heDomain.RoleAdmin}, true, http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, tc.learning, tc.access)
+			rec := h.doAs(t, actor, http.MethodGet, path, nil)
+			if rec.Code != tc.want {
+				t.Fatalf("setup got %d, want %d: %s", rec.Code, tc.want, rec.Body)
+			}
+			if tc.want == http.StatusOK {
+				got := decode[academicResponse](t, rec)
+				if got.Programs == nil || got.Semesters == nil || len(got.Programs)+len(got.Semesters) != 0 {
+					t.Fatalf("expected empty arrays, got %s", rec.Body)
+				}
+				return
+			}
+			var envelope map[string]json.RawMessage
+			if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+				t.Fatalf("decode denial: %v", err)
+			}
+			if _, ok := envelope["data"]; ok {
+				t.Fatalf("denial returned academic data: %s", rec.Body)
+			}
+		})
+	}
+}
+
+func TestHEAcademicReadRoles(t *testing.T) {
+	owner, admin := uuid.New(), uuid.New()
+	instructor, branchAdmin, learner := uuid.New(), uuid.New(), uuid.New()
+	h := newHarness(t, true, fakeAccessor{roles: map[uuid.UUID]string{
+		owner:       heDomain.RoleOwner,
+		instructor:  heDomain.RoleInstructor,
+		branchAdmin: heDomain.RoleBranchAdmin,
+		learner:     heDomain.RoleLearner,
+	}})
+
+	rec := h.doAs(t, admin, http.MethodPost, "/tenants/acme/higher-education/programs", map[string]any{
+		"code": "IF", "name": "Informatics", "semesterCount": 8,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("seed program got %d: %s", rec.Code, rec.Body)
+	}
+	academic := "/tenants/acme/higher-education/academic"
+	programID := decode[programDTO](t, rec).ID
+	curriculum := "/tenants/acme/higher-education/programs/" + programID + "/curriculum"
+
+	setup := h.doAs(t, owner, http.MethodGet, academic+"/setup", nil)
+	if setup.Code != http.StatusOK {
+		t.Fatalf("populated setup got %d: %s", setup.Code, setup.Body)
+	}
+	if programs := decode[academicResponse](t, setup).Programs; len(programs) != 1 || programs[0].ID != programID {
+		t.Fatalf("setup did not return the configured program: %s", setup.Body)
+	}
+
+	cases := []struct {
+		name string
+		user uuid.UUID
+		path string
+		want int
+	}{
+		{"owner academic", owner, academic, http.StatusOK},
+		{"admin academic", admin, academic, http.StatusOK},
+		{"branch admin academic", branchAdmin, academic, http.StatusOK},
+		{"instructor academic for HE-02/03", instructor, academic, http.StatusOK},
+		{"learner academic", learner, academic, http.StatusForbidden},
+		{"owner curriculum", owner, curriculum, http.StatusOK},
+		{"admin curriculum", admin, curriculum, http.StatusOK},
+		{"branch admin curriculum", branchAdmin, curriculum, http.StatusForbidden},
+		{"instructor curriculum", instructor, curriculum, http.StatusForbidden},
+		{"learner curriculum", learner, curriculum, http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		if rec := h.doAs(t, tc.user, http.MethodGet, tc.path, nil); rec.Code != tc.want {
+			t.Fatalf("%s got %d, want %d: %s", tc.name, rec.Code, tc.want, rec.Body)
+		}
+	}
+}
+
 func TestFullSemesterFlowFromProgramToTranscript(t *testing.T) {
 	admin := uuid.New()
 	learner := uuid.New()

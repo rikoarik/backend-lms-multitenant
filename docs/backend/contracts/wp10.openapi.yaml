@@ -198,11 +198,13 @@ paths:
       - name: date
         in: query
         required: false
+        description: One civil day in YYYY-MM-DD format. Omit to use the current UTC day.
         schema: { type: string, format: date }
     get:
       tags: [School]
       operationId: getClassAttendance
       summary: Read one day's attendance with a server-computed summary
+      description: Requires tenant owner or administrator access and effective Learning entitlement. The roster contains active learner placements with active workspace membership only when first entry is available.
       x-provisional: true
       responses:
         '200':
@@ -210,8 +212,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AttendanceEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
         '403': { $ref: '#/components/responses/Denied' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { description: Entitlement resolution is unavailable. }
 
   /tenants/{tenantSlug}/school/attendance:
     parameters:
@@ -219,7 +223,8 @@ paths:
     post:
       tags: [School]
       operationId: recordAttendance
-      summary: Record or correct attendance (teacher/admin)
+      summary: Record first-time manual attendance
+      description: Requires tenant owner or administrator access, effective Learning entitlement, an open academic year, an active term, an in-term date, and an active learner membership and placement in the exact class. Existing entries are not overwritten.
       x-provisional: true
       requestBody:
         required: true
@@ -228,13 +233,15 @@ paths:
             schema: { $ref: '#/components/schemas/AttendanceInput' }
       responses:
         '200':
-          description: Stored record.
+          description: The stored first entry. Its `correctionReason` is an empty string.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AttendanceRecordEnvelope' }
         '400': { $ref: '#/components/responses/Validation' }
         '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '503': { description: Live-source recording, entitlement resolution or membership checks are unavailable. }
 
   /tenants/{tenantSlug}/school/terms/{termId}/report-cards:
     parameters:
@@ -488,10 +495,34 @@ paths:
       tags: [HigherEducation]
       operationId: getHigherEdAcademic
       summary: Read programs and semesters
+      description: |
+        Shared academic metadata read for owner, admin, branch admin or
+        instructor. Learners and outside memberships receive 403.
       x-provisional: true
       responses:
         '200':
           description: Scoped academic workspace.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HigherEdAcademicEnvelope' }
+        '403': { $ref: '#/components/responses/Denied' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /tenants/{tenantSlug}/higher-education/academic/setup:
+    parameters:
+      - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags: [HigherEducation]
+      operationId: getHigherEdAcademicSetup
+      summary: Read tenant-wide academic setup for HE-01
+      description: |
+        Requires an active owner or admin membership in a higher-education
+        workspace with the learning module enabled. Instructor, branch admin
+        and learner memberships receive 403 even when there are no programs.
+      x-provisional: true
+      responses:
+        '200':
+          description: Programs and semesters in the authorized tenant.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/HigherEdAcademicEnvelope' }
@@ -528,6 +559,10 @@ paths:
       tags: [HigherEducation]
       operationId: getCurriculum
       summary: Read a program's curriculum
+      description: |
+        HE-01 curriculum read for owners and admins only. Branch admins,
+        instructors and learners receive 403. The program must belong to the
+        authorized tenant. KRS/KHS grants are unchanged.
       x-provisional: true
       responses:
         '200':
@@ -609,15 +644,24 @@ paths:
     get:
       tags: [HigherEducation]
       operationId: listOfferings
-      summary: List semester course offerings
+      summary: List semester course offerings for tenant administrators
+      description: |
+        Requires verified tenant owner or admin membership in a higher-education
+        workspace and effective Learning entitlement. Branch admins and instructors
+        are not granted this administrative list because it has no delegated
+        resource scope. The response includes section metadata and capacity,
+        not learner rosters, enrollment or waitlist counts, or lecturer names.
       x-provisional: true
       responses:
         '200':
-          description: Offerings for the semester.
+          description: Offerings for the requested semester. An existing semester with no offerings returns an empty list.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OfferingsEnvelope' }
+        '400': { $ref: '#/components/responses/Validation' }
         '403': { $ref: '#/components/responses/Denied' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
     post:
       tags: [HigherEducation]
       operationId: createOffering
@@ -916,6 +960,7 @@ components:
 
     AttendanceRecord:
       type: object
+      required: [correctionReason]
       properties:
         id: { type: string, format: uuid }
         classId: { type: string, format: uuid }
@@ -925,7 +970,10 @@ components:
         state: { type: string }
         source: { type: string }
         minutes: { type: integer }
-        correctionReason: { type: string }
+        correctionReason:
+          type: string
+          readOnly: true
+          description: Stored reason on a historical record, or an empty string when no reason is recorded.
 
     ReportSubject:
       type: object
@@ -1017,15 +1065,24 @@ components:
 
     AttendanceInput:
       type: object
+      additionalProperties: false
+      description: >-
+        Insert-only first entry for one learner and one civil day. A second valid write
+        for the same tenant, class, learner and date returns `409` and never
+        overwrites the stored row. Supplying `correctionReason` returns `400`;
+        this operation does not accept corrections.
       required: [classId, learnerUserId, sessionDate, state]
       properties:
         classId: { type: string, format: uuid }
         learnerUserId: { type: string, format: uuid }
-        sessionDate: { type: string }
+        sessionDate: { type: string, format: date, description: 'Civil day (YYYY-MM-DD), not a timestamp.' }
         state: { type: string, enum: [present, absent, late, excused] }
-        source: { type: string }
-        minutes: { type: integer, minimum: 0 }
-        correctionReason: { type: string }
+        source:
+          type: string
+          enum: [manual, live]
+          default: manual
+          description: 'Omitted values are stored as manual; live currently returns 503.'
+        minutes: { type: integer, minimum: 0, maximum: 1440 }
 
     TransitionInput:
       type: object
@@ -1341,6 +1398,9 @@ components:
           properties:
             class: { $ref: '#/components/schemas/SchoolClass' }
             date: { type: string, format: date }
+            canRecord:
+              type: boolean
+              description: True only when the caller may write a first entry for this class and day.
             records:
               type: array
               items: { $ref: '#/components/schemas/AttendanceRecord' }
@@ -1497,8 +1557,8 @@ components:
         data:
           type: object
           properties:
-            program: { $ref: '#/components/schemas/Program' }
-            curriculums:
+            programId: { type: string, format: uuid }
+            curriculum:
               type: array
               items: { $ref: '#/components/schemas/CurriculumCourse' }
         correlationId: { type: string }

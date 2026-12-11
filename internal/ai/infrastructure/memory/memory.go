@@ -65,6 +65,17 @@ func (r *policyRepo) Upsert(ctx context.Context, p *aiDomain.Policy) error {
 	return nil
 }
 
+func (r *policyRepo) UpdateRetention(_ context.Context, p aiDomain.Policy) (aiDomain.Policy, error) {
+	r.store.mu.Lock()
+	defer r.store.mu.Unlock()
+	if existing := r.store.policies[p.TenantID]; existing != nil {
+		existing.RetentionDays, existing.UpdatedBy, existing.UpdatedAt = p.RetentionDays, p.UpdatedBy, p.UpdatedAt
+		return *clonePolicy(existing), nil
+	}
+	r.store.policies[p.TenantID] = clonePolicy(&p)
+	return p, nil
+}
+
 type usageRepo struct{ store *Store }
 
 func (r *usageRepo) Insert(ctx context.Context, e *aiDomain.UsageEvent) error {

@@ -1,0 +1,5 @@
+# Assessment assignment access containment
+
+Learner assignment reads and submissions previously lacked a verified enrollment, offering/version and branch authorization boundary. Until that boundary exists, the service denies these operations. This intentionally disables legitimate learner assignment access; it is containment, not a completed assignment feature. Staff assignment authorization remains tenant-wide and requires resource-scope review. The guard now returns the same unavailable response before reading any assignment, avoiding the reviewed status-disclosure distinction. Its retryable response cannot succeed until authorization is implemented.
+
+The implementation worker reported `go test ./internal/assessment/...`, `go test -race ./internal/assessment/...` and `go vet ./internal/assessment/...` passing at the assignment checkpoint. These are unit-level checks, not PostgreSQL/RLS, concurrency, or end-to-end authorization evidence. The final tree must be retested after concurrent assessment changes. No database or historical migration was modified for this containment.

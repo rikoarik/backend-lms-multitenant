@@ -145,6 +145,11 @@ func (s *TenantService) ImportMembers(ctx context.Context, in ImportMembersInput
 		if err := tenancyDomain.CanImportMembers(m); err != nil {
 			return err
 		}
+		// Invitations have no branch scope, so a branch administrator cannot
+		// safely use this tenant-wide import path.
+		if m.Role == tenancyDomain.RoleBranchAdmin {
+			return apperror.New(apperror.CodeDenied, "branch-scoped import is not supported")
+		}
 
 		members, lerr := repos.Memberships().ListByTenant(ctx, in.TenantID)
 		if lerr != nil {

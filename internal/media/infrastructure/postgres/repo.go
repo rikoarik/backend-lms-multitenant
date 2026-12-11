@@ -39,6 +39,11 @@ func (r *repos) Embed() mediaApp.EmbedRepo      { return &EmbedRepo{exec: r.exec
 
 type AssetRepo struct{ exec db.Executor }
 
+func (r *AssetRepo) LockUploadReservations(ctx context.Context, tenantID uuid.UUID) error {
+	_, err := r.exec.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('media:upload-reservation:' || $1::uuid::text, 0))`, tenantID)
+	return db.MapError(err, "media reservation lock unavailable")
+}
+
 const assetSelect = `
 SELECT id, tenant_id, branch_id, name, kind, mime, size_bytes, checksum, state,
        storage_key, error, uploaded_by, created_at, updated_at, ready_at
@@ -157,10 +162,10 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
 	return db.MapError(err, "upload session not found")
 }
 
-func (r *UploadRepo) GetByHash(ctx context.Context, hash string) (*mediaDomain.UploadSession, error) {
+func (r *UploadRepo) LockByHash(ctx context.Context, hash string) (*mediaDomain.UploadSession, error) {
 	row := r.exec.QueryRow(ctx, `
 SELECT id, tenant_id, asset_id, token_hash, max_bytes, expires_at, consumed_at, created_by, created_at
-FROM media_uploads WHERE token_hash = $1`, hash)
+FROM media_uploads WHERE token_hash = $1 FOR UPDATE`, hash)
 	var s mediaDomain.UploadSession
 	var createdBy *uuid.UUID
 	if err := row.Scan(&s.ID, &s.TenantID, &s.AssetID, &s.TokenHash, &s.MaxBytes, &s.ExpiresAt,
@@ -174,9 +179,15 @@ FROM media_uploads WHERE token_hash = $1`, hash)
 }
 
 func (r *UploadRepo) Consume(ctx context.Context, id uuid.UUID, at time.Time) error {
-	_, err := r.exec.Exec(ctx, `
+	tag, err := r.exec.Exec(ctx, `
 UPDATE media_uploads SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL`, id, at)
-	return db.MapError(err, "upload session not found")
+	if err != nil {
+		return db.MapError(err, "upload session not found")
+	}
+	if tag.RowsAffected() != 1 {
+		return apperror.New(apperror.CodeConflict, "upload session already used")
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------

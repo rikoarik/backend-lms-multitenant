@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -23,10 +24,15 @@ func (f *fakeTransactor) Do(_ context.Context, _ db.Scope, fn func(db.Executor) 
 }
 
 type fakeUserRepo struct {
-	byEmail map[string]*identityDomain.User
-	byID    map[uuid.UUID]*identityDomain.User
-	create  func(*identityDomain.User) error
-	update  func(*identityDomain.User) error
+	byEmail      map[string]*identityDomain.User
+	byID         map[uuid.UUID]*identityDomain.User
+	create       func(*identityDomain.User) error
+	update       func(*identityDomain.User) error
+	lockID       func(uuid.UUID)
+	lockEmail    func(string)
+	lockIDErr    error
+	lockEmailErr error
+	findIDErr    error
 }
 
 func newFakeUserRepo() *fakeUserRepo {
@@ -42,6 +48,9 @@ func (f *fakeUserRepo) put(u *identityDomain.User) {
 }
 
 func (f *fakeUserRepo) FindByID(_ context.Context, id uuid.UUID) (*identityDomain.User, error) {
+	if f.findIDErr != nil {
+		return nil, f.findIDErr
+	}
 	if u, ok := f.byID[id]; ok {
 		return u, nil
 	}
@@ -55,6 +64,26 @@ func (f *fakeUserRepo) FindByEmail(_ context.Context, email string) (*identityDo
 	return nil, apperror.New(apperror.CodeNotFound, "user not found")
 }
 
+func (f *fakeUserRepo) LockByID(ctx context.Context, id uuid.UUID) (*identityDomain.User, error) {
+	if f.lockIDErr != nil {
+		return nil, f.lockIDErr
+	}
+	if f.lockID != nil {
+		f.lockID(id)
+	}
+	return f.FindByID(ctx, id)
+}
+
+func (f *fakeUserRepo) LockByEmail(ctx context.Context, email string) (*identityDomain.User, error) {
+	if f.lockEmailErr != nil {
+		return nil, f.lockEmailErr
+	}
+	if f.lockEmail != nil {
+		f.lockEmail(email)
+	}
+	return f.FindByEmail(ctx, email)
+}
+
 func (f *fakeUserRepo) Create(_ context.Context, u *identityDomain.User) error {
 	if f.create != nil {
 		return f.create(u)
@@ -63,11 +92,16 @@ func (f *fakeUserRepo) Create(_ context.Context, u *identityDomain.User) error {
 	return nil
 }
 
-func (f *fakeUserRepo) Update(_ context.Context, u *identityDomain.User) error {
+func (f *fakeUserRepo) SetPassword(_ context.Context, id uuid.UUID, hash string, at time.Time) error {
+	u, ok := f.byID[id]
+	if !ok {
+		return apperror.New(apperror.CodeNotFound, "user not found")
+	}
 	if f.update != nil {
 		return f.update(u)
 	}
-	f.put(u)
+	u.PasswordHash = hash
+	u.UpdatedAt = at
 	return nil
 }
 
@@ -82,10 +116,13 @@ func (f *fakeUserRepo) SetMFAEnabled(_ context.Context, id uuid.UUID, enabled bo
 }
 
 type fakeSessionRepo struct {
-	sessions  map[string]*identityDomain.Session
-	byID      map[uuid.UUID]*identityDomain.Session
-	revoked   []uuid.UUID
-	workspace func(id uuid.UUID, tenantID *uuid.UUID, branchID, mode string)
+	revokeByUserErr error
+	findTokenErr    error
+	touchErr        error
+	sessions        map[string]*identityDomain.Session
+	byID            map[uuid.UUID]*identityDomain.Session
+	revoked         []uuid.UUID
+	workspace       func(id uuid.UUID, tenantID *uuid.UUID, branchID, mode string)
 }
 
 func newFakeSessionRepo() *fakeSessionRepo {
@@ -109,6 +146,9 @@ func (f *fakeSessionRepo) FindByID(_ context.Context, id uuid.UUID) (*identityDo
 }
 
 func (f *fakeSessionRepo) FindByTokenHash(_ context.Context, hash string) (*identityDomain.Session, error) {
+	if f.findTokenErr != nil {
+		return nil, f.findTokenErr
+	}
 	if s, ok := f.sessions[hash]; ok {
 		return s, nil
 	}
@@ -134,6 +174,9 @@ func (f *fakeSessionRepo) Revoke(_ context.Context, id uuid.UUID, at time.Time) 
 }
 
 func (f *fakeSessionRepo) RevokeByUser(_ context.Context, userID uuid.UUID, at time.Time) error {
+	if f.revokeByUserErr != nil {
+		return f.revokeByUserErr
+	}
 	for _, s := range f.byID {
 		if s.UserID == userID {
 			s.RevokedAt = &at
@@ -142,7 +185,7 @@ func (f *fakeSessionRepo) RevokeByUser(_ context.Context, userID uuid.UUID, at t
 	return nil
 }
 
-func (f *fakeSessionRepo) Touch(context.Context, uuid.UUID, time.Time) error { return nil }
+func (f *fakeSessionRepo) Touch(context.Context, uuid.UUID, time.Time) error { return f.touchErr }
 
 func (f *fakeSessionRepo) UpdateWorkspace(_ context.Context, id uuid.UUID, tenantID *uuid.UUID, branchID, mode string) error {
 	if f.workspace != nil {
@@ -157,8 +200,11 @@ func (f *fakeSessionRepo) UpdateWorkspace(_ context.Context, id uuid.UUID, tenan
 }
 
 type fakeResetRepo struct {
-	byHash map[string]*identityDomain.PasswordReset
-	used   []uuid.UUID
+	byHash  map[string]*identityDomain.PasswordReset
+	used    []uuid.UUID
+	claim   func(uuid.UUID, time.Time) (bool, error)
+	lock    func(uuid.UUID) (*identityDomain.PasswordReset, error)
+	findErr error
 }
 
 func newFakeResetRepo() *fakeResetRepo {
@@ -171,17 +217,45 @@ func (f *fakeResetRepo) Create(_ context.Context, p *identityDomain.PasswordRese
 }
 
 func (f *fakeResetRepo) FindByTokenHash(_ context.Context, hash string) (*identityDomain.PasswordReset, error) {
+	if f.findErr != nil {
+		return nil, f.findErr
+	}
 	if p, ok := f.byHash[hash]; ok {
 		return p, nil
 	}
 	return nil, apperror.New(apperror.CodeNotFound, "reset not found")
 }
 
-func (f *fakeResetRepo) MarkUsed(_ context.Context, id uuid.UUID, at time.Time) error {
-	f.used = append(f.used, id)
+func (f *fakeResetRepo) LockByID(_ context.Context, id uuid.UUID) (*identityDomain.PasswordReset, error) {
+	if f.lock != nil {
+		return f.lock(id)
+	}
 	for _, p := range f.byHash {
 		if p.ID == id {
+			return p, nil
+		}
+	}
+	return nil, apperror.New(apperror.CodeNotFound, "reset not found")
+}
+
+func (f *fakeResetRepo) Claim(_ context.Context, id uuid.UUID, at time.Time) (bool, error) {
+	if f.claim != nil {
+		return f.claim(id, at)
+	}
+	for _, p := range f.byHash {
+		if p.ID == id && p.IsUsable(at) {
 			p.UsedAt = &at
+			f.used = append(f.used, id)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeResetRepo) InvalidateOutstanding(_ context.Context, userID uuid.UUID, at time.Time) error {
+	for _, reset := range f.byHash {
+		if reset.UserID == userID && reset.IsUsable(at) {
+			reset.UsedAt = &at
 		}
 	}
 	return nil
@@ -440,6 +514,32 @@ func TestResolveSessionRejectsUnknownAndRevoked(t *testing.T) {
 	}
 }
 
+func TestResolveSessionPropagatesOperationalErrors(t *testing.T) {
+	for _, stage := range []string{"session lookup", "user lookup", "touch"} {
+		t.Run(stage, func(t *testing.T) {
+			h := newHarness()
+			h.registeredUser(t, "owner@example.com", "correct1horse")
+			out, err := h.svc.SignIn(context.Background(), SignInInput{Email: "owner@example.com", Password: "correct1horse"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			failure := apperror.New(apperror.CodeInternal, "database operation failed")
+			switch stage {
+			case "session lookup":
+				h.sessions.findTokenErr = failure
+			case "user lookup":
+				h.users.findIDErr = failure
+			case "touch":
+				h.sessions.touchErr = failure
+			}
+			actor, err := h.svc.ResolveSession(context.Background(), out.Token)
+			if !errors.Is(err, failure) || actor.UserID != uuid.Nil {
+				t.Fatalf("actor=%+v error=%v", actor, err)
+			}
+		})
+	}
+}
+
 func TestResolveSessionRejectsExpired(t *testing.T) {
 	h := newHarness()
 	h.registeredUser(t, "owner@example.com", "correct1horse")
@@ -502,18 +602,12 @@ func TestRequestPasswordResetIsGenericForUnknownEmail(t *testing.T) {
 	}
 }
 
-func TestRequestPasswordResetDoesNotExposeTokenInProductionMode(t *testing.T) {
+func TestRequestPasswordResetFailsClosedWithoutDelivery(t *testing.T) {
 	h := newHarness()
 	h.registeredUser(t, "owner@example.com", "correct1horse")
 	out, err := h.svc.RequestPasswordReset(context.Background(), "owner@example.com", false)
-	if err != nil {
-		t.Fatalf("RequestPasswordReset: %v", err)
-	}
-	if out.DevToken != "" {
-		t.Fatal("dev token leaked when exposeDevToken is false")
-	}
-	if len(h.resets.byHash) != 1 {
-		t.Fatalf("stored reset tokens = %d, want 1", len(h.resets.byHash))
+	if err == nil || out != nil || len(h.resets.byHash) != 0 {
+		t.Fatalf("unavailable delivery: output=%v error=%v stored=%d", out, err, len(h.resets.byHash))
 	}
 }
 
@@ -526,7 +620,11 @@ func TestCompletePasswordResetRotatesAndRevokes(t *testing.T) {
 	}
 	reset, err := h.svc.RequestPasswordReset(context.Background(), "owner@example.com", true)
 	if err != nil || reset.DevToken == "" {
-		t.Fatalf("RequestPasswordReset: %v token=%q", err, reset.DevToken)
+		t.Fatalf("RequestPasswordReset: %v", err)
+	}
+	second, err := h.svc.RequestPasswordReset(context.Background(), u.Email, true)
+	if err != nil || second.DevToken == "" {
+		t.Fatalf("second reset issuance: %v", err)
 	}
 	if err := h.svc.CompletePasswordReset(context.Background(), CompletePasswordResetInput{
 		Token: reset.DevToken, Password: "newpass1word", Confirm: "newpass1word",
@@ -537,13 +635,288 @@ func TestCompletePasswordResetRotatesAndRevokes(t *testing.T) {
 	if pr == nil || pr.UsedAt == nil {
 		t.Fatal("reset token was not marked used")
 	}
+	if err := h.svc.CompletePasswordReset(context.Background(), CompletePasswordResetInput{
+		Token: second.DevToken, Password: "other1password", Confirm: "other1password",
+	}); err == nil {
+		t.Fatal("an outstanding reset token remained usable after password rotation")
+	}
 	if revoked := h.sessions.sessions[identityDomain.HashToken(signIn.Token)].RevokedAt; revoked == nil {
 		t.Fatal("existing session was not revoked after password reset")
 	}
 	if _, err := h.svc.SignIn(context.Background(), SignInInput{Email: "owner@example.com", Password: "correct1horse"}); err == nil {
 		t.Fatal("old password still works after reset")
 	}
-	_ = u
+	newSession, err := h.svc.SignIn(context.Background(), SignInInput{Email: u.Email, Password: "newpass1word"})
+	if err != nil || newSession == nil || newSession.Token == "" {
+		t.Fatalf("new password sign-in: %v", err)
+	}
+}
+
+func TestCompletePasswordResetClaimFailureHasNoSideEffects(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "already claimed"},
+		{name: "repository error", err: errors.New("claim failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness()
+			u := h.registeredUser(t, "owner@example.com", "correct1horse")
+			reset, err := h.svc.RequestPasswordReset(context.Background(), u.Email, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldHash := u.PasswordHash
+			updates := 0
+			h.users.update = func(*identityDomain.User) error { updates++; return nil }
+			h.resets.claim = func(uuid.UUID, time.Time) (bool, error) { return false, tc.err }
+			err = h.svc.CompletePasswordReset(context.Background(), CompletePasswordResetInput{
+				Token: reset.DevToken, Password: "another1password", Confirm: "another1password",
+			})
+			if tc.err != nil && !errors.Is(err, tc.err) {
+				t.Fatalf("error = %v, want claim error", err)
+			}
+			if tc.err == nil {
+				appErr, ok := apperror.As(err)
+				if !ok || appErr.Code != apperror.CodeInvalidRecoveryToken {
+					t.Fatalf("error = %v, want validation error", err)
+				}
+			}
+			if updates != 0 || u.PasswordHash != oldHash {
+				t.Fatal("password changed after failed claim")
+			}
+		})
+	}
+}
+
+type resetRollbackTransactor struct {
+	user  *identityDomain.User
+	reset *identityDomain.PasswordReset
+}
+
+func (tx resetRollbackTransactor) Do(_ context.Context, _ db.Scope, fn func(db.Executor) error) error {
+	userBefore, resetBefore := *tx.user, *tx.reset
+	if err := fn(nil); err != nil {
+		*tx.user, *tx.reset = userBefore, resetBefore
+		return err
+	}
+	return nil
+}
+
+func TestCompletePasswordResetRollsBackClaimOnFailure(t *testing.T) {
+	for _, stage := range []string{"password update", "session revocation"} {
+		t.Run(stage, func(t *testing.T) {
+			h := newHarness()
+			u := h.registeredUser(t, "owner@example.com", "correct1horse")
+			reset, err := h.svc.RequestPasswordReset(context.Background(), u.Email, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pr := h.resets.byHash[identityDomain.HashToken(reset.DevToken)]
+			oldHash := u.PasswordHash
+			failure := errors.New("injected failure")
+			if stage == "password update" {
+				h.users.update = func(*identityDomain.User) error { return failure }
+			} else {
+				h.sessions.revokeByUserErr = failure
+			}
+			h.svc.tx = resetRollbackTransactor{user: u, reset: pr}
+			err = h.svc.CompletePasswordReset(context.Background(), CompletePasswordResetInput{
+				Token: reset.DevToken, Password: "another1password", Confirm: "another1password",
+			})
+			if !errors.Is(err, failure) {
+				t.Fatalf("error = %v, want injected failure", err)
+			}
+			if pr.UsedAt != nil || u.PasswordHash != oldHash {
+				t.Fatal("claim or password persisted after transaction failure")
+			}
+		})
+	}
+}
+
+func TestAuthenticationLookupErrors(t *testing.T) {
+	failure := apperror.New(apperror.CodeInternal, "database operation failed")
+	t.Run("sign-in lock", func(t *testing.T) {
+		h := newHarness()
+		h.users.lockEmailErr = failure
+		_, err := h.svc.SignIn(context.Background(), SignInInput{Email: "owner@example.com", Password: "correct1horse"})
+		if !errors.Is(err, failure) || len(h.sessions.byID) != 0 {
+			t.Fatalf("error=%v sessions=%d", err, len(h.sessions.byID))
+		}
+	})
+	t.Run("reset request lock", func(t *testing.T) {
+		h := newHarness()
+		h.users.lockEmailErr = failure
+		out, err := h.svc.RequestPasswordReset(context.Background(), "owner@example.com", true)
+		if !errors.Is(err, failure) || out != nil || len(h.resets.byHash) != 0 {
+			t.Fatalf("error=%v output=%v", err, out)
+		}
+	})
+	for _, stage := range []string{"token lookup", "user lock"} {
+		t.Run("reset completion "+stage, func(t *testing.T) {
+			h := newHarness()
+			u := h.registeredUser(t, "owner@example.com", "correct1horse")
+			reset, err := h.svc.RequestPasswordReset(context.Background(), u.Email, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pr := h.resets.byHash[identityDomain.HashToken(reset.DevToken)]
+			oldHash := u.PasswordHash
+			if stage == "token lookup" {
+				h.resets.findErr = failure
+			} else {
+				h.users.lockIDErr = failure
+			}
+			err = h.svc.CompletePasswordReset(context.Background(), CompletePasswordResetInput{Token: reset.DevToken, Password: "another1password", Confirm: "another1password"})
+			if !errors.Is(err, failure) || pr.UsedAt != nil || u.PasswordHash != oldHash {
+				t.Fatalf("error=%v used=%v", err, pr.UsedAt)
+			}
+		})
+	}
+}
+
+func TestResetMissingUserIsGeneric(t *testing.T) {
+	h := newHarness()
+	u := h.registeredUser(t, "owner@example.com", "correct1horse")
+	reset, err := h.svc.RequestPasswordReset(context.Background(), u.Email, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(h.users.byID, u.ID)
+	err = h.svc.CompletePasswordReset(context.Background(), CompletePasswordResetInput{Token: reset.DevToken, Password: "another1password", Confirm: "another1password"})
+	appErr, ok := apperror.As(err)
+	if !ok || appErr.Code != apperror.CodeInvalidRecoveryToken || h.resets.byHash[identityDomain.HashToken(reset.DevToken)].UsedAt != nil {
+		t.Fatalf("missing user: %v", err)
+	}
+}
+
+func TestResetRequestSamplesClockAfterLock(t *testing.T) {
+	h := newHarness()
+	u := h.registeredUser(t, "owner@example.com", "correct1horse")
+	issuedAt := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	h.users.lockEmail = func(string) { h.svc.clock = fixedClock{at: issuedAt} }
+	out, err := h.svc.RequestPasswordReset(context.Background(), u.Email, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := h.resets.byHash[identityDomain.HashToken(out.DevToken)]
+	if pr == nil || !pr.CreatedAt.Equal(issuedAt) || !pr.ExpiresAt.Equal(issuedAt.Add(PasswordResetTTL)) {
+		t.Fatalf("reset issuance time: %+v", pr)
+	}
+}
+
+func TestResetChecksExpiryAfterUserLock(t *testing.T) {
+	h := newHarness()
+	u := h.registeredUser(t, "owner@example.com", "correct1horse")
+	reset, err := h.svc.RequestPasswordReset(context.Background(), u.Email, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := h.resets.byHash[identityDomain.HashToken(reset.DevToken)]
+	oldHash := u.PasswordHash
+	h.users.lockID = func(uuid.UUID) { h.svc.clock = fixedClock{at: pr.ExpiresAt} }
+	err = h.svc.CompletePasswordReset(context.Background(), CompletePasswordResetInput{
+		Token: reset.DevToken, Password: "another1password", Confirm: "another1password",
+	})
+	appErr, ok := apperror.As(err)
+	if !ok || appErr.Code != apperror.CodeInvalidRecoveryToken || pr.UsedAt != nil || u.PasswordHash != oldHash {
+		t.Fatalf("expired reset: error=%v used=%v password changed=%v", err, pr.UsedAt, u.PasswordHash != oldHash)
+	}
+}
+
+func TestResetChecksExpiryAfterTokenLock(t *testing.T) {
+	h := newHarness()
+	u := h.registeredUser(t, "owner@example.com", "correct1horse")
+	reset, err := h.svc.RequestPasswordReset(context.Background(), u.Email, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := h.resets.byHash[identityDomain.HashToken(reset.DevToken)]
+	oldHash := u.PasswordHash
+	h.resets.lock = func(id uuid.UUID) (*identityDomain.PasswordReset, error) {
+		if id != pr.ID {
+			t.Fatal("wrong token locked")
+		}
+		h.svc.clock = fixedClock{at: pr.ExpiresAt}
+		return pr, nil
+	}
+	err = h.svc.CompletePasswordReset(context.Background(), CompletePasswordResetInput{
+		Token: reset.DevToken, Password: "another1password", Confirm: "another1password",
+	})
+	appErr, ok := apperror.As(err)
+	if !ok || appErr.Code != apperror.CodeInvalidRecoveryToken || pr.UsedAt != nil || u.PasswordHash != oldHash {
+		t.Fatalf("expired reset: error=%v used=%v password changed=%v", err, pr.UsedAt, u.PasswordHash != oldHash)
+	}
+}
+
+func TestSecurityOperationsLockUserBeforeChanges(t *testing.T) {
+	h := newHarness()
+	u := h.registeredUser(t, "owner@example.com", "correct1horse")
+	locked := false
+	h.users.lockEmail = func(string) { locked = true }
+	if _, err := h.svc.SignIn(context.Background(), SignInInput{Email: u.Email, Password: "correct1horse"}); err != nil || !locked {
+		t.Fatalf("sign-in: error=%v locked=%v", err, locked)
+	}
+	locked = false
+	h.users.lockID = func(uuid.UUID) { locked = true }
+	if err := h.svc.SetMFAEnabled(context.Background(), authn.Actor{UserID: u.ID}, true); err != nil || !locked {
+		t.Fatalf("MFA: error=%v locked=%v", err, locked)
+	}
+}
+
+func TestSecurityOperationsRecheckStateAfterLock(t *testing.T) {
+	t.Run("sign-in observes password reset", func(t *testing.T) {
+		h := newHarness()
+		u := h.registeredUser(t, "owner@example.com", "correct1horse")
+		newHash, err := identityDomain.HashPassword("another1password")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.users.lockEmail = func(string) { u.PasswordHash = newHash }
+		if _, err := h.svc.SignIn(context.Background(), SignInInput{Email: u.Email, Password: "correct1horse"}); err == nil {
+			t.Fatal("old password accepted after reset")
+		}
+		if len(h.sessions.byID) != 0 {
+			t.Fatal("session created from old credentials")
+		}
+	})
+	t.Run("reset observes MFA enrollment", func(t *testing.T) {
+		h := newHarness()
+		u := h.registeredUser(t, "owner@example.com", "correct1horse")
+		reset, err := h.svc.RequestPasswordReset(context.Background(), u.Email, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldHash := u.PasswordHash
+		h.users.lockID = func(uuid.UUID) { u.MFAEnabled = true }
+		err = h.svc.CompletePasswordReset(context.Background(), CompletePasswordResetInput{Token: reset.DevToken, Password: "another1password", Confirm: "another1password"})
+		appErr, ok := apperror.As(err)
+		if !ok || appErr.Code != apperror.CodeDenied || u.PasswordHash != oldHash || h.resets.byHash[identityDomain.HashToken(reset.DevToken)].UsedAt != nil {
+			t.Fatalf("reset after MFA enrollment: %v", err)
+		}
+	})
+}
+
+func TestResetDoesNotOverwriteProfile(t *testing.T) {
+	h := newHarness()
+	u := h.registeredUser(t, "owner@example.com", "correct1horse")
+	reset, err := h.svc.RequestPasswordReset(context.Background(), u.Email, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.resets.claim = func(id uuid.UUID, at time.Time) (bool, error) {
+		u.DisplayName = "Updated profile"
+		return true, nil
+	}
+	if err := h.svc.CompletePasswordReset(context.Background(), CompletePasswordResetInput{
+		Token: reset.DevToken, Password: "another1password", Confirm: "another1password",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if u.DisplayName != "Updated profile" {
+		t.Fatalf("profile overwritten: %q", u.DisplayName)
+	}
 }
 
 func TestCompletePasswordResetRejectsReuseAndMismatch(t *testing.T) {

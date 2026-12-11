@@ -104,14 +104,6 @@ func originalKey(a domain.Asset) string {
 	return a.StorageKey + "/original" + strings.ToLower(filepath.Ext(a.Name))
 }
 
-func (s *Service) enqueue(exec db.Executor, tenantID, assetID uuid.UUID, kind string) error {
-	j := &domain.Job{
-		ID: uuid.New(), TenantID: tenantID, AssetID: assetID, Kind: kind,
-		Status: "queued", RunAfter: s.now(),
-	}
-	return s.repos.For(exec).Jobs().Enqueue(context.Background(), j)
-}
-
 // CreateUpload validates the intent, enforces quota and creates a one-time
 // upload session.
 func (s *Service) CreateUpload(ctx context.Context, actorID, tenantID uuid.UUID, role string, in UploadInput) (CreatedUpload, error) {
@@ -122,37 +114,43 @@ func (s *Service) CreateUpload(ctx context.Context, actorID, tenantID uuid.UUID,
 	if err != nil {
 		return CreatedUpload{}, err
 	}
-	if limit, qerr := s.quota.StorageLimitBytes(ctx, actorID, tenantID); qerr == nil && limit > 0 {
-		var used int64
-		_ = s.tx.Do(ctx, db.Scope{ActorID: actorID, TenantID: tenantID}, func(exec db.Executor) error {
-			used, _ = s.repos.For(exec).Assets().SumBytes(ctx, tenantID)
-			return nil
-		})
-		if used+in.SizeBytes > limit {
-			return CreatedUpload{}, apperror.New(apperror.CodeConflict, "workspace storage quota would be exceeded")
-		}
+	limit, err := s.storageLimit(ctx, actorID, tenantID)
+	if err != nil {
+		return CreatedUpload{}, err
 	}
-	now := s.now()
+	assetID := uuid.New()
 	asset := domain.Asset{
-		ID: uuid.New(), TenantID: tenantID, Name: strings.TrimSpace(in.Name), Kind: kind,
+		ID: assetID, TenantID: tenantID, Name: strings.TrimSpace(in.Name), Kind: kind,
 		Mime: mime, SizeBytes: in.SizeBytes, State: domain.StateUploading,
-		StorageKey: storagePrefix(tenantID, uuid.Nil), UploadedBy: actorID,
-		CreatedAt: now, UpdatedAt: now, BranchID: in.BranchID,
+		StorageKey: storagePrefix(tenantID, assetID), UploadedBy: actorID, BranchID: in.BranchID,
 	}
-	// Storage prefix uses the real asset id, so build it after generating the id.
-	asset.StorageKey = storagePrefix(tenantID, asset.ID)
 	raw, hash, err := domain.NewScopedToken(tenantID)
 	if err != nil {
 		return CreatedUpload{}, err
 	}
 	session := domain.UploadSession{
 		ID: uuid.New(), TenantID: tenantID, AssetID: asset.ID, TokenHash: hash,
-		MaxBytes: domain.MaxBytes(kind), ExpiresAt: now.Add(domain.UploadTTL),
-		CreatedBy: actorID, CreatedAt: now,
+		MaxBytes: in.SizeBytes, CreatedBy: actorID,
 	}
 	err = s.tx.Do(ctx, db.Scope{ActorID: actorID, TenantID: tenantID}, func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		if err := repos.Assets().Create(ctx, &asset); err != nil {
+		assets := repos.Assets()
+		if err := assets.LockUploadReservations(ctx, tenantID); err != nil {
+			return err
+		}
+		if limit != nil {
+			used, err := assets.SumBytes(ctx, tenantID)
+			if err != nil {
+				return apperror.New(apperror.CodeUnavailable, "workspace storage usage unavailable")
+			}
+			if in.SizeBytes > *limit || used > *limit-in.SizeBytes {
+				return apperror.New(apperror.CodeConflict, "workspace storage quota would be exceeded")
+			}
+		}
+		now := s.now()
+		asset.CreatedAt, asset.UpdatedAt = now, now
+		session.CreatedAt, session.ExpiresAt = now, now.Add(domain.UploadTTL)
+		if err := assets.Create(ctx, &asset); err != nil {
 			return err
 		}
 		return repos.Uploads().Create(ctx, &session)
@@ -174,18 +172,18 @@ func (s *Service) UploadBody(ctx context.Context, raw string, body io.Reader) (d
 		return domain.Asset{}, err
 	}
 	hash := domain.HashToken(raw)
-	now := s.now()
 	var out domain.Asset
 	err = s.tx.Do(ctx, db.Scope{TenantID: tenantID}, func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		session, err := repos.Uploads().GetByHash(ctx, hash)
+		session, err := repos.Uploads().LockByHash(ctx, hash)
 		if err != nil {
-			return apperror.New(apperror.CodeNotFound, "upload session not found")
+			return err
 		}
+		now := s.now()
 		if session.ConsumedAt != nil {
 			return apperror.New(apperror.CodeConflict, "upload session already used")
 		}
-		if now.After(session.ExpiresAt) {
+		if !now.Before(session.ExpiresAt) {
 			return apperror.New(apperror.CodeConflict, "upload session expired")
 		}
 		asset, err := repos.Assets().Get(ctx, tenantID, session.AssetID)
@@ -202,7 +200,9 @@ func (s *Service) UploadBody(ctx context.Context, raw string, body io.Reader) (d
 			return apperror.New(apperror.CodeValidation, "uploaded content does not match the declared media type")
 		}
 		hasher := sha256.New()
-		written, err := s.storage.Put(ctx, originalKey(*asset), io.TeeReader(br, hasher), session.MaxBytes)
+		// Older reservations stored the per-kind limit rather than the reserved size.
+		maxBytes := min(session.MaxBytes, asset.SizeBytes)
+		written, err := s.storage.Put(ctx, originalKey(*asset), io.TeeReader(br, hasher), maxBytes)
 		if err != nil {
 			if errors.Is(err, errTooLarge) {
 				return apperror.New(apperror.CodeValidation, "uploaded body exceeds the allowed size")
@@ -218,7 +218,7 @@ func (s *Service) UploadBody(ctx context.Context, raw string, body io.Reader) (d
 		if err := repos.Assets().Update(ctx, asset); err != nil {
 			return err
 		}
-		if err := s.enqueue(exec, tenantID, asset.ID, "scan"); err != nil {
+		if err := s.enqueueExec(ctx, repos, tenantID, asset.ID, "scan"); err != nil {
 			return err
 		}
 		out = *asset
@@ -227,12 +227,24 @@ func (s *Service) UploadBody(ctx context.Context, raw string, body io.Reader) (d
 	return out, err
 }
 
+func (s *Service) storageLimit(ctx context.Context, actorID, tenantID uuid.UUID) (*int64, error) {
+	if s.quota != nil {
+		limit, err := s.quota.StorageLimitBytes(ctx, actorID, tenantID)
+		if err == nil && (limit == nil || *limit >= 0) {
+			return limit, nil
+		}
+	}
+	return nil, apperror.New(apperror.CodeUnavailable, "workspace storage quota unavailable")
+}
+
 // Library lists assets, variants, quota usage and the embed allowlist.
 func (s *Service) Library(ctx context.Context, actorID, tenantID uuid.UUID) (Library, error) {
-	var out Library
-	limit, _ := s.quota.StorageLimitBytes(ctx, actorID, tenantID)
-	out.Variants = map[uuid.UUID][]domain.Variant{}
-	err := s.tx.Do(ctx, db.Scope{ActorID: actorID, TenantID: tenantID}, func(exec db.Executor) error {
+	limit, err := s.storageLimit(ctx, actorID, tenantID)
+	if err != nil {
+		return Library{}, err
+	}
+	out := Library{Variants: map[uuid.UUID][]domain.Variant{}}
+	err = s.tx.Do(ctx, db.Scope{ActorID: actorID, TenantID: tenantID}, func(exec db.Executor) error {
 		repos := s.repos.For(exec)
 		assets, err := repos.Assets().ListForTenant(ctx, tenantID)
 		if err != nil {
@@ -284,7 +296,7 @@ func (s *Service) Retry(ctx context.Context, actorID, tenantID uuid.UUID, role s
 			return err
 		}
 		out = *asset
-		return s.enqueue(exec, tenantID, assetID, "scan")
+		return s.enqueueExec(ctx, repos, tenantID, assetID, "scan")
 	})
 	return out, err
 }

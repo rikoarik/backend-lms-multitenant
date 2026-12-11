@@ -21,14 +21,15 @@ type Service struct {
 	tx       Transactor
 	clock    Clock
 	gate     ModuleGate
+	members  AttendanceMembership
 	live     LiveSessionPort
 	invoices InvoicePort
 }
 
 // NewService wires the school service. live and invoices are optional; when an
 // adapter is absent the dependent endpoints fail closed with CodeUnavailable.
-func NewService(repos RepoFactory, tx Transactor, clock Clock, gate ModuleGate, live LiveSessionPort, invoices InvoicePort) *Service {
-	return &Service{repos: repos, tx: tx, clock: clock, gate: gate, live: live, invoices: invoices}
+func NewService(repos RepoFactory, tx Transactor, clock Clock, gate ModuleGate, members AttendanceMembership, live LiveSessionPort, invoices InvoicePort) *Service {
+	return &Service{repos: repos, tx: tx, clock: clock, gate: gate, members: members, live: live, invoices: invoices}
 }
 
 func (s *Service) now() time.Time {
@@ -142,7 +143,7 @@ func (s *Service) TransitionYear(ctx context.Context, actor authn.Actor, access 
 	var out *domain.AcademicYear
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		year, err := repos.Years().Get(ctx, access.TenantID, yearID)
+		year, err := repos.Years().GetForUpdate(ctx, access.TenantID, yearID)
 		if err != nil {
 			return err
 		}
@@ -187,7 +188,7 @@ func (s *Service) CreateTerm(ctx context.Context, actor authn.Actor, access Work
 	var out *domain.Term
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		year, err := repos.Years().Get(ctx, access.TenantID, in.AcademicYearID)
+		year, err := repos.Years().GetForUpdate(ctx, access.TenantID, in.AcademicYearID)
 		if err != nil {
 			return err
 		}
@@ -231,7 +232,16 @@ func (s *Service) TransitionTerm(ctx context.Context, actor authn.Actor, access 
 	var out *domain.Term
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
+		// The term's parent is immutable. Read its state again after locking the year.
 		term, err := repos.Terms().Get(ctx, access.TenantID, termID)
+		if err != nil {
+			return err
+		}
+		year, err := repos.Years().GetForUpdate(ctx, access.TenantID, term.AcademicYearID)
+		if err != nil {
+			return err
+		}
+		term, err = repos.Terms().Get(ctx, access.TenantID, termID)
 		if err != nil {
 			return err
 		}
@@ -252,15 +262,11 @@ func (s *Service) TransitionTerm(ctx context.Context, actor authn.Actor, access 
 		if term.State == domain.TermClosed && to == domain.TermActive && reason == "" {
 			return apperror.New(apperror.CodeValidation, "reopening a closed term requires a reason")
 		}
-		if term.State == domain.TermClosed && to == domain.TermActive {
-			now := s.now()
-			if err := repos.Terms().Transition(ctx, access.TenantID, term.ID, term.State, to, reason, now); err != nil {
-				return err
-			}
-		} else {
-			if err := repos.Terms().Transition(ctx, access.TenantID, term.ID, term.State, to, reason, s.now()); err != nil {
-				return err
-			}
+		if to == domain.TermActive && year.State != domain.YearOpen {
+			return apperror.New(apperror.CodeConflict, "an active term requires an open academic year")
+		}
+		if err := repos.Terms().Transition(ctx, access.TenantID, term.ID, term.State, to, reason, s.now()); err != nil {
+			return err
 		}
 		updated, err := repos.Terms().Get(ctx, access.TenantID, termID)
 		if err != nil {
@@ -377,10 +383,20 @@ func (s *Service) AddRosterMember(ctx context.Context, actor authn.Actor, access
 	})
 }
 
-// Attendance returns the roster and recorded attendance for a day.
+func canAccessAttendance(access WorkspaceAccess) bool {
+	return (access.Role == domain.RoleOwner || access.Role == domain.RoleAdmin) &&
+		(access.Lifecycle == "active" || access.Lifecycle == "trial")
+}
+
+func attendanceDayOpen(year *domain.AcademicYear, term *domain.Term, day time.Time) bool {
+	return year.State == domain.YearOpen && term.State == domain.TermActive &&
+		!day.Before(dateOnly(term.StartsAt)) && !day.After(dateOnly(term.EndsAt))
+}
+
+// Attendance returns recorded entries and the eligible roster for a day.
 func (s *Service) Attendance(ctx context.Context, actor authn.Actor, access WorkspaceAccess, classID uuid.UUID, day time.Time) (AttendanceView, error) {
-	if !domain.CanTeach(access.Role) && !domain.CanReadSchool(access.Role) {
-		return AttendanceView{}, apperror.New(apperror.CodeDenied, "attendance requires a teaching grant")
+	if !canAccessAttendance(access) {
+		return AttendanceView{}, apperror.New(apperror.CodeDenied, "school attendance requires tenant owner or administrator access")
 	}
 	if err := s.ensureSchool(ctx, actor, access); err != nil {
 		return AttendanceView{}, err
@@ -400,10 +416,6 @@ func (s *Service) Attendance(ctx context.Context, actor authn.Actor, access Work
 		if err != nil {
 			return err
 		}
-		roster, err := repos.Roster().List(ctx, access.TenantID, classID)
-		if err != nil {
-			return err
-		}
 		summary := domain.AttendanceSummary{}
 		for _, r := range records {
 			switch r.State {
@@ -418,7 +430,37 @@ func (s *Service) Attendance(ctx context.Context, actor authn.Actor, access Work
 			}
 			summary.Total++
 		}
-		out = AttendanceView{Class: *class, Date: day, Records: records, Roster: roster, Summary: summary}
+		term, err := repos.Terms().Get(ctx, access.TenantID, class.TermID)
+		if err != nil {
+			return err
+		}
+		year, err := repos.Years().Get(ctx, access.TenantID, term.AcademicYearID)
+		if err != nil {
+			return err
+		}
+		canRecord := s.members != nil && attendanceDayOpen(year, term, day)
+		eligible := make([]domain.RosterMember, 0)
+		// Roster placement can outlive membership, so only an eligible day reads it.
+		if canRecord {
+			roster, err := repos.Roster().List(ctx, access.TenantID, classID)
+			if err != nil {
+				return err
+			}
+			eligible = make([]domain.RosterMember, 0, len(roster))
+			for _, member := range roster {
+				if member.Role != "learner" || member.State != "active" {
+					continue
+				}
+				active, err := s.members.IsActiveMember(ctx, exec, access.TenantID, member.UserID)
+				if err != nil {
+					return err
+				}
+				if active {
+					eligible = append(eligible, member)
+				}
+			}
+		}
+		out = AttendanceView{Class: *class, Date: day, Records: records, Roster: eligible, Summary: summary, CanRecord: canRecord}
 		return nil
 	})
 	if err != nil {
@@ -427,11 +469,10 @@ func (s *Service) Attendance(ctx context.Context, actor authn.Actor, access Work
 	return out, nil
 }
 
-// RecordAttendance records or corrects one learner/day entry. A live-sourced
-// entry requires a WP08 adapter and fails closed otherwise.
+// RecordAttendance accepts first-time manual entries; corrections need a history ledger.
 func (s *Service) RecordAttendance(ctx context.Context, actor authn.Actor, access WorkspaceAccess, in AttendanceInput) (*domain.AttendanceRecord, error) {
-	if !domain.CanTeach(access.Role) {
-		return nil, apperror.New(apperror.CodeDenied, "attendance changes require a teaching grant")
+	if !canAccessAttendance(access) {
+		return nil, apperror.New(apperror.CodeDenied, "school attendance requires tenant owner or administrator access")
 	}
 	if err := s.ensureSchool(ctx, actor, access); err != nil {
 		return nil, err
@@ -445,7 +486,11 @@ func (s *Service) RecordAttendance(ctx context.Context, actor authn.Actor, acces
 	if err := domain.ValidateAttendance(in.State, in.Source, in.Minutes, in.CorrectionReason); err != nil {
 		return nil, validation(err)
 	}
-	if in.Source == domain.SourceLive && s.live == nil {
+	// This slice is insert-only: corrections need a durable history ledger.
+	if strings.TrimSpace(in.CorrectionReason) != "" {
+		return nil, apperror.New(apperror.CodeValidation, "correction metadata is not accepted on first entry")
+	}
+	if in.Source == domain.SourceLive {
 		return nil, apperror.New(apperror.CodeUnavailable, "live-session attendance requires the WP08 adapter")
 	}
 	if in.SessionDate.IsZero() {
@@ -463,18 +508,39 @@ func (s *Service) RecordAttendance(ctx context.Context, actor authn.Actor, acces
 		if err != nil {
 			return err
 		}
-		if term.State == domain.TermClosed {
-			return apperror.New(apperror.CodeConflict, "the term is closed; reopen with a reason before correcting attendance")
+		year, err := repos.Years().GetForShare(ctx, access.TenantID, term.AcademicYearID)
+		if err != nil {
+			return err
+		}
+		term, err = repos.Terms().GetForAttendance(ctx, access.TenantID, class.TermID)
+		if err != nil {
+			return err
+		}
+		if year.State != domain.YearOpen || term.State != domain.TermActive {
+			return apperror.New(apperror.CodeConflict, "attendance requires an open academic year and an active term")
 		}
 		if day.Before(dateOnly(term.StartsAt)) || day.After(dateOnly(term.EndsAt)) {
 			return apperror.New(apperror.CodeValidation, "sessionDate must fall inside the term")
+		}
+		if s.members == nil {
+			return apperror.New(apperror.CodeUnavailable, "attendance membership checks are unavailable")
+		}
+		active, err := s.members.LockActiveMember(ctx, exec, access.TenantID, in.LearnerUserID)
+		if err != nil {
+			return err
+		}
+		if !active {
+			return apperror.New(apperror.CodeDenied, "the learner is not an active workspace member")
+		}
+		if err := repos.Roster().LockActiveLearner(ctx, access.TenantID, class.ID, in.LearnerUserID); err != nil {
+			return err
 		}
 		record := &domain.AttendanceRecord{
 			ID: uuid.New(), ClassID: class.ID, TermID: term.ID, LearnerUserID: in.LearnerUserID,
 			SessionDate: day, State: in.State, Source: in.Source, Minutes: in.Minutes,
 			CorrectionReason: strings.TrimSpace(in.CorrectionReason),
 		}
-		if err := repos.Attendance().Upsert(ctx, access.TenantID, record, actor.UserID, s.now()); err != nil {
+		if err := repos.Attendance().Insert(ctx, access.TenantID, record, actor.UserID, s.now()); err != nil {
 			return err
 		}
 		out = record

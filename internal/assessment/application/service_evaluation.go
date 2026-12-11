@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -49,19 +50,69 @@ type AttemptGradeInput struct {
 type LearnerAttemptView struct {
 	Assessment       domain.Assessment
 	CourseTitle      string
-	Attempt          *domain.Attempt
+	Attempt          *LearnerResultAttempt
 	Paper            []domain.Answer
 	SecondsRemaining int
+}
+
+// LearnerResultAttempt contains only fields safe for the applicable release state.
+type LearnerResultAttempt struct {
+	ID, AssessmentID, LearnerUserID uuid.UUID
+	AttemptNumber                   int
+	State                           domain.AttemptState
+	StartedAt                       time.Time
+	DeadlineAt, SubmittedAt         *time.Time
+	AutosavedAt, ReleasedAt         *time.Time
+	ObjectiveScore, ManualScore     *int
+	TotalScore                      *int
+	IncidentFlag                    bool
+	Answers                         []domain.Answer
 }
 
 // LearnerResultView is the released (or pending) result payload.
 type LearnerResultView struct {
 	Assessment  domain.Assessment
 	CourseTitle string
-	Attempt     domain.Attempt
+	Attempt     LearnerResultAttempt
 	State       string
 	Answers     []domain.Answer
-	History     []domain.Attempt
+	History     []LearnerResultAttempt
+}
+
+func learnerResultAttempt(a domain.Attempt, released bool) LearnerResultAttempt {
+	out := LearnerResultAttempt{
+		ID: a.ID, AssessmentID: a.AssessmentID, LearnerUserID: a.LearnerUserID,
+		AttemptNumber: a.AttemptNumber, State: a.State, StartedAt: a.StartedAt,
+		DeadlineAt: a.DeadlineAt, SubmittedAt: a.SubmittedAt, AutosavedAt: a.AutosavedAt,
+		ReleasedAt: a.ReleasedAt, IncidentFlag: a.IncidentFlag,
+		Answers: learnerResultAnswers(a.Answers, released),
+	}
+	if released {
+		out.ObjectiveScore, out.ManualScore, out.TotalScore = &a.ObjectiveScore, &a.ManualScore, &a.TotalScore
+	}
+	return out
+}
+
+func learnerResultAnswers(answers []domain.Answer, released bool) []domain.Answer {
+	out := make([]domain.Answer, 0, len(answers))
+	for _, answer := range answers {
+		answer.OptionsSnapshot = append([]domain.QuestionOption(nil), answer.OptionsSnapshot...)
+		answer.Answer = append([]string(nil), answer.Answer...)
+		if released {
+			answer.CorrectSnapshot = append([]string(nil), answer.CorrectSnapshot...)
+			answer.AcceptableSnapshot = append([]string(nil), answer.AcceptableSnapshot...)
+			if answer.AwardedPoints != nil {
+				awarded := *answer.AwardedPoints
+				answer.AwardedPoints = &awarded
+			}
+		} else {
+			answer.CorrectSnapshot, answer.AcceptableSnapshot = nil, nil
+			answer.AwardedPoints, answer.GradedBy, answer.GradedAt = nil, nil, nil
+			answer.Feedback = ""
+		}
+		out = append(out, answer)
+	}
+	return out
 }
 
 // EvaluationItem is one row in the examiner queue.
@@ -416,7 +467,8 @@ func (s *Service) GetAttemptByID(ctx context.Context, actor authn.Actor, access 
 }
 
 func (s *Service) learnerAttemptView(ctx context.Context, actor authn.Actor, access WorkspaceAccess, assessment domain.Assessment, attempt domain.Attempt) LearnerAttemptView {
-	view := LearnerAttemptView{Assessment: assessment, Attempt: &attempt, Paper: paperOf(attempt.Answers)}
+	projected := learnerResultAttempt(attempt, false)
+	view := LearnerAttemptView{Assessment: assessment, Attempt: &projected, Paper: learnerResultAnswers(attempt.Answers, false)}
 	if attempt.DeadlineAt != nil {
 		remaining := int(attempt.DeadlineAt.Sub(s.now()).Seconds())
 		if remaining < 0 {
@@ -425,18 +477,6 @@ func (s *Service) learnerAttemptView(ctx context.Context, actor authn.Actor, acc
 		view.SecondsRemaining = remaining
 	}
 	return view
-}
-
-// paperOf strips correct answers from the sitting paper.
-func paperOf(answers []domain.Answer) []domain.Answer {
-	out := make([]domain.Answer, 0, len(answers))
-	for _, a := range answers {
-		a.CorrectSnapshot = nil
-		a.AcceptableSnapshot = nil
-		a.AwardedPoints = nil
-		out = append(out, a)
-	}
-	return out
 }
 
 // normalizeAttemptAnswer validates values against the immutable question snapshot.
@@ -770,16 +810,23 @@ func (s *Service) GradeAttempt(ctx context.Context, actor authn.Actor, access Wo
 	var out EvaluationDetail
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		attempt, err := repos.Attempts().Get(ctx, access.TenantID, attemptID)
+		initial, err := repos.Attempts().Get(ctx, access.TenantID, attemptID)
 		if err != nil {
 			return err
+		}
+		assessment, err := repos.Assessments().GetForUpdate(ctx, access.TenantID, initial.AssessmentID)
+		if err != nil {
+			return err
+		}
+		attempt, err := repos.Attempts().GetForUpdate(ctx, access.TenantID, attemptID)
+		if err != nil {
+			return err
+		}
+		if attempt.AssessmentID != assessment.ID {
+			return apperror.New(apperror.CodeConflict, "attempt assessment changed while grading")
 		}
 		if attempt.State != domain.AttemptSubmitted && attempt.State != domain.AttemptGraded && attempt.State != domain.AttemptReleased {
 			return apperror.New(apperror.CodeConflict, "only a submitted attempt can be graded")
-		}
-		assessment, err := repos.Assessments().Get(ctx, access.TenantID, attempt.AssessmentID)
-		if err != nil {
-			return err
 		}
 		now := s.now()
 		previous := attempt.TotalScore
@@ -790,34 +837,45 @@ func (s *Service) GradeAttempt(ctx context.Context, actor authn.Actor, access Wo
 		}
 		pending := map[uuid.UUID]GradedAnswerInput{}
 		for _, ga := range in.Answers {
+			if _, exists := pending[ga.QuestionID]; exists {
+				return apperror.New(apperror.CodeValidation, "duplicate question in grading request")
+			}
 			pending[ga.QuestionID] = ga
 		}
-		objective, manual := 0, 0
+		changed := make([]int, 0, len(pending))
+		revised := false
 		for i := range answers {
 			a := &answers[i]
-			if ga, ok := pending[a.QuestionID]; ok {
-				if ga.Awarded < 0 || ga.Awarded > a.MaxPoints {
-					return apperror.New(apperror.CodeValidation, "awarded points must be within the question maximum")
-				}
-				awarded := ga.Awarded
-				a.AwardedPoints = &awarded
-				a.Feedback = strings.TrimSpace(ga.Feedback)
-				a.GradedBy = &actor.UserID
-				a.GradedAt = &now
-				a.UpdatedAt = now
-				if err := repos.Attempts().UpdateAnswer(ctx, a); err != nil {
-					return err
-				}
+			ga, ok := pending[a.QuestionID]
+			if !ok {
+				continue
 			}
-			if a.AwardedPoints != nil {
-				manual += *a.AwardedPoints
-			} else if isObjective(a.KindSnapshot) {
-				objective += a.MaxPoints
+			delete(pending, a.QuestionID)
+			if ga.Awarded < 0 || ga.Awarded > a.MaxPoints {
+				return apperror.New(apperror.CodeValidation, "awarded points must be within the question maximum")
 			}
+			feedback := strings.TrimSpace(ga.Feedback)
+			if a.AwardedPoints != nil && *a.AwardedPoints == ga.Awarded && a.Feedback == feedback {
+				continue
+			}
+			if a.AwardedPoints != nil || previousGraded {
+				revised = true
+			}
+			awarded := ga.Awarded
+			a.AwardedPoints = &awarded
+			a.Feedback = feedback
+			a.GradedBy = &actor.UserID
+			a.GradedAt = &now
+			a.UpdatedAt = now
+			changed = append(changed, i)
 		}
-		// Objective answers already carry awarded points; recompute objectively.
-		objective = 0
-		manual = 0
+		if len(pending) > 0 {
+			return apperror.New(apperror.CodeValidation, "question is not part of this attempt")
+		}
+		if revised && utf8.RuneCountInString(strings.TrimSpace(in.Reason)) < 3 {
+			return apperror.New(apperror.CodeValidation, "a reason is required to change a recorded grade")
+		}
+		objective, manual := 0, 0
 		for i := range answers {
 			a := answers[i]
 			if a.AwardedPoints != nil {
@@ -829,28 +887,46 @@ func (s *Service) GradeAttempt(ctx context.Context, actor authn.Actor, access Wo
 			}
 		}
 		total := objective + manual
-		if previousGraded && total != previous && utf8.RuneCountInString(strings.TrimSpace(in.Reason)) < 3 {
-			return apperror.New(apperror.CodeValidation, "a reason is required to change a recorded grade")
-		}
-		attempt.ObjectiveScore = objective
-		attempt.ManualScore = manual
-		attempt.TotalScore = total
-		attempt.State = domain.AttemptGraded
-		attempt.UpdatedAt = now
-		if err := repos.Attempts().Update(ctx, attempt); err != nil {
-			return err
-		}
-		if previousGraded && total != previous {
-			rev := &domain.GradeRevision{
-				ID: uuid.New(), TenantID: access.TenantID, AssessmentID: &assessment.ID,
-				AttemptID: &attempt.ID, LearnerUserID: attempt.LearnerUserID, ActorUserID: &actor.UserID,
-				PreviousScore: &previous, NewScore: &total, Reason: strings.TrimSpace(in.Reason),
-				CreatedAt: now,
+		if len(changed) > 0 {
+			for _, i := range changed {
+				if err := repos.Attempts().UpdateAnswer(ctx, &answers[i]); err != nil {
+					return err
+				}
 			}
-			if err := repos.Grades().CreateRevision(ctx, rev); err != nil {
+			attempt.ObjectiveScore = objective
+			attempt.ManualScore = manual
+			attempt.TotalScore = total
+			allGraded := true
+			for _, answer := range answers {
+				if answer.AwardedPoints == nil {
+					allGraded = false
+					break
+				}
+			}
+			attempt.State = domain.AttemptSubmitted
+			if allGraded && len(answers) > 0 {
+				attempt.State = domain.AttemptGraded
+			}
+			// Clear manual publication on a changed result; immediate policy is separate.
+			attempt.ReleasedAt = nil
+			attempt.ReleasedBy = nil
+			attempt.UpdatedAt = now
+			if err := repos.Attempts().Update(ctx, attempt); err != nil {
 				return err
 			}
+			if revised {
+				rev := &domain.GradeRevision{
+					ID: uuid.New(), TenantID: access.TenantID, AssessmentID: &assessment.ID,
+					AttemptID: &attempt.ID, LearnerUserID: attempt.LearnerUserID, ActorUserID: &actor.UserID,
+					PreviousScore: &previous, NewScore: &total, Reason: strings.TrimSpace(in.Reason),
+					CreatedAt: now,
+				}
+				if err := repos.Grades().CreateRevision(ctx, rev); err != nil {
+					return err
+				}
+			}
 		}
+		attempt.Answers = answers
 		out = EvaluationDetail{
 			Item: EvaluationItem{
 				Attempt: *attempt, LearnerName: s.displayName(ctx, access.TenantID, attempt.LearnerUserID),
@@ -859,7 +935,7 @@ func (s *Service) GradeAttempt(ctx context.Context, actor authn.Actor, access Wo
 				CourseID:        assessment.CourseID,
 			},
 			Answers: answers, TotalPoints: assessment.TotalPoints, Feedback: strings.TrimSpace(in.Feedback),
-			GradeChanged: previousGraded,
+			GradeChanged: revised,
 		}
 		return nil
 	})
@@ -879,7 +955,7 @@ func (s *Service) GetLearnerResult(ctx context.Context, actor authn.Actor, acces
 	var out LearnerResultView
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		assessment, err := repos.Assessments().Get(ctx, access.TenantID, assessmentID)
+		assessment, err := repos.Assessments().GetForUpdate(ctx, access.TenantID, assessmentID)
 		if err != nil {
 			return err
 		}
@@ -892,32 +968,30 @@ func (s *Service) GetLearnerResult(ctx context.Context, actor authn.Actor, acces
 			}
 			return err
 		}
+		latest, err = repos.Attempts().GetForUpdate(ctx, access.TenantID, latest.ID)
+		if err != nil {
+			return err
+		}
+		if latest.AssessmentID != assessmentID || latest.LearnerUserID != actor.UserID {
+			return apperror.New(apperror.CodeConflict, "attempt ownership changed while reading result")
+		}
 		if latest.State == domain.AttemptInProgress {
-			latest, err = repos.Attempts().GetForUpdate(ctx, access.TenantID, latest.ID)
-			if err != nil {
+			if err := s.checkAttemptEnrollment(ctx, exec, actor, access, latest, assessment.CourseID); err != nil {
 				return err
 			}
-			if latest.State == domain.AttemptInProgress {
-				if err := s.checkAttemptEnrollment(ctx, exec, actor, access, latest, assessment.CourseID); err != nil {
-					return err
-				}
-			}
 		}
-		out.Attempt = *latest
 		history, err := repos.Attempts().ListForLearner(ctx, access.TenantID, actor.UserID)
 		if err != nil {
 			return err
 		}
 		for _, item := range history {
 			if item.AssessmentID == assessmentID {
-				out.History = append(out.History, item)
+				out.History = append(out.History, learnerResultAttempt(item, item.State == domain.AttemptReleased && item.ReleasedAt != nil))
 			}
 		}
-		published, err := repos.Grades().PublicationExists(ctx, access.TenantID, assessmentID, actor.UserID)
-		if err != nil {
-			return err
-		}
-		released := latest.ReleasedAt != nil || published ||
+		// Publication records are not attempt-scoped. Only the marker on this
+		// attempt, or its immediate-release policy, can authorize disclosure.
+		released := (latest.State == domain.AttemptReleased && latest.ReleasedAt != nil) ||
 			(assessment.Release == domain.ReleaseImmediate && latest.State == domain.AttemptGraded)
 		if latest.State == domain.AttemptWithheld {
 			out.State = "withheld"
@@ -926,11 +1000,8 @@ func (s *Service) GetLearnerResult(ctx context.Context, actor authn.Actor, acces
 		} else {
 			out.State = "pending"
 		}
-		if out.State == "released" {
-			out.Answers = latest.Answers
-		} else {
-			out.Answers = paperOf(latest.Answers)
-		}
+		out.Attempt = learnerResultAttempt(*latest, released)
+		out.Answers = learnerResultAnswers(latest.Answers, released)
 		return nil
 	})
 	if err == nil && out.Attempt.ID == uuid.Nil {
@@ -960,23 +1031,52 @@ func (s *Service) PublishGrades(ctx context.Context, actor authn.Actor, access W
 	var out []domain.GradePublication
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		if _, err := repos.Assessments().Get(ctx, access.TenantID, assessmentID); err != nil {
+		if _, err := repos.Assessments().GetForUpdate(ctx, access.TenantID, assessmentID); err != nil {
 			return err
 		}
-		for _, learnerID := range uniqueIDs(learnerIDs) {
+		orderedLearners := uniqueIDs(learnerIDs)
+		sort.Slice(orderedLearners, func(i, j int) bool {
+			return orderedLearners[i].String() < orderedLearners[j].String()
+		})
+		for _, learnerID := range orderedLearners {
 			attempt, err := repos.Attempts().Latest(ctx, access.TenantID, assessmentID, learnerID)
 			if err != nil {
-				return apperror.New(apperror.CodeValidation, "a selected learner has no attempt for this assessment")
+				if typed, ok := apperror.As(err); ok && typed.Code == apperror.CodeNotFound {
+					return apperror.New(apperror.CodeValidation, "a selected learner has no attempt for this assessment")
+				}
+				return err
+			}
+			attempt, err = repos.Attempts().GetForUpdate(ctx, access.TenantID, attempt.ID)
+			if err != nil {
+				return err
+			}
+			if attempt.AssessmentID != assessmentID || attempt.LearnerUserID != learnerID {
+				return apperror.New(apperror.CodeConflict, "attempt ownership changed while publishing")
 			}
 			if attempt.State != domain.AttemptGraded && attempt.State != domain.AttemptReleased {
 				return apperror.New(apperror.CodeConflict, "every selected learner must have a graded attempt")
+			}
+			if attempt.State == domain.AttemptReleased {
+				return apperror.New(apperror.CodeConflict,
+					"a publication already exists; republication requires reconciliation")
 			}
 			publication := domain.GradePublication{
 				ID: uuid.New(), TenantID: access.TenantID, AssessmentID: assessmentID,
 				LearnerUserID: learnerID, PublishedBy: &actor.UserID, Reason: strings.TrimSpace(reason),
 				PublishedAt: now,
 			}
-			if err := repos.Grades().CreatePublication(ctx, &publication); err != nil {
+			// A revised grade returns to graded (release cleared) while its
+			// publication marker remains; re-release refreshes that marker
+			// instead of inserting a duplicate. A first release creates it.
+			exists, err := repos.Grades().PublicationExists(ctx, access.TenantID, assessmentID, learnerID)
+			if err != nil {
+				return err
+			}
+			if exists {
+				if err := repos.Grades().UpdatePublication(ctx, &publication); err != nil {
+					return err
+				}
+			} else if err := repos.Grades().CreatePublication(ctx, &publication); err != nil {
 				return err
 			}
 			attempt.State = domain.AttemptReleased
@@ -990,7 +1090,10 @@ func (s *Service) PublishGrades(ctx context.Context, actor authn.Actor, access W
 		}
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // Gradebook builds the course gradebook from the learners who have attempts.
@@ -1013,12 +1116,6 @@ func (s *Service) Gradebook(ctx context.Context, actor authn.Actor, access Works
 		revisions, err := repos.Grades().ListRevisions(ctx, access.TenantID, 100)
 		if err != nil {
 			return err
-		}
-		revised := map[uuid.UUID]bool{}
-		for _, rev := range revisions {
-			if rev.AssessmentID != nil {
-				revised[rev.LearnerUserID] = true
-			}
 		}
 		for _, assessment := range assessments {
 			attempts, err := repos.Attempts().ListForAssessment(ctx, access.TenantID, assessment.ID)
@@ -1051,9 +1148,6 @@ func (s *Service) Gradebook(ctx context.Context, actor authn.Actor, access Works
 					cell.State = "withheld"
 				case domain.AttemptExpired:
 					cell.State = "submitted"
-				}
-				if cell.State == "published" && revised[attempt.LearnerUserID] {
-					cell.State = "revised"
 				}
 				row.Cells[assessment.ID] = cell
 			}
@@ -1088,9 +1182,52 @@ func (s *Service) displayEmail(ctx context.Context, tenantID, id uuid.UUID) stri
 // Assignment learner flow and grading
 // ---------------------------------------------------------------------------
 
+// learnerAssignment verifies the learner owns an active enrollment in the
+// assignment's course. The enrollment port opens its own transaction, so the
+// assignment is read first, the connection released, enrollment checked, then
+// the caller opens its own scope — the same shape as StartAttempt. Draft
+// assignments stay hidden from learners; a closed assignment may still be
+// read (so prior work and grades remain visible) but is never writable.
+func (s *Service) learnerAssignment(
+	ctx context.Context, actor authn.Actor, access WorkspaceAccess, assignmentID uuid.UUID,
+) (domain.Assignment, bool, error) {
+	var assignment *domain.Assignment
+	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
+		found, err := s.repos.For(exec).Assignments().Get(ctx, access.TenantID, assignmentID)
+		if err != nil {
+			return err
+		}
+		if found.Status != domain.AssignmentOpen && found.Status != domain.AssignmentClosed {
+			return apperror.New(apperror.CodeNotFound, "assignment not found")
+		}
+		assignment = found
+		return nil
+	})
+	if err != nil {
+		return domain.Assignment{}, false, err
+	}
+	if s.enrollment == nil {
+		return domain.Assignment{}, false,
+			apperror.New(apperror.CodeUnavailable, "enrollment verification is unavailable")
+	}
+	_, enrolled, err := s.enrollment.ActiveCourseOffering(
+		ctx, actor, access, actor.UserID, assignment.CourseID)
+	if err != nil {
+		return domain.Assignment{}, false, err
+	}
+	if !enrolled {
+		return domain.Assignment{}, false,
+			apperror.New(apperror.CodeDenied, "an active enrollment in this course is required")
+	}
+	return *assignment, assignment.Status == domain.AssignmentOpen, nil
+}
+
 // GetLearnerAssignment returns the learner's own submission for an assignment.
 func (s *Service) GetLearnerAssignment(ctx context.Context, actor authn.Actor, access WorkspaceAccess, assignmentID uuid.UUID) (LearnerAssignmentView, error) {
 	if err := s.ensureLearning(ctx, actor, access); err != nil {
+		return LearnerAssignmentView{}, err
+	}
+	if _, _, err := s.learnerAssignment(ctx, actor, access, assignmentID); err != nil {
 		return LearnerAssignmentView{}, err
 	}
 	var out LearnerAssignmentView
@@ -1122,16 +1259,24 @@ func (s *Service) SaveLearnerSubmission(ctx context.Context, actor authn.Actor, 
 	if err := s.ensureLearning(ctx, actor, access); err != nil {
 		return LearnerAssignmentView{}, err
 	}
+	_, open, err := s.learnerAssignment(ctx, actor, access, assignmentID)
+	if err != nil {
+		return LearnerAssignmentView{}, err
+	}
+	if !open {
+		return LearnerAssignmentView{},
+			apperror.New(apperror.CodeConflict, "this assignment is closed to submissions")
+	}
 	text = strings.TrimSpace(text)
 	var out LearnerAssignmentView
-	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
+	err = s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
 		assignment, err := repos.Assignments().Get(ctx, access.TenantID, assignmentID)
 		if err != nil {
 			return err
 		}
-		if assignment.Status == domain.AssignmentDraft {
-			return apperror.New(apperror.CodeConflict, "this assignment is not open")
+		if assignment.Status != domain.AssignmentOpen {
+			return apperror.New(apperror.CodeConflict, "this assignment is closed to submissions")
 		}
 		now := s.now()
 		state := domain.SubmissionDraft

@@ -8,6 +8,8 @@ API, PostgreSQL, learning and assessment. A real model vendor, human
 evaluation/safety review and provider cost remain G1 decisions. G0–G5 remain
 unapproved. Every endpoint is `x-provisional: true`.
 
+The run below is historical. See [T5.1 retention checkpoint](ai-retention-checkpoint.md) for the field-only update used by the current Go-backed settings screen.
+
 ## Scope verified
 
 - Tenant AI policy (`ai_policies`): enabled switch, model allowlist, default

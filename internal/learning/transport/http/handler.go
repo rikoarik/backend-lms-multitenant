@@ -719,7 +719,10 @@ func (h *Handler) SaveDraft(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body courseRequest
+	var body struct {
+		courseRequest
+		ExpectedDraftRevision *int `json:"expectedDraftRevision"`
+	}
 	if err := httpapi.DecodeJSON(w, r, &body); err != nil {
 		httpapi.WriteError(w, r, err)
 		return
@@ -729,6 +732,11 @@ func (h *Handler) SaveDraft(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, err)
 		return
 	}
+	if body.ExpectedDraftRevision != nil && *body.ExpectedDraftRevision < 1 {
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "expected draft revision must be positive"))
+		return
+	}
+	in.ExpectedDraftRevision = body.ExpectedDraftRevision
 	view, err := h.svc.SaveDraft(r.Context(), actor, access, id, in)
 	if err != nil {
 		httpapi.WriteError(w, r, err)

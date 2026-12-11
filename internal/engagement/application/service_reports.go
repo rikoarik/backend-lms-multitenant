@@ -120,13 +120,17 @@ func (s *Service) RequestExport(ctx context.Context, actor authn.Actor, access W
 	now := s.now()
 	var out ExportRequestResult
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
-		repos := s.repos.For(exec)
-		existing, err := repos.Reports().FindActiveExport(ctx, access.TenantID, definitionID, format)
+		repo := s.repos.For(exec).Reports()
+		if err := repo.LockExportRequest(ctx, access.TenantID, definitionID, format); err != nil {
+			return err
+		}
+		existing, err := repo.FindActiveExport(ctx, access.TenantID, definitionID, format)
 		if err != nil {
 			return err
 		}
 		if existing != nil {
 			out = ExportRequestResult{
+				JobID: existing.ID, DefinitionID: existing.DefinitionID, Format: existing.Format,
 				Created: false, Status: "recorded",
 				Message: "This export is already queued; no duplicate was created and the original timestamp is unchanged.",
 			}
@@ -138,10 +142,11 @@ func (s *Service) RequestExport(ctx context.Context, actor authn.Actor, access W
 			Format: format, State: "queued", RequestedAt: now,
 			RequestedByID: &actor.UserID,
 		}
-		if err := repos.Reports().InsertExport(ctx, job); err != nil {
+		if err := repo.InsertExport(ctx, job); err != nil {
 			return err
 		}
 		out = ExportRequestResult{
+			JobID: job.ID, DefinitionID: job.DefinitionID, Format: job.Format,
 			Created: true, Status: "queued",
 			Message: "Export queued. No worker is connected in this build, so no file was produced.",
 		}

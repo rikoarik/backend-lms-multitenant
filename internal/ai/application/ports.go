@@ -123,10 +123,11 @@ type Repos interface {
 	Feedback() FeedbackRepo
 }
 
-// PolicyRepo reads and upserts the tenant policy.
+// PolicyRepo reads and writes the tenant policy.
 type PolicyRepo interface {
 	Get(ctx context.Context, tenantID uuid.UUID) (*domain.Policy, error)
 	Upsert(ctx context.Context, p *domain.Policy) error
+	UpdateRetention(ctx context.Context, p domain.Policy) (domain.Policy, error)
 }
 
 // UsageSummary is the period aggregate used for quota and the usage screen.

@@ -4,6 +4,8 @@ Date: 2026-12-06
 Status: core verified; paid enrollment is an interface only until WP07 checkout.
 G0–G5 remain unapproved.
 
+See the [2026-12-09 free-course checkpoint](free-course-journey-checkpoint.md) for conditional draft writes and the verified owner-to-learner browser journey against Go and disposable PostgreSQL.
+
 ## Scope verified
 
 - Course authoring with mutable draft tables and immutable published versions

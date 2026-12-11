@@ -72,7 +72,7 @@ if [ "$STATUS" = "200" ] || [ "$STATUS" = "409" ]; then ok "ensure learning modu
 req PUT /platform/modules/ai "$TOKEN_ADMIN" '{"name":"AI","category":"ai","description":"AI authoring, tutor and review under tenant policy","status":"enabled","dependencies":["learning"]}'
 if [ "$STATUS" = "200" ] || [ "$STATUS" = "409" ]; then ok "ensure ai module ($STATUS)"; else bad "ensure ai module (expected 200/409, got $STATUS)"; fi
 
-EFFECTIVE="$(date -u -v+1d +%Y-%m-%dT%H:%M:%SZ)"
+EFFECTIVE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 # ai_messages = 3 so the cap is reachable inside this script.
 req POST /platform/plans "$TOKEN_ADMIN" "{\"planKey\":\"ai-plan-$SUF\",\"planName\":\"AI Plan\",\"currency\":\"IDR\",\"priceMonthMinor\":15000000,\"trialDays\":14,\"effectiveAt\":\"$EFFECTIVE\",\"modules\":[\"learning\",\"ai\"],\"limits\":[{\"key\":\"storage_gb\",\"label\":\"Storage\",\"value\":5,\"unit\":\"gb\"},{\"key\":\"ai_messages\",\"label\":\"AI messages\",\"value\":3,\"unit\":\"messages\"}]}"
 check_status "create draft plan" 201 "$STATUS"

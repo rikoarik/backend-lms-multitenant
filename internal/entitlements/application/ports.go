@@ -43,6 +43,7 @@ type AuditRepo interface {
 }
 
 type SubscriptionRepo interface {
+	LockAssignment(ctx context.Context, tenantID uuid.UUID) error
 	GetByTenant(ctx context.Context, tenantID uuid.UUID) (*entDomain.Subscription, error)
 	Upsert(ctx context.Context, s *entDomain.Subscription) error
 }

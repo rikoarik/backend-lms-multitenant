@@ -917,9 +917,24 @@ func learnerAttemptPayload(access assessmentApp.WorkspaceAccess, view assessment
 	if view.Attempt == nil {
 		payload["attempt"] = nil
 	} else {
-		payload["attempt"] = attemptOf(*view.Attempt, false)
+		payload["attempt"] = learnerResultAttemptOf(*view.Attempt)
 	}
 	return payload
+}
+
+func learnerResultAttemptOf(a assessmentApp.LearnerResultAttempt) attemptDTO {
+	out := attemptDTO{
+		ID: a.ID.String(), AssessmentID: a.AssessmentID.String(), LearnerUserID: a.LearnerUserID.String(),
+		AttemptNumber: a.AttemptNumber, State: string(a.State), StartedAt: timeString(a.StartedAt),
+		DeadlineAt: timePtr(a.DeadlineAt), SubmittedAt: timePtr(a.SubmittedAt),
+		AutosavedAt: timePtr(a.AutosavedAt), IncidentFlag: a.IncidentFlag,
+		ReleasedAt: timePtr(a.ReleasedAt), Answers: []answerDTO{},
+		ObjectiveScore: a.ObjectiveScore, ManualScore: a.ManualScore, TotalScore: a.TotalScore,
+	}
+	for _, answer := range a.Answers {
+		out.Answers = append(out.Answers, answerOf(answer, true))
+	}
+	return out
 }
 
 func (h *Handler) LearnerResult(w http.ResponseWriter, r *http.Request) {
@@ -942,13 +957,13 @@ func (h *Handler) LearnerResult(w http.ResponseWriter, r *http.Request) {
 	}
 	history := make([]attemptDTO, 0, len(view.History))
 	for _, attempt := range view.History {
-		history = append(history, attemptOf(attempt, attempt.ReleasedAt != nil))
+		history = append(history, learnerResultAttemptOf(attempt))
 	}
 	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{
 		"scope":      scopeOf(access),
 		"assessment": assessmentOf(assessmentApp.AssessmentView{Assessment: view.Assessment, CourseTitle: view.CourseTitle}),
 		"state":      view.State,
-		"attempt":    attemptOf(view.Attempt, view.State == "released"),
+		"attempt":    learnerResultAttemptOf(view.Attempt),
 		"answers":    answers,
 		"history":    history,
 	})

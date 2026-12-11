@@ -45,8 +45,9 @@ func (f *fakeTenantRepo) Create(context.Context, *tenancyDomain.Tenant) error { 
 func (f *fakeTenantRepo) Update(context.Context, *tenancyDomain.Tenant) error { return nil }
 
 type fakeMembershipRepo struct {
-	find func(ctx context.Context, tenantID, userID uuid.UUID) (*tenancyDomain.Membership, error)
-	list []tenancyDomain.Member
+	find      func(ctx context.Context, tenantID, userID uuid.UUID) (*tenancyDomain.Membership, error)
+	list      []tenancyDomain.Member
+	listCalls int
 }
 
 func (f *fakeMembershipRepo) FindByID(context.Context, uuid.UUID) (*tenancyDomain.Membership, error) {
@@ -58,11 +59,15 @@ func (f *fakeMembershipRepo) FindByTenantAndUser(ctx context.Context, tenantID, 
 	}
 	return nil, apperror.New(apperror.CodeNotFound, "membership not found")
 }
+func (f *fakeMembershipRepo) FindByTenantAndUserForUpdate(ctx context.Context, tenantID, userID uuid.UUID) (*tenancyDomain.Membership, error) {
+	return f.FindByTenantAndUser(ctx, tenantID, userID)
+}
 func (f *fakeMembershipRepo) Create(context.Context, *tenancyDomain.Membership) error { return nil }
 func (f *fakeMembershipRepo) ListByUser(context.Context, uuid.UUID) ([]tenancyDomain.Membership, error) {
 	return nil, nil
 }
 func (f *fakeMembershipRepo) ListByTenant(context.Context, uuid.UUID) ([]tenancyDomain.Member, error) {
+	f.listCalls++
 	return f.list, nil
 }
 
@@ -72,6 +77,7 @@ type fakeInvitationRepo struct {
 	listByEmail func(ctx context.Context, email string) ([]tenancyDomain.Invitation, error)
 	declined    []uuid.UUID
 	list        []tenancyDomain.Invitation
+	listCalls   int
 	created     []*tenancyDomain.Invitation
 }
 
@@ -88,6 +94,7 @@ func (f *fakeInvitationRepo) FindByID(ctx context.Context, id uuid.UUID) (*tenan
 	return nil, apperror.New(apperror.CodeNotFound, "invitation not found")
 }
 func (f *fakeInvitationRepo) ListByTenant(context.Context, uuid.UUID) ([]tenancyDomain.Invitation, error) {
+	f.listCalls++
 	return f.list, nil
 }
 func (f *fakeInvitationRepo) Create(_ context.Context, inv *tenancyDomain.Invitation) error {
@@ -116,12 +123,15 @@ func (fakeBranchRepo) ListByTenant(context.Context, uuid.UUID) ([]orgDomain.Bran
 }
 func (fakeBranchRepo) Create(context.Context, *orgDomain.Branch) error { return nil }
 
-type fakeOutbox struct{}
+type fakeOutbox struct{ invited *int }
 
 func (fakeOutbox) PublishTenantProvisioned(context.Context, uuid.UUID, string, string, string) error {
 	return nil
 }
-func (fakeOutbox) PublishMemberInvited(context.Context, uuid.UUID, uuid.UUID, string, string, string) error {
+func (f fakeOutbox) PublishMemberInvited(context.Context, uuid.UUID, uuid.UUID, string, string, string) error {
+	if f.invited != nil {
+		*f.invited++
+	}
 	return nil
 }
 func (fakeOutbox) PublishMemberJoined(context.Context, uuid.UUID, uuid.UUID, string, string) error {
@@ -151,6 +161,7 @@ type fakeRepos struct {
 	invitations *fakeInvitationRepo
 	onboarding  *fakeOnboardingRepo
 	whiteLabel  *fakeWhiteLabelRepo
+	invited     *int
 }
 
 func (f fakeRepos) Tenants() TenantRepo         { return f.tenants }
@@ -169,7 +180,7 @@ func (f fakeRepos) WhiteLabel() WhiteLabelRepo {
 	}
 	return &fakeWhiteLabelRepo{}
 }
-func (f fakeRepos) Outbox() OutboxPublisher { return fakeOutbox{} }
+func (f fakeRepos) Outbox() OutboxPublisher { return fakeOutbox{invited: f.invited} }
 
 type fakeFactory struct{ repos fakeRepos }
 
@@ -194,6 +205,25 @@ func newServiceWithWhiteLabel(
 
 func actor() authn.Actor {
 	return authn.Actor{UserID: uuid.New(), Email: "owner@example.com", DisplayName: "Owner"}
+}
+
+func TestProvisionRejectsIneligibleOwnerBeforeTransaction(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		actor authn.Actor
+	}{
+		{name: "unverified", actor: actor()},
+		{name: "missing email", actor: authn.Actor{UserID: uuid.New(), EmailVerified: true}},
+		{name: "missing identity", actor: authn.Actor{Email: "owner@example.com", EmailVerified: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, tx := newService(&fakeTenantRepo{}, &fakeMembershipRepo{}, &fakeInvitationRepo{})
+			_, err := svc.Provision(context.Background(), ProvisionInput{Actor: tc.actor})
+			if failure, ok := apperror.As(err); !ok || failure.Code != apperror.CodeDenied || tx.calls != 0 {
+				t.Fatalf("expected denial before opening a transaction, got err=%v and %d transactions", err, tx.calls)
+			}
+		})
+	}
 }
 
 // --- CheckSlug --------------------------------------------------------------
@@ -355,5 +385,73 @@ func TestAcceptByIDRequiresVerifiedEmail(t *testing.T) {
 	}
 	if tx.calls != 0 {
 		t.Fatalf("unverified ID acceptance ran %d transactions", tx.calls)
+	}
+}
+
+// --- ListMembers ------------------------------------------------------------
+
+func activeMembership(role string) *tenancyDomain.Membership {
+	return &tenancyDomain.Membership{Status: tenancyDomain.MembershipActive, Role: role}
+}
+
+func TestListMembersAppendsPendingInvitationsForManagers(t *testing.T) {
+	tenantID := uuid.New()
+	owner := authn.Actor{UserID: uuid.New(), Email: "owner@example.com", EmailVerified: true}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	acceptedAt := now.Add(-time.Hour)
+	invites := &fakeInvitationRepo{list: []tenancyDomain.Invitation{
+		{ID: uuid.New(), Email: "pending@example.com", Role: "learner", ExpiresAt: now.Add(24 * time.Hour), CreatedAt: now},
+		{ID: uuid.New(), Email: "expired@example.com", Role: "learner", ExpiresAt: now.Add(-time.Hour)},
+		{ID: uuid.New(), Email: "member@example.com", Role: "learner", ExpiresAt: now.Add(24 * time.Hour)},
+		{ID: uuid.New(), Email: "accepted@example.com", Role: "learner", ExpiresAt: now.Add(24 * time.Hour), AcceptedAt: &acceptedAt},
+	}}
+	memberships := &fakeMembershipRepo{
+		find: func(context.Context, uuid.UUID, uuid.UUID) (*tenancyDomain.Membership, error) {
+			return activeMembership(tenancyDomain.RoleOwner), nil
+		},
+		list: []tenancyDomain.Member{
+			{MembershipID: uuid.New(), Email: "member@example.com", DisplayName: "Member", Role: "instructor", Status: tenancyDomain.MembershipActive},
+		},
+	}
+	svc, _ := newService(&fakeTenantRepo{}, memberships, invites)
+
+	out, err := svc.ListMembers(context.Background(), owner, tenantID)
+	if err != nil {
+		t.Fatalf("ListMembers: %v", err)
+	}
+	if len(out) != 2 {
+		t.Fatalf("ListMembers returned %d rows, want 2 (member + one pending invitation)", len(out))
+	}
+	invited := out[1]
+	if invited.Status != tenancyDomain.MembershipInvited || invited.Email != "pending@example.com" || invited.Role != "learner" {
+		t.Fatalf("pending invitation mapped as %+v", invited)
+	}
+}
+
+func TestListMembersHidesPendingInvitationsFromNonManagers(t *testing.T) {
+	tenantID := uuid.New()
+	learner := authn.Actor{UserID: uuid.New(), Email: "learner@example.com", EmailVerified: true}
+	invites := &fakeInvitationRepo{list: []tenancyDomain.Invitation{
+		{ID: uuid.New(), Email: "pending@example.com", Role: "learner", ExpiresAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
+	}}
+	memberships := &fakeMembershipRepo{
+		find: func(context.Context, uuid.UUID, uuid.UUID) (*tenancyDomain.Membership, error) {
+			return activeMembership(tenancyDomain.RoleLearner), nil
+		},
+		list: []tenancyDomain.Member{
+			{MembershipID: uuid.New(), Email: "learner@example.com", DisplayName: "Learner", Role: "learner", Status: tenancyDomain.MembershipActive},
+		},
+	}
+	svc, _ := newService(&fakeTenantRepo{}, memberships, invites)
+
+	out, err := svc.ListMembers(context.Background(), learner, tenantID)
+	if err != nil {
+		t.Fatalf("ListMembers: %v", err)
+	}
+	if len(out) != 1 {
+		t.Fatalf("ListMembers returned %d rows, want only the member", len(out))
+	}
+	if invites.listCalls != 0 {
+		t.Fatalf("non-manager triggered %d invitation reads", invites.listCalls)
 	}
 }

@@ -78,14 +78,22 @@ func TestTokensAndHosts(t *testing.T) {
 }
 
 func TestUsagePercent(t *testing.T) {
-	if got := UsageFor(50, 100).Percent(); got != 50 {
+	limit := int64(100)
+	if got := UsageFor(50, &limit).Percent(); got != 50 {
 		t.Fatalf("percent=%d", got)
 	}
-	if got := UsageFor(150, 100).Percent(); got != 100 {
+	if got := UsageFor(150, &limit).Percent(); got != 100 {
 		t.Fatalf("clamp=%d", got)
 	}
-	u := UsageFor(10, 0)
-	if !u.Unlimited || u.Percent() != 0 {
-		t.Fatalf("unlimited: %+v", u)
+	if u := UsageFor(10, nil); !u.Unlimited || u.Percent() != 0 {
+		t.Fatalf("unpublished limit: %+v", u)
+	}
+	zero := int64(0)
+	if u := UsageFor(0, &zero); u.Unlimited || u.Percent() != 100 {
+		t.Fatalf("zero allowance: %+v", u)
+	}
+	large := int64(1 << 60)
+	if got := UsageFor(large/2, &large).Percent(); got != 50 {
+		t.Fatalf("large quota percent=%d", got)
 	}
 }

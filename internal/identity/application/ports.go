@@ -14,8 +14,11 @@ import (
 type UserRepo interface {
 	FindByID(ctx context.Context, id uuid.UUID) (*identityDomain.User, error)
 	FindByEmail(ctx context.Context, email string) (*identityDomain.User, error)
+	// LockByID and LockByEmail hold the user row lock until transaction end.
+	LockByID(ctx context.Context, id uuid.UUID) (*identityDomain.User, error)
+	LockByEmail(ctx context.Context, email string) (*identityDomain.User, error)
 	Create(ctx context.Context, u *identityDomain.User) error
-	Update(ctx context.Context, u *identityDomain.User) error
+	SetPassword(ctx context.Context, id uuid.UUID, hash string, at time.Time) error
 	// SetMFAEnabled flips the MFA requirement only. Profile updates must not
 	// silently change an authentication factor.
 	SetMFAEnabled(ctx context.Context, id uuid.UUID, enabled bool, at time.Time) error
@@ -52,7 +55,11 @@ type DeletionRequestRepo interface {
 type PasswordResetRepo interface {
 	Create(ctx context.Context, p *identityDomain.PasswordReset) error
 	FindByTokenHash(ctx context.Context, hash string) (*identityDomain.PasswordReset, error)
-	MarkUsed(ctx context.Context, id uuid.UUID, at time.Time) error
+	// LockByID holds the token row lock until the transaction ends.
+	LockByID(ctx context.Context, id uuid.UUID) (*identityDomain.PasswordReset, error)
+	// Claim marks an unexpired, unused token as used within the current transaction.
+	Claim(ctx context.Context, id uuid.UUID, at time.Time) (bool, error)
+	InvalidateOutstanding(ctx context.Context, userID uuid.UUID, at time.Time) error
 }
 
 // Repos is the unit-of-work scoped repository set.

@@ -1,0 +1,15 @@
+# WP10 / T6.2: First-time manual attendance
+
+`SC-03` records a first manual entry for a selected class and date. Go requires a tenant owner/admin, effective Learning entitlement, an open year, an active term, an in-term date, and an active learner placement and membership. The write ties those checks to the insert transaction. Existing rows are not updated; a duplicate returns `409`. No migration was added.
+
+The existing register reloads by class and date, keeps a typed date through background refetches, and disables recording until the displayed register matches that date. Go supplies the eligible roster; the browser removes learners already recorded. The shell and search share the same live navigation gate, based on the verified role and effective module keys from the Go workspace response. Demo preserves its local correction flow and roles. Navigation is not an authorization boundary.
+
+| Check | Result |
+| --- | --- |
+| Live Chromium, `workspace.spec.ts`, run `wp08-wp10-r14` | 4 passed across LV-04, live nonmember denial, SC-01/02 and SC-03, web `3029` (`.next-wp10-qa6`), Go `18095`, disposable PostgreSQL. SC-03 covered sign-in return, owner navigation and effective Learning, class/date changes, disabled save on the unsubmitted date, abort before persistence, keyboard retry, one stored late record, duplicate `409` without overwrite, period-close `409`, reload, and EN/ID at 390 px without overflow or uncaught errors. Direct Go calls covered learner read/write denial, wrong-class denial and live source `503`. |
+| PostgreSQL integration, `LMS_TEST_DATABASE_URL=… go test -p 1 -tags=integration -race -count=5 -v ./internal/school/infrastructure/postgres_test` from `backend/` | PASS against the local scratch database. Stored row ID and actor verified; duplicate preserved state and ID; exactly one concurrent first write committed. Cross-tenant, delegated role, missing roster and revoked membership were rejected. RLS was active as `dexotic_app`. |
+| Read-only PostgreSQL check on browser fixtures | The repeated `Register 7B` fixtures for the selected date contained four `late/manual` records across runs, all with a recording actor. Each browser run checked its own row ID and one-row count through Go. |
+| Explicit demo Chromium | PASS at 390 × 844 with reduced motion. Teacher SC-03 and LV-04 rejected a missing reason, then showed a local correction result on keyboard retry. No live write or provider evidence is inferred from this run. |
+| Static and builds | `go test ./...`, `go vet ./...`, `go build ./...`; `npm run verify` (530 tests), `npm run guard:integration`, live and explicit demo builds, and OpenAPI YAML/local reference checks passed. |
+
+`NOT_RUN`: delegated teacher/branch writes (no authoritative class grants), correction and reopen flows (no audited correction contract or approved policy), historical placement, civil-day/backdating policy, live-session-sourced attendance and report-card effects. This does not close J08, `TC-FR-18-P/N`, or any release gate.

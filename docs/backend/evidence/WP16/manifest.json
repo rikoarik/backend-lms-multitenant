@@ -4,7 +4,7 @@
   "db": "dexotic_lms_dev on /tmp socket, 140 tables, 21 MB",
   "environment": "macOS arm64, API :8099 (go run ./apps/api, PID 9699), worker (go run ./apps/worker, PID 13130), localhost",
   "generated_at": "2026-12-07T09:05:00+07:00",
-  "index_updated_at": "2026-12-07T12:00:00+07:00",
+  "index_updated_at": "2026-12-11T10:45:00+07:00",
   "run_id": "wp16-2026-12-07",
   "index_note": "The original run metadata above is preserved. Script hashes below were re-pinned to the working tree after the WP16 follow-up edits; the pre-edit commit hash for the regression script is kept in sha256_head. Run check-evidence.sh to detect drift.",
   "scripts": {
@@ -15,13 +15,13 @@
     },
     "nfr_nfr01_nfr07": {
       "path": "docs/backend/evidence/WP16/nfr-nfr01-nfr07.sh",
-      "sha256": "eeda69d7a36c6a8a79c955f9e7d20288b0d98a794271b167ebf5ba0f65263f9a",
-      "status": "27/27 PASS (original run); response file now mktemp-based"
+      "sha256": "35a944b53865d4b49ba6ebb68a4a48c8eb0f655d35d76865f57b6bf290df194b",
+      "status": "27/27 PASS rerun 2026-12-11; fixture now verifies provisioners and backs off on 429"
     },
     "nfr_nfr03": {
       "path": "docs/backend/evidence/WP16/nfr-nfr03.sh",
-      "sha256": "16a659649b20c53fe0d43803421ba80474bc3157ea72bb7dbea42e46873acc83",
-      "status": "8 endpoints x30 samples; response file now mktemp-based"
+      "sha256": "0e934be706dccc7a68488d53aad59f48378943e239bc8f306523968ee0e910b1",
+      "status": "PASS_WITH_LIMITS rerun 2026-12-11: 8 endpoints x30, max p95 0.012s localhost; pilot-load mix NOT_RUN"
     },
     "ops_runbook": {
       "path": "docs/backend/evidence/WP16/ops-runbook.md",
@@ -30,15 +30,15 @@
     },
     "ops01_pitr": {
       "path": "docs/backend/evidence/WP16/ops01-pitr.sh",
-      "sha256": "23c22f4bd0138b49e56a3426a5be7527407770cd63756a75b42ca52f7a8c864d",
+      "sha256": "8a7986f4d01cd6439a6e97513fdf37b0ea8e516a28c45eeb6f6a5eee7e99079e",
       "status": "local PITR rehearsal; NOT executed during this audit (no cluster created)"
     },
     "regression": {
       "path": "docs/backend/evidence/WP16/wp16-e2e.sh",
-      "sha256": "7c1fce5ce4a7b4fb43fcce53a58e147dfe3010e3e8da858b5f5aabbb01cb8a45",
+      "sha256": "b0a9ec3ea0868d7ffcc90281e52e45b5e611341c42e273deb9cc6564203941c2",
       "sha256_head": "f5ca5fe399adcedcb8366eabeba186f14b7d18ce0fa63ad15db0ce692b1caf92",
-      "raw_log": "/tmp/wp16_run4.log",
-      "status": "220/220 PASS on HEAD 0b7398b; the working-tree script differs, rerun required"
+      "raw_log": "/tmp/wp16-rerun5-20261211.log",
+      "status": "227/227 PASS rerun 2026-12-11 against dexotic_be00_live (API :18096); 7 pre-patch failures fixed in fixture (verified provisioners, plan effective-time, J07/J08 current contract, 429 backoff, learner2 verification)"
     },
     "http_load": {
       "path": "docs/backend/evidence/WP16/http-load.js",
@@ -63,5 +63,6 @@
     "No new API endpoints and no new dependencies; synthetic fixtures only (wp16- prefix).",
     "apps/api/main.go IS modified in the working tree (production platform policy) - the original run note claiming otherwise was stale.",
     "G2-G5, legal compliance (EXT-01-04), store/vendor approvals: NOT claimed."
-  ]
+  ],
+  "rerun_note": "2026-12-11 rerun on dexotic_be00_live via fresh api-wp16/worker-wp16 builds: wp16-e2e.sh 227 passed 0 failed (/tmp/wp16-rerun5-20261211.log); nfr-nfr03.sh EXIT 0, raw nfr/nfr03-latency-20261211T034442Z.csv (max p95 0.012s); nfr-nfr01-nfr07.sh 27/27 PASS. NFR-02/04/05/08-12 remain NOT_RUN with reasons in results.json. No gate claimed."
 }

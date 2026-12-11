@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -192,6 +193,14 @@ func (m memYears) Get(_ context.Context, tid, id uuid.UUID) (*schoolDomain.Acade
 	return y, nil
 }
 
+func (m memYears) GetForUpdate(ctx context.Context, tid, id uuid.UUID) (*schoolDomain.AcademicYear, error) {
+	return m.Get(ctx, tid, id)
+}
+
+func (m memYears) GetForShare(ctx context.Context, tid, id uuid.UUID) (*schoolDomain.AcademicYear, error) {
+	return m.Get(ctx, tid, id)
+}
+
 func (m memYears) Create(_ context.Context, y *schoolDomain.AcademicYear) error {
 	copied := *y
 	m.s.years[y.ID] = &copied
@@ -234,6 +243,10 @@ func (m memTerms) Get(_ context.Context, tid, id uuid.UUID) (*schoolDomain.Term,
 		return nil, notFound("term")
 	}
 	return t, nil
+}
+
+func (m memTerms) GetForAttendance(ctx context.Context, tid, id uuid.UUID) (*schoolDomain.Term, error) {
+	return m.Get(ctx, tid, id)
 }
 
 func (m memTerms) Create(_ context.Context, t *schoolDomain.Term) error {
@@ -302,6 +315,15 @@ func (m memRoster) List(_ context.Context, _ uuid.UUID, classID uuid.UUID) ([]sc
 		out = append(out, *member)
 	}
 	return out, nil
+}
+
+func (m memRoster) LockActiveLearner(_ context.Context, tid, classID, learnerID uuid.UUID) error {
+	class := m.s.classes[classID]
+	member := m.s.roster[rosterKey(classID, learnerID)]
+	if class == nil || class.TenantID != tid || member == nil || member.Role != "learner" || member.State != "active" {
+		return apperror.New(apperror.CodeDenied, "the learner is not active in this class")
+	}
+	return nil
 }
 
 func (m memRoster) ListLearnersByTerm(_ context.Context, tid, termID uuid.UUID) ([]schoolApp.LearnerPlacement, error) {
@@ -377,7 +399,12 @@ func (m memAttendance) List(_ context.Context, tid, classID uuid.UUID, from, to 
 	return out, nil
 }
 
-func (m memAttendance) Upsert(_ context.Context, _ uuid.UUID, a *schoolDomain.AttendanceRecord, _ uuid.UUID, _ time.Time) error {
+func (m memAttendance) Insert(_ context.Context, _ uuid.UUID, a *schoolDomain.AttendanceRecord, _ uuid.UUID, _ time.Time) error {
+	for _, existing := range m.s.attendance {
+		if existing.ClassID == a.ClassID && existing.LearnerUserID == a.LearnerUserID && existing.SessionDate.Equal(a.SessionDate) {
+			return errConflict("attendance already exists for this learner and date")
+		}
+	}
 	copied := *a
 	copied.LearnerName = m.s.name(a.LearnerUserID)
 	m.s.attendance[a.ID.String()] = &copied
@@ -478,11 +505,22 @@ type harness struct {
 	now   time.Time
 }
 
+type fakeAttendanceMembership struct{ store *memStore }
+
+func (m fakeAttendanceMembership) IsActiveMember(_ context.Context, _ db.Executor, _, userID uuid.UUID) (bool, error) {
+	_, active := m.store.users[userID]
+	return active, nil
+}
+
+func (m fakeAttendanceMembership) LockActiveMember(ctx context.Context, exec db.Executor, tenantID, userID uuid.UUID) (bool, error) {
+	return m.IsActiveMember(ctx, exec, tenantID, userID)
+}
+
 func newHarness(t *testing.T, live schoolApp.LiveSessionPort, invoices schoolApp.InvoicePort) *harness {
 	t.Helper()
 	store := newStore()
 	now := time.Date(2026, 8, 10, 9, 0, 0, 0, time.UTC)
-	svc := schoolApp.NewService(memFactory{store}, fakeTx{}, fixedClock{now: now}, fakeGate{on: true}, live, invoices)
+	svc := schoolApp.NewService(memFactory{store}, fakeTx{}, fixedClock{now: now}, fakeGate{on: true}, fakeAttendanceMembership{store}, live, invoices)
 	return &harness{store: store, svc: svc, h: NewHandler(svc, fakeAccessor{}), now: now}
 }
 
@@ -566,12 +604,169 @@ func TestCreateYearValidatesInput(t *testing.T) {
 	}
 }
 
+func TestAttendanceAcceptsOnlyCivilDates(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	year := h.seedYear(t)
+	term := h.seedTerm(t, year.ID)
+	term.State = schoolDomain.TermActive
+	class := h.seedClass(t, term.ID)
+	learner := h.seedUser("Budi")
+	h.store.roster[rosterKey(class.ID, learner)] = &schoolDomain.RosterMember{
+		UserID: learner, Role: "learner", State: "active",
+	}
+
+	getPath := "/tenants/acme/school/classes/" + class.ID.String() + "/attendance"
+	const postPath = "/tenants/acme/school/attendance"
+	body := map[string]any{"classId": class.ID.String(), "learnerUserId": learner.String(), "state": "present"}
+	for _, raw := range []string{
+		"", "2026-08-1", "2026-8-10", "2026-08-10 ", " 2026-08-10",
+		"2026-02-29", "2026-08-32", "2026-08-10T00:15:00+07:00", "0001-01-01",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			rec := h.do(t, http.MethodGet, getPath+"?date="+url.QueryEscape(raw), "admin", nil)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("GET date %q got %d: %s", raw, rec.Code, rec.Body)
+			}
+			body["sessionDate"] = raw
+			rec = h.do(t, http.MethodPost, postPath, "admin", body)
+			if rec.Code != http.StatusBadRequest || len(h.store.attendance) != 0 {
+				t.Fatalf("POST date %q got %d, rows=%d: %s", raw, rec.Code, len(h.store.attendance), rec.Body)
+			}
+		})
+	}
+
+	for _, query := range []string{"?date=%ZZ", "?date=2026-08-10&date=2026-08-11"} {
+		if rec := h.do(t, http.MethodGet, getPath+query, "admin", nil); rec.Code != http.StatusBadRequest {
+			t.Fatalf("GET query %q got %d: %s", query, rec.Code, rec.Body)
+		}
+	}
+	for _, tc := range []struct{ query, day string }{
+		{"", "2026-08-10"},
+		{"?date=2026-08-11", "2026-08-11"},
+		{"?date=2024-02-29", "2024-02-29"},
+	} {
+		rec := h.do(t, http.MethodGet, getPath+tc.query, "admin", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET query %q got %d: %s", tc.query, rec.Code, rec.Body)
+		}
+		if got := decode[attendanceResponse](t, rec).Date; got != tc.day {
+			t.Fatalf("GET query %q returned date %q, want %q", tc.query, got, tc.day)
+		}
+	}
+
+	body["sessionDate"] = "2026-08-11"
+	rec := h.do(t, http.MethodPost, postPath, "admin", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST civil date got %d: %s", rec.Code, rec.Body)
+	}
+	if got := decode[attendanceRecordDTO](t, rec).SessionDate; got != "2026-08-11" {
+		t.Fatalf("POST returned date %q, want 2026-08-11", got)
+	}
+}
+
+func TestManualAttendanceRejectsCorrectionReasonButReadsHistoricalReason(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	year := h.seedYear(t)
+	term := h.seedTerm(t, year.ID)
+	term.State = schoolDomain.TermActive
+	class := h.seedClass(t, term.ID)
+	learner := h.seedUser("Budi")
+	h.store.roster[rosterKey(class.ID, learner)] = &schoolDomain.RosterMember{
+		UserID: learner, Role: "learner", State: "active",
+	}
+
+	const postPath = "/tenants/acme/school/attendance"
+	body := map[string]any{
+		"classId": class.ID.String(), "learnerUserId": learner.String(),
+		"state": "present", "sessionDate": "2026-08-10",
+	}
+	const reason = "Arrival logged at reception"
+	for _, value := range []any{reason, "", nil} {
+		body["correctionReason"] = value
+		rec := h.do(t, http.MethodPost, postPath, "admin", body)
+		if rec.Code != http.StatusBadRequest || len(h.store.attendance) != 0 {
+			t.Fatalf("POST correctionReason=%v got %d, rows=%d: %s", value, rec.Code, len(h.store.attendance), rec.Body)
+		}
+	}
+	delete(body, "correctionReason")
+	rec := h.do(t, http.MethodPost, postPath, "admin", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST without correctionReason got %d: %s", rec.Code, rec.Body)
+	}
+	if got := decode[map[string]any](t, rec)["correctionReason"]; got != "" {
+		t.Fatalf("first entry correctionReason = %#v, want an empty string", got)
+	}
+
+	id := uuid.New()
+	h.store.attendance[id.String()] = &schoolDomain.AttendanceRecord{
+		ID: id, ClassID: class.ID, TermID: term.ID, LearnerUserID: learner,
+		SessionDate: time.Date(2026, 8, 9, 0, 0, 0, 0, time.UTC), State: schoolDomain.AttendanceLate,
+		Source: schoolDomain.SourceManual, CorrectionReason: reason,
+	}
+	getPath := "/tenants/acme/school/classes/" + class.ID.String() + "/attendance?date=2026-08-09"
+	rec = h.do(t, http.MethodGet, getPath, "admin", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET historical entry got %d: %s", rec.Code, rec.Body)
+	}
+	rows := decode[attendanceResponse](t, rec).Records
+	if len(rows) != 1 || rows[0].ID != id.String() || rows[0].CorrectionReason != reason {
+		t.Fatalf("GET historical records = %+v, want %s with its stored reason", rows, id)
+	}
+}
+
+func TestManualAttendanceRequiresActiveLearnerPlacementInSelectedClass(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	year := h.seedYear(t)
+	term := h.seedTerm(t, year.ID)
+	class := h.seedClass(t, term.ID)
+	otherClass := h.seedClass(t, term.ID)
+	term.State = schoolDomain.TermActive
+	learner := h.seedUser("Budi")
+	otherLearner := h.seedUser("Sari")
+	teacher := h.seedUser("Dewi")
+	h.store.roster[rosterKey(class.ID, learner)] = &schoolDomain.RosterMember{UserID: learner, Role: "learner", State: "active"}
+	h.store.roster[rosterKey(otherClass.ID, otherLearner)] = &schoolDomain.RosterMember{UserID: otherLearner, Role: "learner", State: "active"}
+	h.store.roster[rosterKey(class.ID, teacher)] = &schoolDomain.RosterMember{UserID: teacher, Role: "teacher", State: "active"}
+
+	const path = "/tenants/acme/school/attendance"
+	body := map[string]any{"classId": class.ID.String(), "sessionDate": "2026-08-10", "state": "present"}
+	for _, user := range []uuid.UUID{otherLearner, teacher} {
+		body["learnerUserId"] = user.String()
+		if rec := h.do(t, http.MethodPost, path, "admin", body); rec.Code != http.StatusForbidden {
+			t.Fatalf("attendance without active learner placement got %d: %s", rec.Code, rec.Body)
+		}
+	}
+	if len(h.store.attendance) != 0 {
+		t.Fatal("denied writes changed attendance")
+	}
+	body["learnerUserId"] = learner.String()
+	rec := h.do(t, http.MethodPost, path, "admin", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("record attendance got %d: %s", rec.Code, rec.Body)
+	}
+	saved := decode[attendanceRecordDTO](t, rec)
+	body["state"] = "late"
+	rec = h.do(t, http.MethodPost, path, "admin", body)
+	if rec.Code != http.StatusConflict || len(h.store.attendance) != 1 {
+		t.Fatalf("overwriting an existing record got %d: %s", rec.Code, rec.Body)
+	}
+	h.store.roster[rosterKey(class.ID, learner)].State = "transferred"
+	body["state"] = "absent"
+	if rec := h.do(t, http.MethodPost, path, "admin", body); rec.Code != http.StatusForbidden {
+		t.Fatalf("write after transfer got %d: %s", rec.Code, rec.Body)
+	}
+	if got := h.store.attendance[saved.ID]; got.State != "present" {
+		t.Fatalf("denied write changed stored state to %s", got.State)
+	}
+}
+
 func TestTermLifecycleAndClosedTermBlocksAttendance(t *testing.T) {
 	h := newHarness(t, nil, nil)
 	year := h.seedYear(t)
 	term := h.seedTerm(t, year.ID)
 	class := h.seedClass(t, term.ID)
 	learner := h.seedUser("Budi")
+	h.store.roster[rosterKey(class.ID, learner)] = &schoolDomain.RosterMember{UserID: learner, Role: "learner", State: "active"}
 
 	rec := h.do(t, http.MethodPost, "/tenants/acme/school/terms/"+term.ID.String()+"/transition", "admin", map[string]any{"to": "active"})
 	if rec.Code != http.StatusOK {
@@ -582,7 +777,7 @@ func TestTermLifecycleAndClosedTermBlocksAttendance(t *testing.T) {
 		"classId": class.ID.String(), "learnerUserId": learner.String(),
 		"sessionDate": "2026-08-10", "state": "present", "minutes": 90,
 	}
-	rec = h.do(t, http.MethodPost, "/tenants/acme/school/attendance", "instructor", body)
+	rec = h.do(t, http.MethodPost, "/tenants/acme/school/attendance", "admin", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("record attendance got %d: %s", rec.Code, rec.Body)
 	}
@@ -591,7 +786,7 @@ func TestTermLifecycleAndClosedTermBlocksAttendance(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("close term got %d: %s", rec.Code, rec.Body)
 	}
-	rec = h.do(t, http.MethodPost, "/tenants/acme/school/attendance", "instructor", body)
+	rec = h.do(t, http.MethodPost, "/tenants/acme/school/attendance", "admin", body)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("attendance in closed term got %d, want 409", rec.Code)
 	}
@@ -750,7 +945,7 @@ func TestLiveSourcedAttendanceFailsClosed(t *testing.T) {
 	term := h.seedTerm(t, year.ID)
 	class := h.seedClass(t, term.ID)
 	learner := h.seedUser("Citra")
-	rec := h.do(t, http.MethodPost, "/tenants/acme/school/attendance", "instructor", map[string]any{
+	rec := h.do(t, http.MethodPost, "/tenants/acme/school/attendance", "admin", map[string]any{
 		"classId": class.ID.String(), "learnerUserId": learner.String(),
 		"sessionDate": "2026-08-10", "state": "present", "source": "live",
 	})

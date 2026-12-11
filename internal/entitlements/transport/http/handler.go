@@ -295,8 +295,7 @@ func (h *Handler) ListPlans(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{"plans": items})
 }
 
-// PublicPlans serves the unauthenticated pricing page. It returns the latest
-// published version of every plan and nothing that is still a draft.
+// PublicPlans serves only the latest effective published version of each plan.
 func (h *Handler) PublicPlans(w http.ResponseWriter, r *http.Request) {
 	plans, err := h.svc.PublicPlans(r.Context())
 	if err != nil {

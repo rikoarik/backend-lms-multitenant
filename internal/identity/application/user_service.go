@@ -33,15 +33,25 @@ func equalizePasswordCost(raw string) {
 
 // UserService implements registration, authentication and session lifecycle.
 type UserService struct {
-	repos   RepoFactory
-	tx      Transactor
-	tenants TenantAccess
-	clock   Clock
+	repos         RepoFactory
+	tx            Transactor
+	tenants       TenantAccess
+	clock         Clock
+	resetDelivery ResetDelivery
 }
 
 func NewUserService(repos RepoFactory, tx Transactor, tenants TenantAccess, clock Clock) *UserService {
 	return &UserService{repos: repos, tx: tx, tenants: tenants, clock: clock}
 }
+
+// ResetDelivery participates in the same transaction as the reset token.
+type ResetDelivery interface {
+	QueueReset(ctx context.Context, exec db.Executor, reset *domain.PasswordReset, email, raw string, now time.Time) (bool, error)
+	AuditResetCompleted(ctx context.Context, exec db.Executor, userID uuid.UUID, now time.Time) error
+}
+
+// ConfigureResetDelivery must be called during composition, before serving requests.
+func (s *UserService) ConfigureResetDelivery(delivery ResetDelivery) { s.resetDelivery = delivery }
 
 type RegisterInput struct {
 	Email       string
@@ -62,7 +72,7 @@ func (s *UserService) Register(ctx context.Context, in RegisterInput) (*Register
 	if err := domain.ValidateDisplayName(in.DisplayName); err != nil {
 		return nil, err
 	}
-	if err := domain.ValidatePassword(in.Password); err != nil {
+	if err := domain.ValidateRegistrationPassword(in.Password); err != nil {
 		return nil, err
 	}
 	hash, err := domain.HashPassword(in.Password)
@@ -116,19 +126,24 @@ func (s *UserService) SignIn(ctx context.Context, in SignInInput) (*SignInOutput
 	if err := domain.ValidateEmail(email); err != nil {
 		return nil, err
 	}
-	now := s.clock.Now()
 	raw, hash, err := domain.NewSessionToken()
 	if err != nil {
 		return nil, apperror.New(apperror.CodeInternal, "failed to create session")
 	}
-	out := &SignInOutput{ExpiresAt: now.Add(SessionTTL)}
+	out := &SignInOutput{}
 
 	err = s.tx.Do(ctx, db.Scope{Platform: true}, func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		u, ferr := repos.Users().FindByEmail(ctx, email)
-		if ferr != nil || u == nil {
+		u, ferr := repos.Users().LockByEmail(ctx, email)
+		if ferr != nil {
+			if ae, ok := apperror.As(ferr); !ok || ae.Code != apperror.CodeNotFound {
+				return ferr
+			}
 			equalizePasswordCost(in.Password)
 			return apperror.New(apperror.CodeValidation, "invalid credentials")
+		}
+		if u == nil {
+			return apperror.New(apperror.CodeInternal, "user lookup returned no result")
 		}
 		if u.DeletedAt != nil {
 			equalizePasswordCost(in.Password)
@@ -142,6 +157,8 @@ func (s *UserService) SignIn(ctx context.Context, in SignInInput) (*SignInOutput
 		if u.MFAEnabled {
 			return apperror.New(apperror.CodeValidation, "invalid credentials")
 		}
+		now := s.clock.Now()
+		out.ExpiresAt = now.Add(SessionTTL)
 		session := &domain.Session{
 			ID:             uuid.New(),
 			UserID:         u.ID,
@@ -175,17 +192,34 @@ func (s *UserService) ResolveSession(ctx context.Context, rawToken string) (auth
 	err := s.tx.Do(ctx, db.Scope{Platform: true}, func(exec db.Executor) error {
 		repos := s.repos.For(exec)
 		session, serr := repos.Sessions().FindByTokenHash(ctx, hash)
-		if serr != nil || session == nil {
-			return apperror.New(apperror.CodeDenied, "invalid or expired session")
+		if serr != nil {
+			if ae, ok := apperror.As(serr); ok && ae.Code == apperror.CodeNotFound {
+				return apperror.New(apperror.CodeDenied, "invalid or expired session")
+			}
+			return serr
+		}
+		if session == nil {
+			return apperror.New(apperror.CodeInternal, "session lookup returned no result")
 		}
 		if !session.IsActive(now) {
 			return apperror.New(apperror.CodeDenied, "invalid or expired session")
 		}
 		u, uerr := repos.Users().FindByID(ctx, session.UserID)
-		if uerr != nil || u == nil || u.DeletedAt != nil || u.MFAEnabled {
+		if uerr != nil {
+			if ae, ok := apperror.As(uerr); ok && ae.Code == apperror.CodeNotFound {
+				return apperror.New(apperror.CodeDenied, "invalid or expired session")
+			}
+			return uerr
+		}
+		if u == nil {
+			return apperror.New(apperror.CodeInternal, "user lookup returned no result")
+		}
+		if u.DeletedAt != nil || u.MFAEnabled {
 			return apperror.New(apperror.CodeDenied, "invalid or expired session")
 		}
-		_ = repos.Sessions().Touch(ctx, session.ID, now)
+		if err := repos.Sessions().Touch(ctx, session.ID, now); err != nil {
+			return err
+		}
 		actor = authn.Actor{
 			UserID:        u.ID,
 			Email:         u.Email,
@@ -293,7 +327,6 @@ func (s *UserService) RequestPasswordReset(ctx context.Context, email string, ex
 		// Generic success: never reveal validation nuance for enumeration safety.
 		return &PasswordResetRequestOutput{}, nil
 	}
-	now := s.clock.Now()
 	raw, hash, err := domain.NewSessionToken()
 	if err != nil {
 		return nil, apperror.New(apperror.CodeInternal, "failed to create reset token")
@@ -301,9 +334,17 @@ func (s *UserService) RequestPasswordReset(ctx context.Context, email string, ex
 	out := &PasswordResetRequestOutput{}
 	err = s.tx.Do(ctx, db.Scope{Platform: true}, func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		u, ferr := repos.Users().FindByEmail(ctx, email)
-		if ferr != nil || u == nil || u.DeletedAt != nil {
-			// Generic success to avoid account enumeration.
+		u, ferr := repos.Users().LockByEmail(ctx, email)
+		if ferr != nil {
+			if ae, ok := apperror.As(ferr); ok && ae.Code == apperror.CodeNotFound {
+				return nil
+			}
+			return ferr
+		}
+		if u == nil {
+			return apperror.New(apperror.CodeInternal, "user lookup returned no result")
+		}
+		if u.DeletedAt != nil {
 			return nil
 		}
 		// MFA-enabled accounts have no approved recovery path yet (A13/G1).
@@ -312,6 +353,7 @@ func (s *UserService) RequestPasswordReset(ctx context.Context, email string, ex
 		if u.MFAEnabled {
 			return nil
 		}
+		now := s.clock.Now()
 		pr := &domain.PasswordReset{
 			ID:        uuid.New(),
 			UserID:    u.ID,
@@ -319,10 +361,21 @@ func (s *UserService) RequestPasswordReset(ctx context.Context, email string, ex
 			ExpiresAt: now.Add(PasswordResetTTL),
 			CreatedAt: now,
 		}
+		if s.resetDelivery != nil {
+			queued, qerr := s.resetDelivery.QueueReset(ctx, exec, pr, u.Email, raw, now)
+			if qerr != nil {
+				return qerr
+			}
+			if !queued {
+				return nil
+			}
+		} else if !exposeDevToken {
+			return apperror.New(apperror.CodeUnavailable, "password recovery delivery unavailable")
+		}
 		if cerr := repos.PasswordResets().Create(ctx, pr); cerr != nil {
 			return cerr
 		}
-		if exposeDevToken {
+		if exposeDevToken && s.resetDelivery == nil {
 			out.DevToken = raw
 		}
 		return nil
@@ -353,19 +406,46 @@ func (s *UserService) CompletePasswordReset(ctx context.Context, in CompletePass
 	if err != nil {
 		return err
 	}
-	now := s.clock.Now()
 	return s.tx.Do(ctx, db.Scope{Platform: true}, func(exec db.Executor) error {
 		repos := s.repos.For(exec)
 		pr, ferr := repos.PasswordResets().FindByTokenHash(ctx, hash)
-		if ferr != nil || pr == nil {
-			return apperror.New(apperror.CodeValidation, "invalid or expired reset token")
+		if ferr != nil {
+			if ae, ok := apperror.As(ferr); ok && ae.Code == apperror.CodeNotFound {
+				return apperror.New(apperror.CodeInvalidRecoveryToken, "invalid or expired reset token")
+			}
+			return ferr
 		}
+		if pr == nil {
+			return apperror.New(apperror.CodeInternal, "reset lookup returned no result")
+		}
+		// Security operations acquire the user row before reset or session writes.
+		u, uerr := repos.Users().LockByID(ctx, pr.UserID)
+		if uerr != nil {
+			if ae, ok := apperror.As(uerr); ok && ae.Code == apperror.CodeNotFound {
+				return apperror.New(apperror.CodeInvalidRecoveryToken, "invalid or expired reset token")
+			}
+			return uerr
+		}
+		if u == nil {
+			return apperror.New(apperror.CodeInternal, "user lookup returned no result")
+		}
+		if u.DeletedAt != nil {
+			return apperror.New(apperror.CodeInvalidRecoveryToken, "invalid or expired reset token")
+		}
+		// Lock in user-then-token order and sample time only after both waits.
+		pr, ferr = repos.PasswordResets().LockByID(ctx, pr.ID)
+		if ferr != nil {
+			if ae, ok := apperror.As(ferr); ok && ae.Code == apperror.CodeNotFound {
+				return apperror.New(apperror.CodeInvalidRecoveryToken, "invalid or expired reset token")
+			}
+			return ferr
+		}
+		if pr == nil || pr.UserID != u.ID || pr.TokenHash != hash {
+			return apperror.New(apperror.CodeInvalidRecoveryToken, "invalid or expired reset token")
+		}
+		now := s.clock.Now()
 		if !pr.IsUsable(now) {
-			return apperror.New(apperror.CodeValidation, "invalid or expired reset token")
-		}
-		u, uerr := repos.Users().FindByID(ctx, pr.UserID)
-		if uerr != nil || u == nil {
-			return apperror.New(apperror.CodeValidation, "invalid or expired reset token")
+			return apperror.New(apperror.CodeInvalidRecoveryToken, "invalid or expired reset token")
 		}
 		// Refuse before rotating the password or revoking sessions: a
 		// password-only reset must never become a way around the MFA gate, and
@@ -374,15 +454,26 @@ func (s *UserService) CompletePasswordReset(ctx context.Context, in CompletePass
 		if u.MFAEnabled {
 			return apperror.New(apperror.CodeDenied, "password reset is unavailable for MFA-enabled accounts")
 		}
-		u.PasswordHash = newHash
-		u.UpdatedAt = now
-		if uerr := repos.Users().Update(ctx, u); uerr != nil {
+		claimed, cerr := repos.PasswordResets().Claim(ctx, pr.ID, now)
+		if cerr != nil {
+			return cerr
+		}
+		if !claimed {
+			return apperror.New(apperror.CodeInvalidRecoveryToken, "invalid or expired reset token")
+		}
+		if err := repos.PasswordResets().InvalidateOutstanding(ctx, u.ID, now); err != nil {
+			return err
+		}
+		if uerr := repos.Users().SetPassword(ctx, u.ID, newHash, now); uerr != nil {
 			return uerr
 		}
-		if merr := repos.PasswordResets().MarkUsed(ctx, pr.ID, now); merr != nil {
-			return merr
+		if err := repos.Sessions().RevokeByUser(ctx, u.ID, now); err != nil {
+			return err
 		}
-		return repos.Sessions().RevokeByUser(ctx, u.ID, now)
+		if s.resetDelivery != nil {
+			return s.resetDelivery.AuditResetCompleted(ctx, exec, u.ID, now)
+		}
+		return nil
 	})
 }
 
@@ -398,6 +489,9 @@ func (s *UserService) SetMFAEnabled(ctx context.Context, actor authn.Actor, enab
 	now := s.clock.Now()
 	return s.tx.Do(ctx, db.Scope{Platform: true, ActorID: actor.UserID, ActorEmail: actor.Email}, func(exec db.Executor) error {
 		repos := s.repos.For(exec)
+		if _, err := repos.Users().LockByID(ctx, actor.UserID); err != nil {
+			return err
+		}
 		if err := repos.Users().SetMFAEnabled(ctx, actor.UserID, enabled, now); err != nil {
 			return err
 		}

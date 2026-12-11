@@ -38,6 +38,7 @@ type Transactor interface {
 type CourseRepo interface {
 	Create(ctx context.Context, c *domain.Course) error
 	Get(ctx context.Context, tenantID, id uuid.UUID) (*domain.Course, error)
+	GetForUpdate(ctx context.Context, tenantID, id uuid.UUID) (*domain.Course, error)
 	List(ctx context.Context, tenantID uuid.UUID, branchID *uuid.UUID) ([]domain.Course, error)
 	Update(ctx context.Context, c *domain.Course) error
 	UpdateMetadata(ctx context.Context, tenantID, courseID uuid.UUID, title, objective string, at time.Time) error
@@ -83,6 +84,12 @@ type ProgressRepo interface {
 	Upsert(ctx context.Context, p *domain.ProgressRecord) error
 	Get(ctx context.Context, tenantID, enrollmentID, lessonID uuid.UUID) (*domain.ProgressRecord, error)
 	ListForEnrollment(ctx context.Context, tenantID, enrollmentID uuid.UUID) ([]domain.ProgressRecord, error)
+}
+
+// PaidIdentityDirectory resolves a verified identity using the caller's scoped
+// transaction, without opening another transaction or assuming webhook identity.
+type PaidIdentityDirectory interface {
+	VerifiedEmail(ctx context.Context, exec db.Executor, tenantID, userID uuid.UUID) (string, error)
 }
 
 // UserRef is the minimal learner/author identity the learning module needs.

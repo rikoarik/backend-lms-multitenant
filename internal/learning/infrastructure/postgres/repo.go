@@ -90,13 +90,34 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 }
 
 func (r *CourseRepo) Get(ctx context.Context, tenantID, id uuid.UUID) (*learningDomain.Course, error) {
-	row := r.exec.QueryRow(ctx, courseSelect+` WHERE tenant_id = $1 AND id = $2`, tenantID, id)
-	c, err := scanCourse(row)
+	return r.get(ctx, tenantID, id, false)
+}
+
+func (r *CourseRepo) GetForUpdate(ctx context.Context, tenantID, id uuid.UUID) (*learningDomain.Course, error) {
+	return r.get(ctx, tenantID, id, true)
+}
+
+func (r *CourseRepo) get(ctx context.Context, tenantID, id uuid.UUID, lock bool) (*learningDomain.Course, error) {
+	query := courseSelect + ` WHERE tenant_id = $1 AND id = $2`
+	if lock {
+		query += ` FOR UPDATE`
+	}
+	c, err := scanCourse(r.exec.QueryRow(ctx, query, tenantID, id))
 	if err != nil {
 		return nil, db.MapError(err, "course not found")
 	}
 	if err := r.loadDraft(ctx, c); err != nil {
 		return nil, err
+	}
+	if c.CurrentVersionID != nil {
+		var number int
+		err := r.exec.QueryRow(ctx, `
+SELECT version FROM course_versions WHERE tenant_id = $1 AND id = $2`,
+			c.TenantID, *c.CurrentVersionID).Scan(&number)
+		if err != nil {
+			return nil, db.MapError(err, "course version not found")
+		}
+		c.CurrentVersion = number
 	}
 	return c, nil
 }
@@ -718,10 +739,11 @@ INSERT INTO lesson_progress (id, tenant_id, enrollment_id, lesson_id, state, sec
   bookmarked, last_viewed_at, completed_at, updated_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 ON CONFLICT (enrollment_id, lesson_id) DO UPDATE SET
-  state=EXCLUDED.state, seconds=GREATEST(lesson_progress.seconds, EXCLUDED.seconds),
-  bookmarked=EXCLUDED.bookmarked, last_viewed_at=EXCLUDED.last_viewed_at,
+  state=CASE WHEN lesson_progress.state = 'completed' THEN lesson_progress.state ELSE EXCLUDED.state END,
+  seconds=GREATEST(lesson_progress.seconds, EXCLUDED.seconds),
+  bookmarked=EXCLUDED.bookmarked, last_viewed_at=GREATEST(lesson_progress.last_viewed_at, EXCLUDED.last_viewed_at),
   completed_at=COALESCE(lesson_progress.completed_at, EXCLUDED.completed_at),
-  updated_at=EXCLUDED.updated_at`,
+  updated_at=GREATEST(lesson_progress.updated_at, EXCLUDED.updated_at)`,
 		p.ID, p.TenantID, p.EnrollmentID, p.LessonID, p.State, p.Seconds, p.Bookmarked,
 		p.LastViewedAt, p.CompletedAt, p.UpdatedAt)
 	return db.MapError(err, "progress not found")

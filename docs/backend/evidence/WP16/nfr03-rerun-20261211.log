@@ -1,0 +1,22 @@
+== fixture ==
+tenant=wp16-nfr-17969606824795 course=3c560e23-22b3-4c70-80c4-267a8a48ceed
+== sampling ==
+sampled healthz x30
+sampled auth-me x30
+sampled tenant-modules x30
+sampled learning-courses-list x30
+sampled learning-calendar x30
+sampled my-learning x30
+sampled create-course x30
+sampled report-catalog x30
+== summary (seconds) ==
+endpoint                        n      p50      p95      max
+auth-me                        30    0.001    0.001    0.001
+create-course                  30    0.005    0.008    0.024
+healthz                        30    0.000    0.001    0.001
+learning-calendar              30    0.002    0.003    0.010
+learning-courses-list          30    0.002    0.003    0.003
+my-learning                    30    0.002    0.003    0.004
+report-catalog                 30    0.005    0.012    0.016
+tenant-modules                 30    0.002    0.003    0.026
+raw: /Users/macbookm2/Documents/Proyek/Dexotic/dexotic-lms/docs/backend/evidence/WP16/nfr/nfr03-latency-20261211T034442Z.csv

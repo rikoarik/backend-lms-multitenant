@@ -207,13 +207,14 @@ func (h *Handler) Workspaces(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, err)
 		return
 	}
-	// The invitations field used to be hardcoded to []. It now carries the
-	// actor's real pending invitations so a client cannot read "none" when one
-	// exists. A failure here must not silently report an empty inbox.
-	pending, err := h.tenantSvc.ListInvitations(r.Context(), actor)
-	if err != nil {
-		httpapi.WriteError(w, r, err)
-		return
+	canCreate := tenancyApp.CanProvision(actor)
+	var pending []tenancyApp.PendingInvitation
+	if canCreate {
+		pending, err = h.tenantSvc.ListInvitations(r.Context(), actor)
+		if err != nil {
+			httpapi.WriteError(w, r, err)
+			return
+		}
 	}
 	items := make([]workspaceDTO, 0, len(workspaces))
 	for _, ws := range workspaces {
@@ -232,7 +233,7 @@ func (h *Handler) Workspaces(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{
 		"memberships": items,
 		"invitations": invitationItems,
-		"canCreate":   true,
+		"canCreate":   canCreate,
 	})
 }
 
@@ -631,8 +632,8 @@ type importRowResultDTO struct {
 }
 
 // ImportMembers records an invitation per row and reports each row separately.
-// Authorization (owner/admin/branch_admin) and the delegation ceiling are
-// resolved by the use case from the verified membership, never from the body.
+// Authorization and the delegation ceiling are resolved by the use case from
+// the verified membership, never from the body. Branch-scoped import is not supported.
 func (h *Handler) ImportMembers(w http.ResponseWriter, r *http.Request) {
 	actor, err := authn.RequireActor(r.Context())
 	if err != nil {

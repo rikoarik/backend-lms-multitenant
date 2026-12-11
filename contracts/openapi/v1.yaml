@@ -224,7 +224,7 @@ components:
           properties:
             code:
               type: string
-              enum: [validation, denied, not_found, conflict, unavailable, internal]
+              enum: [validation, invalid_recovery_token, denied, not_found, conflict, quota, suspended, timeout, offline, unavailable, internal]
             message: { type: string }
             correlationId: { type: string }
             retryable: { type: boolean }
@@ -236,6 +236,7 @@ components:
         email: { type: string, format: email }
         displayName: { type: string }
         emailVerified: { type: boolean }
+        platformAccess: { type: boolean, description: Server-reported ADR-004 operator allowlist result. Shell surface only; Go re-checks every platform route. }
     RegisterRequest:
       type: object
       additionalProperties: false
@@ -724,9 +725,34 @@ components:
       additionalProperties: false
       required: [token, password, confirm]
       properties:
-        token: { type: string }
-        password: { type: string, minLength: 10 }
-        confirm: { type: string, minLength: 10 }
+        token: { type: string, writeOnly: true }
+        password:
+          type: string
+          writeOnly: true
+          description: The server applies its password policy and the 72-byte bcrypt limit.
+        confirm: { type: string, writeOnly: true, description: Must match password. }
+    EmailVerificationRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+    EmailVerificationConfirmRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token: { type: string, writeOnly: true }
+    IdentityRequestAcknowledgement:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [sent_generic] }
+    IdentityConfirmationData:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [done] }
     StatusData:
       type: object
       required: [status]
@@ -1138,10 +1164,14 @@ components:
     MediaUploadRequest:
       type: object
       additionalProperties: false
-      required: [fileName, sizeMb, kind]
+      required: [fileName, kind]
+      oneOf:
+        - required: [sizeBytes]
+        - required: [sizeMb]
       properties:
         fileName: { type: string, maxLength: 200 }
-        sizeMb: { type: integer, minimum: 1 }
+        sizeBytes: { type: integer, format: int64, minimum: 1, description: Exact byte count for quota reservation. }
+        sizeMb: { type: integer, minimum: 1, deprecated: true, description: Legacy whole MiB reservation. }
         kind: { $ref: '#/components/schemas/MediaKind' }
         branchId: { type: string, format: uuid }
     MediaUploadData:
@@ -1149,7 +1179,7 @@ components:
       required: [assetId, uploadUrl, expiresAt, maxBytes]
       properties:
         assetId: { type: string, format: uuid }
-        uploadUrl: { type: string }
+        uploadUrl: { type: string, description: Root-relative Go API path for a single upload. Its token is the only credential. }
         expiresAt: { type: string, format: date-time }
         maxBytes: { type: integer, format: int64 }
     MediaPlaybackData:
@@ -2216,11 +2246,13 @@ components:
           type: array
           items: { $ref: '#/components/schemas/EngagementCalendarEvent' }
         announcement:
+          description: The latest draft, or null if none exists or the caller cannot author announcements.
           oneOf:
             - { $ref: '#/components/schemas/Announcement' }
             - { type: 'null' }
         audiences:
           type: array
+          description: Authoring audiences and membership counts; empty for callers without an announcement authoring grant.
           items: { $ref: '#/components/schemas/AnnouncementAudienceCount' }
         timezone: { type: string }
         from: { type: string, format: date-time }
@@ -2304,9 +2336,11 @@ components:
         reason: { type: string, maxLength: 500 }
     CertificateChangeData:
       type: object
-      required: [scope, status, message]
+      required: [scope, rowId, certificateId, status, message]
       properties:
         scope: { $ref: '#/components/schemas/LearningScope' }
+        rowId: { type: string, format: uuid, description: Enrollment ID on issuance or certificate ID on revocation. }
+        certificateId: { type: string, format: uuid, description: ID of the certificate written by this operation. }
         status: { type: string, enum: [issued, revoked] }
         message: { type: string }
     CertificateTemplateRequest:
@@ -2465,11 +2499,14 @@ components:
         format: { type: string, enum: [csv, xlsx] }
     ExportRequestData:
       type: object
-      required: [scope, created, status, message]
+      required: [scope, jobId, definitionId, format, created, status, message]
       properties:
         scope: { $ref: '#/components/schemas/LearningScope' }
+        jobId: { type: string, format: uuid }
+        definitionId: { type: string }
+        format: { type: string, enum: [csv, xlsx] }
         created: { type: boolean }
-        status: { type: string, enum: [queued] }
+        status: { type: string, enum: [queued, recorded], description: Queued for a newly created job or recorded when an active job was reused. }
         message: { type: string }
     CertificateVerification:
       type: object
@@ -2535,9 +2572,44 @@ components:
         hostUserId: { type: string, format: uuid, description: Defaults to the caller. }
     LiveConsentState:
       type: object
+      required: [participation, recording, canGrantParticipation, canRevokeParticipation]
       properties:
         participation: { type: boolean }
         recording: { type: boolean }
+        canGrantParticipation: { type: boolean, description: Whether the caller can grant participation consent now. The server rechecks on write. }
+        canRevokeParticipation: { type: boolean, description: Whether the caller can withdraw their own saved participation consent now. }
+    LiveSessionDetail:
+      type: object
+      description: Recording, participant, moderation and attendance details are visible only to tenant owners and admins. Other members receive null recording and empty arrays.
+      required: [scope, session, isHost, consent, recording, participants, moderation, attendance, serverTime]
+      properties:
+        scope: { $ref: '#/components/schemas/LiveScope' }
+        session: { $ref: '#/components/schemas/LiveSession' }
+        isHost: { type: boolean }
+        consent: { $ref: '#/components/schemas/LiveConsentState' }
+        recording:
+          oneOf:
+            - $ref: '#/components/schemas/LiveRecording'
+            - type: 'null'
+        participants:
+          type: array
+          items: { $ref: '#/components/schemas/LiveParticipant' }
+        moderation:
+          type: array
+          items: { $ref: '#/components/schemas/LiveModeration' }
+        attendance:
+          type: array
+          items: { $ref: '#/components/schemas/LiveAttendanceEvent' }
+        serverTime: { type: string, format: date-time }
+    LiveConsentReceipt:
+      type: object
+      required: [scope, kind, granted, noticeVersion, updatedAt]
+      properties:
+        scope: { $ref: '#/components/schemas/LiveScope' }
+        kind: { type: string, enum: [participation, recording] }
+        granted: { type: boolean }
+        noticeVersion: { type: string }
+        updatedAt: { type: string, format: date-time }
     LiveParticipant:
       type: object
       properties:
@@ -2564,6 +2636,31 @@ components:
         kind: { type: string, enum: [join, heartbeat, leave, reconnect] }
         userId: { type: string, format: uuid }
         occurredAt: { type: string, format: date-time }
+    LiveAttendanceSnapshot:
+      type: object
+      required: [scope, participants, events, minutes, joinedCount]
+      properties:
+        scope: { $ref: '#/components/schemas/LiveScope' }
+        participants:
+          type: array
+          items: { $ref: '#/components/schemas/LiveParticipant' }
+        events:
+          type: array
+          description: Recent recorded presence events, newest first.
+          items: { $ref: '#/components/schemas/LiveAttendanceEvent' }
+        minutes:
+          type: array
+          description: Distinct minute buckets with join, heartbeat or reconnect events, keyed by user. Not proof of engagement or continuous presence.
+          items:
+            type: object
+            required: [userId, minutes]
+            properties:
+              userId: { type: string, format: uuid }
+              minutes: { type: integer, minimum: 1 }
+        joinedCount:
+          type: integer
+          minimum: 0
+          description: Participants currently in the joined state, not cumulative attendance or roster size.
     LiveRecording:
       type: object
       properties:
@@ -2673,6 +2770,12 @@ components:
           items: { $ref: "#/components/schemas/CommerceCartItem" }
         subtotalMinor: { type: integer, minimum: 0 }
         currency: { type: string }
+        revision:
+          type: string
+          description: >
+            Opaque cart-and-price fingerprint. Empty when the cart cannot be
+            checked out. Pass the displayed value as checkout cartRevision; an
+            edit or catalog repricing between display and checkout is rejected.
     CommerceCartItemInput:
       type: object
       required: [productId, quantity]
@@ -2704,6 +2807,17 @@ components:
         status: { type: string, enum: [pending, succeeded, failed, partially_refunded, refunded] }
         amountMinor: { type: integer, minimum: 0 }
         currency: { type: string }
+    CommerceRefundQuote:
+      type: object
+      description: >
+        Current full-order refund amount for an eligible owner/admin order read.
+        This does not reserve the amount or guarantee provider availability.
+      required: [paymentId, amountMinor, currency, simulated]
+      properties:
+        paymentId: { type: string, format: uuid }
+        amountMinor: { type: integer, format: int64, minimum: 1 }
+        currency: { type: string, const: IDR }
+        simulated: { type: boolean, description: True when the stored payment used local-stub. }
     CommerceOrder:
       type: object
       required: [id, userId, status, currency, totalMinor, items, createdAt, updatedAt]
@@ -2723,6 +2837,7 @@ components:
           oneOf:
             - $ref: "#/components/schemas/CommercePayment"
             - type: "null"
+        refundQuote: { $ref: "#/components/schemas/CommerceRefundQuote" }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         paidAt: { type: [string, "null"], format: date-time }
@@ -2730,12 +2845,18 @@ components:
         canceledAt: { type: [string, "null"], format: date-time }
     CommerceCheckoutInput:
       type: object
-      required: [idempotencyKey]
+      required: [idempotencyKey, cartRevision]
       properties:
         idempotencyKey:
           type: string
           maxLength: 128
           description: Client-supplied once. A retry returns the same order, never a second charge.
+        cartRevision:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: >
+            The revision of the cart the buyer reviewed. A checkout for a stale
+            revision is rejected with a conflict instead of charging new prices.
         provider: { type: string, description: Optional provider hint; the server default applies. }
     CommerceCheckout:
       type: object
@@ -2757,6 +2878,10 @@ components:
           type: string
           format: uuid
           description: Present for a line refund; absent for a full-order refund.
+        expectedPaymentId:
+          type: string
+          format: uuid
+          description: Optional payment ID from the quote. A changed payment returns a conflict.
         amountMinor:
           type: integer
           minimum: 1
@@ -2774,17 +2899,26 @@ components:
         amountMinor: { type: integer, minimum: 1 }
         currency: { type: string }
         reason: { type: string }
-        providerRefundId: { type: string }
+        providerRefundId:
+          type: string
+          description: A nonempty provider reference is required for a confirmed refund.
         createdAt: { type: string, format: date-time }
         completedAt: { type: [string, "null"], format: date-time }
     CommerceRefundOutcome:
       type: object
-      required: [refund, orderStatus, remainingMinor]
+      required: [refund, orderStatus, remainingMinor, simulated]
       properties:
         scope: { $ref: "#/components/schemas/CommerceScope" }
-        refund: { $ref: "#/components/schemas/CommerceRefund" }
+        refund:
+          allOf:
+            - $ref: "#/components/schemas/CommerceRefund"
+            - required: [providerRefundId]
+              properties:
+                status: { const: succeeded }
+                providerRefundId: { minLength: 1 }
         orderStatus: { type: string, enum: [partially_refunded, refunded] }
         remainingMinor: { type: integer, minimum: 0 }
+        simulated: { type: boolean, description: Mode reported by the server's invoked refund adapter. }
     CommerceSettlement:
       type: object
       required: [id, orderId, kind, reference, amountMinor, currency, createdAt]
@@ -3199,6 +3333,8 @@ components:
           type: integer
     SchoolAttendanceRecord:
       type: object
+      required:
+      - correctionReason
       properties:
         id:
           type: string
@@ -3222,6 +3358,8 @@ components:
           type: integer
         correctionReason:
           type: string
+          readOnly: true
+          description: Stored reason on a historical record, or an empty string when no reason is recorded.
     SchoolReportSubject:
       type: object
       properties:
@@ -3388,6 +3526,15 @@ components:
           - teacher
     SchoolAttendanceInput:
       type: object
+      additionalProperties: false
+      description: >-
+        Insert-only first entry for one learner and one civil day. A second valid write
+        for the same tenant, class, learner and date returns `409` and never
+        overwrites the stored row. Supplying `correctionReason` returns `400`;
+        this operation does not accept corrections. Requires tenant owner or administrator
+        access, an effective Learning entitlement, an open academic year, an active term,
+        an in-term `sessionDate`, and an active learner placement in the exact
+        class. The learner must also hold an active workspace membership.
       required:
       - classId
       - learnerUserId
@@ -3402,6 +3549,8 @@ components:
           format: uuid
         sessionDate:
           type: string
+          format: date
+          description: The civil day being recorded (YYYY-MM-DD), not a timestamp.
         state:
           type: string
           enum:
@@ -3411,11 +3560,19 @@ components:
           - excused
         source:
           type: string
+          enum:
+          - manual
+          - live
+          default: manual
+          description: >-
+            Omitted values are recorded as `manual`. `live` is reserved for the
+            session adapter and currently returns `503` because no approved media
+            provider exists.
         minutes:
           type: integer
           minimum: 0
-        correctionReason:
-          type: string
+          maximum: 1440
+          description: Minutes attended on the recorded day. Defaults to 0.
     AcademicTransitionInput:
       type: object
       required:
@@ -3910,7 +4067,11 @@ components:
       properties:
         data:
           type: object
+          required: [class, date, records, roster, summary, canRecord]
           properties:
+            canRecord:
+              type: boolean
+              description: Manual first entry is available on this date in an open year and active term. An eligible learner is still required.
             class:
               $ref: '#/components/schemas/SchoolSchoolClass'
             date:
@@ -3922,6 +4083,7 @@ components:
                 $ref: '#/components/schemas/SchoolAttendanceRecord'
             roster:
               type: array
+              description: Active learners in this class and workspace eligible for manual entry on the selected date.
               items:
                 $ref: '#/components/schemas/SchoolRosterMember'
             summary:
@@ -4096,7 +4258,7 @@ components:
             programs:
               type: array
               items:
-                $ref: '#/components/schemas/CorporateProgram'
+                $ref: '#/components/schemas/HigherEdProgram'
             semesters:
               type: array
               items:
@@ -4116,9 +4278,10 @@ components:
         data:
           type: object
           properties:
-            program:
-              $ref: '#/components/schemas/CorporateProgram'
-            curriculums:
+            programId:
+              type: string
+              format: uuid
+            curriculum:
               type: array
               items:
                 $ref: '#/components/schemas/HigherEdCurriculumCourse'
@@ -6030,9 +6193,9 @@ paths:
     get:
       summary: Published plans for the public pricing page
       description: >
-        Unauthenticated. Returns the newest published version of every plan and
-        never a draft or superseded snapshot. Used by the marketing site root;
-        no tenant scope is involved.
+        Unauthenticated. Returns the highest effective published version of each
+        plan key as of server time. Drafts and scheduled versions are excluded;
+        a scheduled version does not hide an already effective version.
       operationId: listPublicPlans
       security: []
       responses:
@@ -6139,7 +6302,7 @@ paths:
             schema: { $ref: '#/components/schemas/PasswordResetRequest' }
       responses:
         '200':
-          description: generic success; never reveals whether the email exists
+          description: Generic acknowledgement in production; does not establish account eligibility, enqueueing, or delivery.
           content:
             application/json:
               schema:
@@ -6149,6 +6312,8 @@ paths:
                   data: { $ref: '#/components/schemas/PasswordResetRequestData' }
                   correlationId: { type: string }
         '400': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
 
   /auth/password-reset/complete:
     post:
@@ -6170,9 +6335,70 @@ paths:
                 type: object
                 required: [data, correlationId]
                 properties:
-                  data: { $ref: '#/components/schemas/StatusData' }
+                  data: { $ref: '#/components/schemas/IdentityConfirmationData' }
+                  correlationId: { type: string }
+        '400':
+          description: Invalid input (`validation`) or an invalid, expired or used code (`invalid_recovery_token`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '500': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
+  /auth/email-verification/request:
+    post:
+      summary: Request or resend email verification (generic response)
+      operationId: authRequestEmailVerification
+      x-provisional: true
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailVerificationRequest' }
+      responses:
+        '200':
+          description: Generic acknowledgement regardless of account eligibility, cooldown, or enqueue outcome; not proof of delivery.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/IdentityRequestAcknowledgement' }
                   correlationId: { type: string }
         '400': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+
+  /auth/email-verification/confirm:
+    post:
+      summary: Confirm email ownership using a single-use token
+      operationId: authConfirmEmailVerification
+      x-provisional: true
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailVerificationConfirmRequest' }
+      responses:
+        '200':
+          description: Email verified
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/IdentityConfirmationData' }
+                  correlationId: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '500': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
 
   /auth/sign-out:
     post:
@@ -6446,6 +6672,7 @@ paths:
   /tenants/provision:
     post:
       summary: Create a tenant, owner membership and first branch atomically
+      description: Requires an authenticated account with a verified email address.
       operationId: tenantsProvision
       x-provisional: true
       requestBody:
@@ -6908,7 +7135,12 @@ paths:
 
   /platform/tenants/{tenantId}/subscription:
     post:
-      summary: Assign a published plan version to a tenant
+      summary: Assign an effective published plan version to a tenant
+      description: >
+        Returns a conflict if the requested version has not yet taken effect.
+        For an existing subscription, changes the plan version without changing
+        its status, trial, billing period, or scheduled cancellation. Repeating
+        the current assignment does not write another change event.
       operationId: platformAssignSubscription
       x-provisional: true
       parameters:
@@ -7515,6 +7747,7 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
     put:
       summary: Replace the mutable working draft (published versions stay immutable)
+      description: When expectedDraftRevision is provided, a stale draft returns a conflict without changes.
       operationId: tenantsSaveLearningDraft
       x-provisional: true
       parameters:
@@ -7530,7 +7763,12 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/LearningCourseRequest' }
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/LearningCourseRequest'
+                - type: object
+                  properties:
+                    expectedDraftRevision: { type: integer, minimum: 1 }
       responses:
         '200':
           description: draft saved
@@ -7551,6 +7789,7 @@ paths:
   /tenants/{tenantSlug}/learning/courses/{courseId}/publish:
     post:
       summary: Freeze the draft into an immutable published version
+      description: Returns a conflict without publishing if the draft changes during validation.
       operationId: tenantsPublishLearningCourse
       x-provisional: true
       parameters:
@@ -7912,10 +8151,12 @@ paths:
                   correlationId: { type: string }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
 
   /tenants/{tenantSlug}/media/uploads:
     post:
       summary: Request a signed direct upload (owner/admin/instructor)
+      description: Reserves the declared byte allowance; the returned upload cannot exceed that allowance.
       operationId: tenantsCreateMediaUpload
       x-provisional: true
       parameters:
@@ -7943,6 +8184,7 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
 
   /tenants/{tenantSlug}/media/{assetId}/retry:
     post:
@@ -9708,7 +9950,17 @@ paths:
             schema: { $ref: '#/components/schemas/ExportRequest' }
       responses:
         '201':
-          description: queued
+          description: New export job queued; no file has been produced.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/ExportRequestData' }
+                  correlationId: { type: string }
+        '200':
+          description: Existing queued or running export job reused.
           content:
             application/json:
               schema:
@@ -9759,8 +10011,19 @@ paths:
         - $ref: "#/components/parameters/TenantSlug"
         - $ref: "#/components/parameters/LiveSessionId"
       responses:
-        "200": { description: Session detail; staff also see participants, moderation and attendance }
+        "200":
+          description: Session metadata and the caller's consent state and actions. Tenant owners and admins also see recording, participant, moderation and attendance details.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/LiveSessionDetail' }
+                  correlationId: { type: string }
+        "403": { description: Active workspace membership and the learning entitlement are required }
         "404": { description: Session not found in this tenant }
+        "503": { description: Entitlement resolution is unavailable }
   /tenants/{tenantSlug}/live/sessions/{sessionId}/join-token:
     post:
       operationId: issueLiveJoinToken
@@ -9778,6 +10041,11 @@ paths:
     post:
       operationId: recordLiveConsent
       summary: Record participation or recording consent
+      description: >-
+        Saving or withdrawing participation consent requires an eligible enrollment on an
+        offering-backed session that still accepts changes. Branch-scoped and standalone
+        sessions do not accept changes until branch grants and rosters can be verified.
+        Participation consent is not a join grant or recording permission.
       x-provisional: true
       parameters:
         - $ref: "#/components/parameters/TenantSlug"
@@ -9794,9 +10062,22 @@ paths:
                 granted: { type: boolean }
                 noticeVersion: { type: string }
       responses:
-        "200": { description: Consent stored }
-        "400": { description: Invalid kind }
-        "409": { description: Session canceled }
+        "200":
+          description: The caller's stored decision.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/LiveConsentReceipt' }
+                  correlationId: { type: string }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Error' }
+        "403": { $ref: '#/components/responses/Error' }
+        "404": { $ref: '#/components/responses/Error' }
+        "409": { $ref: '#/components/responses/Error' }
+        "503": { $ref: '#/components/responses/Error' }
   /tenants/{tenantSlug}/live/sessions/{sessionId}/start:
     post:
       operationId: startLiveSession
@@ -9864,14 +10145,26 @@ paths:
         "409": { description: Session not live, not joined, or full }
     get:
       operationId: getLiveAttendance
-      summary: Staff attendance snapshot
+      summary: Tenant administrator attendance snapshot
+      description: Requires an owner or admin membership and the learning entitlement. Scoped staff access is unavailable until branch and teaching assignments can be verified.
       x-provisional: true
       parameters:
         - $ref: "#/components/parameters/TenantSlug"
         - $ref: "#/components/parameters/LiveSessionId"
       responses:
-        "200": { description: Participants, events and active minutes }
-        "403": { description: Staff access required }
+        "200":
+          description: Recorded presence and up to 200 recent presence events for this session. This is not a roster or a correction ledger.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/LiveAttendanceSnapshot' }
+                  correlationId: { type: string }
+        "403": { description: Tenant owner or administrator access and the learning entitlement are required }
+        "404": { description: Session not found in this tenant }
+        "503": { description: Entitlement resolution is unavailable }
   /tenants/{tenantSlug}/live/sessions/{sessionId}/recordings:
     post:
       operationId: publishLiveRecording
@@ -9908,10 +10201,11 @@ paths:
         "403": { description: Participation consent missing }
         "404": { description: No recording }
         "409": { description: Session not closed or recording not ready }
+        "503": { description: Live recordings unavailable }
   /tenants/{tenantSlug}/live/sessions/{sessionId}/moderation:
     post:
       operationId: moderateLiveSession
-      summary: Append a moderation action (host, teacher or administrator)
+      summary: Append a moderation action (tenant owner or administrator)
       x-provisional: true
       parameters:
         - $ref: "#/components/parameters/TenantSlug"
@@ -10141,8 +10435,24 @@ paths:
           required: false
           schema: { type: integer, minimum: 1, maximum: 100 }
       responses:
-        "200": { description: Orders with items and payment }
-        "403": { description: Another buyer's orders require finance/admin/owner }
+        "200":
+          description: Orders with items and payment, plus eligible owner/admin refund quotes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data:
+                    type: object
+                    required: [scope, orders]
+                    properties:
+                      scope: { $ref: "#/components/schemas/CommerceScope" }
+                      orders:
+                        type: array
+                        items: { $ref: "#/components/schemas/CommerceOrder" }
+                  correlationId: { type: string }
+        "403": { description: Another buyer's orders require a staff order-view grant }
   /tenants/{tenantSlug}/commerce/orders/{orderId}:
     get:
       operationId: getCommerceOrder
@@ -10152,7 +10462,21 @@ paths:
         - $ref: "#/components/parameters/TenantSlug"
         - $ref: "#/components/parameters/OrderId"
       responses:
-        "200": { description: Order detail }
+        "200":
+          description: Order detail with a refund quote for eligible owner/admin reads
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data:
+                    type: object
+                    required: [scope, order]
+                    properties:
+                      scope: { $ref: "#/components/schemas/CommerceScope" }
+                      order: { $ref: "#/components/schemas/CommerceOrder" }
+                  correlationId: { type: string }
         "404": { description: Order not found or not visible }
   /tenants/{tenantSlug}/commerce/orders/{orderId}/refunds:
     post:
@@ -10161,8 +10485,8 @@ paths:
       description: >
         Owner/admin only. The amount is computed server-side from stored order
         rows: a line refund equals the line amount, a full refund uses the
-        remaining paid amount. Over-refunds and client-supplied amounts that do
-        not match are rejected. A successful refund revokes paid learning access
+        remaining paid amount. Over-refunds and mismatched payment IDs or
+        amounts are rejected. A successful refund revokes paid learning access
         for the affected offerings and appends a negative settlement entry.
       x-provisional: true
       parameters:
@@ -10174,12 +10498,21 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/CommerceRefundInput" }
       responses:
-        "201": { description: Refund recorded, order state and remaining amount }
-        "400": { description: Missing reason }
+        "201":
+          description: Confirmed refund with order state, remaining amount and adapter mode
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: "#/components/schemas/CommerceRefundOutcome" }
+                  correlationId: { type: string }
+        "400": { description: Invalid input, including a missing reason or invalid payment ID }
         "403": { description: Not owner/admin }
         "404": { description: Order or line not found }
-        "409": { description: Not refundable, already refunded, over-refund or amount mismatch }
-        "503": { description: Payment provider or enrollment grantor not configured }
+        "409": { description: Not refundable, already refunded, over-refund, or payment or amount mismatch }
+        "503": { description: Refund adapter or grantor unavailable, or incomplete provider confirmation }
   /tenants/{tenantSlug}/commerce/settlements:
     get:
       operationId: listCommerceSettlements
@@ -10231,6 +10564,36 @@ paths:
       responses:
         '200':
           description: Updated policy.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIPolicyEnvelope'
+        '400':
+          $ref: '#/components/responses/Validation'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+    patch:
+      tags: [AI]
+      operationId: updateAIRetention
+      summary: Update only the tenant AI retention setting (admin only)
+      description: Preserves all other policy fields. If the policy is unset, creates it with AI disabled. Does not delete data or enable a provider.
+      x-provisional: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [retentionDays]
+              properties:
+                retentionDays: { type: integer, minimum: 1, maximum: 3650 }
+      responses:
+        '200':
+          description: Saved tenant policy.
           content:
             application/json:
               schema:
@@ -10598,6 +10961,7 @@ paths:
     - name: date
       in: query
       required: false
+      description: One civil day in YYYY-MM-DD format. Omit to use the current UTC day.
       schema:
         type: string
         format: date
@@ -10606,6 +10970,9 @@ paths:
       - School
       operationId: getClassAttendance
       summary: Read one day's attendance with a server-computed summary
+      description: >-
+        Requires tenant owner or administrator access and effective Learning entitlement.
+        The roster contains active learner placements with active workspace membership only when first entry is available.
       x-provisional: true
       responses:
         '200':
@@ -10614,10 +10981,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SchoolAttendanceEnvelope'
+        '400':
+          $ref: '#/components/responses/Validation'
         '403':
           $ref: '#/components/responses/Denied'
         '404':
           $ref: '#/components/responses/NotFound'
+        '503':
+          description: Entitlement resolution is unavailable.
   /tenants/{tenantSlug}/school/attendance:
     parameters:
     - $ref: '#/components/parameters/TenantSlug'
@@ -10625,7 +10996,8 @@ paths:
       tags:
       - School
       operationId: recordAttendance
-      summary: Record or correct attendance (teacher/admin)
+      summary: Record first-time manual attendance
+      description: Requires a tenant owner or administrator, the Learning entitlement, and an active learner placement in this class. The submitted date must fall inside an active term of an open academic year. Existing entries are not overwritten. Live sources are unavailable.
       x-provisional: true
       requestBody:
         required: true
@@ -10635,7 +11007,7 @@ paths:
               $ref: '#/components/schemas/SchoolAttendanceInput'
       responses:
         '200':
-          description: Stored record.
+          description: The stored first entry. Its `correctionReason` is an empty string.
           content:
             application/json:
               schema:
@@ -10644,8 +11016,12 @@ paths:
           $ref: '#/components/responses/Validation'
         '403':
           $ref: '#/components/responses/Denied'
+        '404':
+          $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          description: The period is not open for recording or the learner already has an entry for that class and date.
+        '503':
+          description: Live-source recording, entitlement resolution or membership checks are unavailable.
   /tenants/{tenantSlug}/school/terms/{termId}/report-cards:
     parameters:
     - $ref: '#/components/parameters/TenantSlug'
@@ -10943,10 +11319,37 @@ paths:
       - HigherEducation
       operationId: getHigherEdAcademic
       summary: Read programs and semesters
+      description: >
+        Shared academic metadata read for owner, admin, branch admin or
+        instructor. Learners and outside memberships receive 403.
       x-provisional: true
       responses:
         '200':
           description: Scoped academic workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HigherEdHigherEdAcademicEnvelope'
+        '403':
+          $ref: '#/components/responses/Denied'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /tenants/{tenantSlug}/higher-education/academic/setup:
+    parameters:
+    - $ref: '#/components/parameters/TenantSlug'
+    get:
+      tags:
+      - HigherEducation
+      operationId: getHigherEdAcademicSetup
+      summary: Read tenant-wide academic setup for HE-01
+      description: >
+        Requires an active owner or admin membership in a higher-education
+        workspace with the learning module enabled. Instructor, branch admin
+        and learner memberships receive 403 even when there are no programs.
+      x-provisional: true
+      responses:
+        '200':
+          description: Programs and semesters in the authorized tenant.
           content:
             application/json:
               schema:
@@ -10990,6 +11393,10 @@ paths:
       - HigherEducation
       operationId: getCurriculum
       summary: Read a program's curriculum
+      description: >
+        HE-01 curriculum read for owners and admins only. Branch admins,
+        instructors and learners receive 403. The program must belong to the
+        authorized tenant. KRS/KHS grants are unchanged.
       x-provisional: true
       responses:
         '200':
@@ -11088,17 +11495,29 @@ paths:
       tags:
       - HigherEducation
       operationId: listOfferings
-      summary: List semester course offerings
+      summary: List semester course offerings for tenant administrators
+      description: |
+        Requires verified tenant owner or admin membership in a higher-education
+        workspace and effective Learning entitlement. Branch admins and instructors
+        are not granted this administrative list because it has no delegated
+        resource scope. The response includes section metadata and capacity,
+        not learner rosters, enrollment or waitlist counts, or lecturer names.
       x-provisional: true
       responses:
         '200':
-          description: Offerings for the semester.
+          description: Offerings for the requested semester. An existing semester with no offerings returns an empty list.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HigherEdOfferingsEnvelope'
+        '400':
+          $ref: '#/components/responses/Validation'
         '403':
           $ref: '#/components/responses/Denied'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
     post:
       tags:
       - HigherEducation

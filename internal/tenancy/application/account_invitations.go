@@ -28,6 +28,9 @@ func (s *TenantService) ListInvitations(ctx context.Context, actor authn.Actor) 
 	if actor.UserID == uuid.Nil {
 		return nil, apperror.New(apperror.CodeDenied, "authentication required")
 	}
+	if !actor.EmailVerified || strings.TrimSpace(actor.Email) == "" {
+		return nil, apperror.New(apperror.CodeDenied, "verified email required")
+	}
 	now := s.clock.Now()
 	out := make([]PendingInvitation, 0, 4)
 	err := s.tx.Do(ctx, db.Scope{ActorID: actor.UserID, ActorEmail: actor.Email}, func(exec db.Executor) error {
@@ -67,6 +70,9 @@ func (s *TenantService) ListInvitations(ctx context.Context, actor authn.Actor) 
 func (s *TenantService) DeclineInvitation(ctx context.Context, actor authn.Actor, invitationID uuid.UUID) (*tenancyDomain.Invitation, error) {
 	if actor.UserID == uuid.Nil {
 		return nil, apperror.New(apperror.CodeDenied, "authentication required")
+	}
+	if !actor.EmailVerified || strings.TrimSpace(actor.Email) == "" {
+		return nil, apperror.New(apperror.CodeDenied, "verified email required")
 	}
 	if invitationID == uuid.Nil {
 		return nil, apperror.New(apperror.CodeValidation, "invitation id required")

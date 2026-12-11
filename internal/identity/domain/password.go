@@ -5,6 +5,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+const bcryptPasswordMaxBytes = 72
+
 // HashPassword hashes a verified raw password.
 func HashPassword(raw string) (string, error) {
 	if err := ValidatePassword(raw); err != nil {

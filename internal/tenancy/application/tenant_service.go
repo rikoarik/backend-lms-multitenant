@@ -72,12 +72,15 @@ type ProvisionOutput struct {
 	Membership *tenancyDomain.Membership
 }
 
+func CanProvision(actor authn.Actor) bool {
+	return actor.UserID != uuid.Nil && actor.EmailVerified && strings.TrimSpace(actor.Email) != ""
+}
+
 // Provision creates a tenant, its owner membership and the first branch in a
-// single transaction. It requires an authenticated actor; the owner is always
-// the actor (OwnerEmail, when supplied, must match).
+// single transaction. The owner must be the authenticated, verified actor.
 func (s *TenantService) Provision(ctx context.Context, in ProvisionInput) (*ProvisionOutput, error) {
-	if in.Actor.UserID == uuid.Nil {
-		return nil, apperror.New(apperror.CodeDenied, "authentication required")
+	if !CanProvision(in.Actor) {
+		return nil, apperror.New(apperror.CodeDenied, "verified email required to create a workspace")
 	}
 	if in.OwnerEmail != "" && !strings.EqualFold(strings.TrimSpace(in.OwnerEmail), in.Actor.Email) {
 		return nil, apperror.New(apperror.CodeValidation, "owner email must match the signed-in account")
@@ -421,18 +424,50 @@ func (s *TenantService) AcceptInvitation(ctx context.Context, in AcceptInput) (*
 	return &AcceptOutput{Tenant: tenant, Membership: mem}, nil
 }
 
-// ListMembers returns the tenant roster. Any active member may read it.
+// ListMembers returns the tenant roster. Any active member may read it. Pending
+// invitations are appended as `invited` rows for managers only: an invitee is
+// not a member yet, and their address is not shown to every member.
 func (s *TenantService) ListMembers(ctx context.Context, actor authn.Actor, tenantID uuid.UUID) ([]tenancyDomain.Member, error) {
 	if err := s.ActorCanAccessTenant(ctx, actor.UserID, tenantID); err != nil {
 		return nil, err
 	}
 	var out []tenancyDomain.Member
 	err := s.tx.Do(ctx, db.Scope{TenantID: tenantID, ActorID: actor.UserID, ActorEmail: actor.Email}, func(exec db.Executor) error {
-		members, merr := s.repos.For(exec).Memberships().ListByTenant(ctx, tenantID)
+		repos := s.repos.For(exec)
+		members, merr := repos.Memberships().ListByTenant(ctx, tenantID)
 		if merr != nil {
 			return merr
 		}
 		out = members
+		reader, rerr := repos.Memberships().FindByTenantAndUser(ctx, tenantID, actor.UserID)
+		if rerr != nil {
+			return rerr
+		}
+		if !reader.CanManage() {
+			return nil
+		}
+		invites, ierr := repos.Invitations().ListByTenant(ctx, tenantID)
+		if ierr != nil {
+			return ierr
+		}
+		memberEmails := make(map[string]bool, len(members))
+		for _, member := range members {
+			memberEmails[strings.ToLower(member.Email)] = true
+		}
+		now := s.clock.Now()
+		for _, inv := range invites {
+			if !inv.IsPending(now) || memberEmails[strings.ToLower(inv.Email)] {
+				continue
+			}
+			out = append(out, tenancyDomain.Member{
+				MembershipID: inv.ID,
+				Email:        inv.Email,
+				DisplayName:  inv.Email,
+				Role:         inv.Role,
+				Status:       tenancyDomain.MembershipInvited,
+				CreatedAt:    inv.CreatedAt,
+			})
+		}
 		return nil
 	})
 	if err != nil {

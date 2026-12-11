@@ -125,6 +125,24 @@ func TestBuildKHSDoesNotFabricateMissingScores(t *testing.T) {
 	}
 }
 
+func TestAcademicSetupRequiresTenantWideGrant(t *testing.T) {
+	for _, tc := range []struct {
+		role string
+		want bool
+	}{
+		{RoleOwner, true},
+		{RoleAdmin, true},
+		{RoleBranchAdmin, false},
+		{RoleInstructor, false},
+		{RoleLearner, false},
+		{"", false},
+	} {
+		if got := CanReadAcademicSetup(tc.role); got != tc.want {
+			t.Errorf("CanReadAcademicSetup(%q) = %t, want %t", tc.role, got, tc.want)
+		}
+	}
+}
+
 func TestRoleAndLifecycleGates(t *testing.T) {
 	if !CanManageHE(RoleAdmin) || CanManageHE(RoleLearner) {
 		t.Fatal("only administrators manage academic structure")

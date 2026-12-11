@@ -893,14 +893,40 @@ FROM assignment_submissions WHERE tenant_id=$1 AND assignment_id=$2`,
 type GradeRepo struct{ exec db.Executor }
 
 func (r *GradeRepo) CreatePublication(ctx context.Context, p *assessmentDomain.GradePublication) error {
-	_, err := r.exec.Exec(ctx, `
+	tag, err := r.exec.Exec(ctx, `
 INSERT INTO grade_publications (id, tenant_id, assessment_id, learner_user_id, published_by,
   reason, published_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7)
 ON CONFLICT (assessment_id, learner_user_id) DO NOTHING`,
 		p.ID, p.TenantID, p.AssessmentID, p.LearnerUserID, nullUUID(p.PublishedBy),
 		p.Reason, p.PublishedAt)
-	return db.MapError(err, "grade publication not found")
+	if err != nil {
+		return db.MapError(err, "grade publication not found")
+	}
+	if tag.RowsAffected() != 1 {
+		return apperror.New(apperror.CodeConflict, "a publication already exists; republication requires reconciliation")
+	}
+	return nil
+}
+
+// UpdatePublication refreshes the single publication marker when a revised,
+// previously released grade is released again. The row identity is stable;
+// the revision history remains in grade_revisions.
+func (r *GradeRepo) UpdatePublication(ctx context.Context, p *assessmentDomain.GradePublication) error {
+	tag, err := r.exec.Exec(ctx, `
+UPDATE grade_publications
+SET published_by = $4, reason = $5, published_at = $6
+WHERE tenant_id = $1 AND assessment_id = $2 AND learner_user_id = $3`,
+		p.TenantID, p.AssessmentID, p.LearnerUserID, nullUUID(p.PublishedBy),
+		p.Reason, p.PublishedAt)
+	if err != nil {
+		return db.MapError(err, "grade publication not found")
+	}
+	if tag.RowsAffected() != 1 {
+		return apperror.New(apperror.CodeConflict,
+			"a publication already exists; republication requires reconciliation")
+	}
+	return nil
 }
 
 func (r *GradeRepo) PublicationExists(ctx context.Context, tenantID, assessmentID, learnerID uuid.UUID) (bool, error) {

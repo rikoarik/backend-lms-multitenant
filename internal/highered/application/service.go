@@ -70,11 +70,26 @@ func (s *Service) ensureHE(ctx context.Context, actor authn.Actor, access Worksp
 	return nil
 }
 
-// Academic returns programs and semesters for the academic setup screen.
+// Academic returns programs and semesters to staff. Curriculum and semester
+// offerings apply their own role checks.
 func (s *Service) Academic(ctx context.Context, actor authn.Actor, access WorkspaceAccess) (AcademicView, error) {
 	if !domain.CanViewAcademicRecords(access.Role) {
 		return AcademicView{}, apperror.New(apperror.CodeDenied, "academic setup requires a staff grant")
 	}
+	return s.readAcademic(ctx, actor, access)
+}
+
+// AcademicSetup gates the first HE-01 request even when there are no programs.
+func (s *Service) AcademicSetup(
+	ctx context.Context, actor authn.Actor, access WorkspaceAccess,
+) (AcademicView, error) {
+	if !domain.CanReadAcademicSetup(access.Role) {
+		return AcademicView{}, apperror.New(apperror.CodeDenied, "academic setup requires a workspace owner or admin")
+	}
+	return s.readAcademic(ctx, actor, access)
+}
+
+func (s *Service) readAcademic(ctx context.Context, actor authn.Actor, access WorkspaceAccess) (AcademicView, error) {
 	if err := s.ensureHE(ctx, actor, access); err != nil {
 		return AcademicView{}, err
 	}
@@ -126,8 +141,8 @@ func (s *Service) CreateProgram(ctx context.Context, actor authn.Actor, access W
 
 // Curriculum lists a program's curriculum courses.
 func (s *Service) Curriculum(ctx context.Context, actor authn.Actor, access WorkspaceAccess, programID uuid.UUID) ([]domain.CurriculumCourse, error) {
-	if !domain.CanViewAcademicRecords(access.Role) {
-		return nil, apperror.New(apperror.CodeDenied, "curriculum requires a staff grant")
+	if !domain.CanReadAcademicSetup(access.Role) {
+		return nil, apperror.New(apperror.CodeDenied, "curriculum requires a workspace owner or admin")
 	}
 	if err := s.ensureHE(ctx, actor, access); err != nil {
 		return nil, err
@@ -250,8 +265,19 @@ func (s *Service) TransitionSemester(ctx context.Context, actor authn.Actor, acc
 	return out, nil
 }
 
-// Offerings lists a semester's offerings.
-func (s *Service) Offerings(ctx context.Context, actor authn.Actor, access WorkspaceAccess, semesterID uuid.UUID) ([]domain.Offering, error) {
+// Offerings lists a semester's offerings for tenant-wide administrators.
+func (s *Service) Offerings(
+	ctx context.Context, actor authn.Actor, access WorkspaceAccess, semesterID uuid.UUID,
+) ([]domain.Offering, error) {
+	if actor.UserID == uuid.Nil || access.TenantID == uuid.Nil {
+		return nil, apperror.New(apperror.CodeDenied, "verified workspace access is required")
+	}
+	// The list has no branch or lecturer resource filter.
+	if access.Role != domain.RoleOwner && access.Role != domain.RoleAdmin {
+		return nil, apperror.New(
+			apperror.CodeDenied, "semester offerings require tenant owner or administrator access",
+		)
+	}
 	if err := s.ensureHE(ctx, actor, access); err != nil {
 		return nil, err
 	}

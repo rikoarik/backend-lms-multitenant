@@ -719,7 +719,7 @@ func (s *Service) ListPlans(ctx context.Context, actorID uuid.UUID) ([]entDomain
 	return out, err
 }
 
-// PublicPlans returns the latest published version of every plan, for the
+// PublicPlans returns the latest effective published version of every plan, for the
 // unauthenticated public pricing page. It exposes only snapshots that a
 // platform operator has published: drafts and superseded versions never leave
 // the platform console. No actor is required, so the query runs in platform
@@ -734,11 +734,10 @@ func (s *Service) PublicPlans(ctx context.Context) ([]entDomain.PlanVersion, err
 	if err != nil {
 		return nil, err
 	}
-	// Keep the highest published version per plan key. `List` returns every
-	// version, including drafts, so this filter is what makes the endpoint safe.
+	now := s.clock.Now()
 	latest := make(map[string]entDomain.PlanVersion, len(all))
 	for _, plan := range all {
-		if plan.Status != entDomain.PlanStatusPublished {
+		if !plan.IsEffectiveAt(now) {
 			continue
 		}
 		if current, ok := latest[plan.PlanKey]; ok && current.Version >= plan.Version {
@@ -876,10 +875,8 @@ func (s *Service) PublishPlanVersion(ctx context.Context, actor authn.Actor, id 
 	return out, err
 }
 
-// AssignSubscription binds a tenant to a published plan snapshot. Trial length
-// comes from that snapshot; no price or trial term is invented here.
+// AssignSubscription changes the plan snapshot without renewing a trial or billing period.
 func (s *Service) AssignSubscription(ctx context.Context, actor authn.Actor, tenantID, planVersionID uuid.UUID) (entDomain.Subscription, error) {
-	now := s.clock.Now()
 	var out entDomain.Subscription
 	err := s.tx.Do(ctx, db.Scope{Platform: true, ActorID: actor.UserID}, func(exec db.Executor) error {
 		repos := s.repos.For(exec)
@@ -887,32 +884,37 @@ func (s *Service) AssignSubscription(ctx context.Context, actor authn.Actor, ten
 		if err != nil {
 			return err
 		}
-		if plan.Status != entDomain.PlanStatusPublished {
-			return apperror.New(apperror.CodeConflict, "only a published plan version can be assigned")
+		if !plan.IsEffectiveAt(s.clock.Now()) {
+			return apperror.New(apperror.CodeConflict, "only an effective published plan version can be assigned")
 		}
-		sub, err := repos.Subscriptions().GetByTenant(ctx, tenantID)
+		subs := repos.Subscriptions()
+		if err := subs.LockAssignment(ctx, tenantID); err != nil {
+			return err
+		}
+		sub, err := subs.GetByTenant(ctx, tenantID)
 		if err != nil && !notFound(err) {
 			return err
 		}
+		now := s.clock.Now()
 		if sub == nil {
-			sub = &entDomain.Subscription{ID: uuid.New(), TenantID: tenantID, CreatedAt: now}
+			sub = &entDomain.Subscription{
+				ID: uuid.New(), TenantID: tenantID, CreatedAt: now, Status: entDomain.SubscriptionActive,
+			}
+			if plan.TrialDays != nil && *plan.TrialDays > 0 {
+				end := now.AddDate(0, 0, *plan.TrialDays)
+				sub.Status = entDomain.SubscriptionTrialing
+				sub.TrialStartedAt, sub.TrialEndsAt = &now, &end
+			}
+		} else if sub.PlanVersionID == planVersionID {
+			out = *sub
+			return nil
 		}
 		sub.PlanVersionID = planVersionID
-		sub.CancelAtPeriodEnd = false
 		sub.UpdatedAt = now
-		sub.TrialStartedAt, sub.TrialEndsAt = nil, nil
-		if plan.TrialDays != nil && *plan.TrialDays > 0 {
-			end := now.AddDate(0, 0, *plan.TrialDays)
-			sub.Status = entDomain.SubscriptionTrialing
-			sub.TrialStartedAt = &now
-			sub.TrialEndsAt = &end
-		} else {
-			sub.Status = entDomain.SubscriptionActive
-		}
 		if err := sub.Validate(); err != nil {
 			return err
 		}
-		if err := repos.Subscriptions().Upsert(ctx, sub); err != nil {
+		if err := subs.Upsert(ctx, sub); err != nil {
 			return err
 		}
 		if err := repos.Changes().Append(ctx, &entDomain.TenantChange{

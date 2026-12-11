@@ -55,12 +55,12 @@ type recordingGrantor struct {
 	revokes int
 }
 
-func (g *recordingGrantor) GrantPaidAccess(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID) error {
+func (g *recordingGrantor) GrantPaidAccess(context.Context, db.Executor, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID) error {
 	g.grants++
 	return nil
 }
 
-func (g *recordingGrantor) RevokePaidAccess(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, string) error {
+func (g *recordingGrantor) RevokePaidAccess(context.Context, db.Executor, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, string) error {
 	g.revokes++
 	return nil
 }
@@ -146,8 +146,15 @@ func TestCommerceRLSAndLifecycle(t *testing.T) {
 	if _, err := svc.AddCartItem(ctx, authn.Actor{UserID: learnerA}, learnerAccessA, product.ID, 2); err != nil {
 		t.Fatalf("add cart item: %v", err)
 	}
+	cart, err := svc.Cart(ctx, authn.Actor{UserID: learnerA}, learnerAccessA)
+	if err != nil {
+		t.Fatalf("cart: %v", err)
+	}
+	if cart.Revision == "" {
+		t.Fatal("available cart must carry the displayed revision")
+	}
 	checkout, err := svc.Checkout(ctx, authn.Actor{UserID: learnerA}, learnerAccessA,
-		commerceApp.CheckoutInput{IdempotencyKey: "checkout-" + suffix})
+		commerceApp.CheckoutInput{IdempotencyKey: "checkout-" + suffix, CartRevision: cart.Revision})
 	if err != nil {
 		t.Fatalf("checkout: %v", err)
 	}

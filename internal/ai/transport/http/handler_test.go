@@ -284,6 +284,33 @@ func TestUpdatePolicyEndpoint(t *testing.T) {
 	}
 }
 
+func TestUpdateRetentionEndpoint(t *testing.T) {
+	const path = "/tenants/acme/ai/policy"
+	admin := newFixture(t, "admin")
+	for _, input := range []map[string]any{
+		{}, {"retentionDays": nil}, {"retentionDays": 0}, {"retentionDays": 3651},
+		{"retentionDays": 14.5}, {"retentionDays": 14, "enabled": false},
+	} {
+		resp, body := admin.do(t, http.MethodPatch, path, input)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("input=%v status=%d body=%v", input, resp.StatusCode, body)
+		}
+	}
+	learner := newFixture(t, "learner")
+	denied, deniedBody := learner.do(t, http.MethodPatch, path, map[string]any{"retentionDays": 14})
+	if denied.StatusCode != http.StatusForbidden {
+		t.Fatalf("learner status=%d body=%v", denied.StatusCode, deniedBody)
+	}
+	resp, body := admin.do(t, http.MethodPatch, path, map[string]any{"retentionDays": 14})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%v", resp.StatusCode, body)
+	}
+	policy := dataOf(t, body)["policy"].(map[string]any)
+	if policy["retentionDays"] != float64(14) || policy["enabled"] != true || policy["defaultModel"] != "stub-model" {
+		t.Fatalf("retention update changed the wrong fields: %v", policy)
+	}
+}
+
 func TestUsageEndpoint(t *testing.T) {
 	f := newFixture(t, "learner")
 	if resp, body := f.do(t, http.MethodPost, "/tenants/acme/ai/tutor", map[string]any{

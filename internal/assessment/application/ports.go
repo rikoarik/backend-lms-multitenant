@@ -98,6 +98,7 @@ type SubmissionRepo interface {
 // GradeRepo persists publications and append-only revisions.
 type GradeRepo interface {
 	CreatePublication(ctx context.Context, p *domain.GradePublication) error
+	UpdatePublication(ctx context.Context, p *domain.GradePublication) error
 	PublicationExists(ctx context.Context, tenantID, assessmentID, learnerID uuid.UUID) (bool, error)
 	CreateRevision(ctx context.Context, r *domain.GradeRevision) error
 	ListRevisions(ctx context.Context, tenantID uuid.UUID, limit int) ([]domain.GradeRevision, error)

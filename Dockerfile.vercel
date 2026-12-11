@@ -19,12 +19,12 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 # Source needed for the API binary.
-COPY apps ./apps
-COPY internal ./internal
-COPY contracts ./contracts
+COPY backend/apps/api ./backend/apps/api
+COPY backend/internal ./backend/internal
+COPY shared/contracts ./shared/contracts
 
 # Static binary for the container runtime.
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags '-s -w' -o /out/api ./apps/api
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags '-s -w' -o /out/api ./backend/apps/api
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates ffmpeg tzdata \

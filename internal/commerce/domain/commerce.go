@@ -51,6 +51,17 @@ const (
 	PaymentRefunded          = "refunded"
 )
 
+// LocalStubProvider identifies simulated payments in stored commerce records.
+const LocalStubProvider = "local-stub"
+
+func IsRefundableOrderStatus(status string) bool {
+	return status == OrderPaid || status == OrderFulfilled || status == OrderPartiallyRefunded
+}
+
+func IsRefundablePaymentStatus(status string) bool {
+	return status == PaymentSucceeded || status == PaymentPartiallyRefunded
+}
+
 // Provider event types understood by this build. Unknown types are recorded
 // and ignored, never guessed into a financial mutation.
 const (
@@ -129,6 +140,8 @@ type CartItem struct {
 	UnitAmountMinor int64
 	LineAmountMinor int64
 	Currency        string
+	PriceID         uuid.UUID
+	ProductStatus   string
 }
 
 // Order is the immutable checkout snapshot plus its lifecycle state.
@@ -140,6 +153,7 @@ type Order struct {
 	Currency       string
 	TotalMinor     int64
 	IdempotencyKey string
+	CartRevision   string
 	Items          []OrderItem
 	CreatedAt      time.Time
 	UpdatedAt      time.Time

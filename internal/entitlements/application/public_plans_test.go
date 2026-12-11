@@ -8,6 +8,8 @@ import (
 	"github.com/google/uuid"
 
 	entDomain "github.com/dexotic/dexotic-lms/internal/entitlements/domain"
+	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
+	"github.com/dexotic/dexotic-lms/internal/shared/authn"
 	"github.com/dexotic/dexotic-lms/internal/shared/db"
 )
 
@@ -20,8 +22,13 @@ type publicPlansRepo struct {
 func (r publicPlansRepo) List(context.Context) ([]entDomain.PlanVersion, error) {
 	return r.plans, nil
 }
-func (r publicPlansRepo) Get(context.Context, uuid.UUID) (*entDomain.PlanVersion, error) {
-	return nil, nil
+func (r publicPlansRepo) Get(_ context.Context, id uuid.UUID) (*entDomain.PlanVersion, error) {
+	for _, plan := range r.plans {
+		if plan.ID == id {
+			return &plan, nil
+		}
+	}
+	return nil, apperror.New(apperror.CodeNotFound, "plan not found")
 }
 func (r publicPlansRepo) Create(context.Context, *entDomain.PlanVersion) error       { return nil }
 func (r publicPlansRepo) ReplaceDraft(context.Context, *entDomain.PlanVersion) error { return nil }
@@ -69,19 +76,29 @@ type publicPlansClock struct{}
 func (publicPlansClock) Now() time.Time { return time.Unix(0, 0).UTC() }
 
 func planVersion(key, name string, version int, status entDomain.PlanStatus) entDomain.PlanVersion {
+	effective := publicPlansClock{}.Now()
 	return entDomain.PlanVersion{
-		PlanKey:  key,
-		PlanName: name,
-		Version:  version,
-		Status:   status,
-		Currency: "IDR",
+		EffectiveAt: &effective,
+		PlanKey:     key,
+		PlanName:    name,
+		Version:     version,
+		Status:      status,
+		Currency:    "IDR",
 	}
 }
 
 // TestPublicPlansServesOnlyLatestPublished is the contract the landing page
 // depends on: drafts and superseded versions must never be public.
-func TestPublicPlansServesOnlyLatestPublished(t *testing.T) {
+func TestPublicPlansServesOnlyLatestEffectivePublished(t *testing.T) {
+	future := publicPlansClock{}.Now().Add(time.Hour)
+	scheduled := planVersion("pro", "Pro", 4, entDomain.PlanStatusPublished)
+	scheduled.EffectiveAt = &future
+	futureOnly := planVersion("scheduled", "Scheduled", 1, entDomain.PlanStatusPublished)
+	futureOnly.EffectiveAt = &future
+	undated := planVersion("undated", "Undated", 1, entDomain.PlanStatusPublished)
+	undated.EffectiveAt = nil
 	repo := publicPlansRepo{plans: []entDomain.PlanVersion{
+		scheduled, futureOnly, undated,
 		planVersion("pro", "Pro", 1, entDomain.PlanStatusPublished),
 		planVersion("pro", "Pro", 2, entDomain.PlanStatusPublished),
 		planVersion("pro", "Pro", 3, entDomain.PlanStatusDraft),
@@ -117,6 +134,32 @@ func TestPublicPlansServesOnlyLatestPublished(t *testing.T) {
 	}
 	if got[0].PlanKey != "basic" {
 		t.Fatalf("plans are not ordered by key: first = %q", got[0].PlanKey)
+	}
+}
+
+func TestAssignSubscriptionRejectsIneffectivePlanBeforeWrites(t *testing.T) {
+	future := publicPlansClock{}.Now().Add(time.Hour)
+	for _, tc := range []struct {
+		name        string
+		status      entDomain.PlanStatus
+		effectiveAt *time.Time
+	}{
+		{name: "scheduled", status: entDomain.PlanStatusPublished, effectiveAt: &future},
+		{name: "undated", status: entDomain.PlanStatusPublished},
+		{name: "draft", status: entDomain.PlanStatusDraft},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := planVersion("starter", "Starter", 1, tc.status)
+			plan.ID, plan.EffectiveAt = uuid.New(), tc.effectiveAt
+			svc := NewService(
+				publicPlansFactory{repos: publicPlansRepos{plans: publicPlansRepo{plans: []entDomain.PlanVersion{plan}}}},
+				publicPlansTx{}, publicPlansClock{}, nil,
+			)
+			_, err := svc.AssignSubscription(context.Background(), authn.Actor{UserID: uuid.New()}, uuid.New(), plan.ID)
+			if ae, ok := apperror.As(err); !ok || ae.Code != apperror.CodeConflict {
+				t.Fatalf("AssignSubscription error = %v, want conflict", err)
+			}
+		})
 	}
 }
 

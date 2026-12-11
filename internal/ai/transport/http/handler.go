@@ -34,6 +34,7 @@ func NewHandler(svc *aiApp.Service, workspaces aiApp.WorkspaceAccessor) *Handler
 func (h *Handler) TenantRoutes(r chi.Router) {
 	r.Get("/tenants/{tenantSlug}/ai/policy", h.Policy)
 	r.Put("/tenants/{tenantSlug}/ai/policy", h.UpdatePolicy)
+	r.Patch("/tenants/{tenantSlug}/ai/policy", h.UpdateRetention)
 	r.Post("/tenants/{tenantSlug}/ai/authoring/courses", h.AuthorCourseDraft)
 	r.Post("/tenants/{tenantSlug}/ai/authoring/questions", h.AuthorQuestionDraft)
 	r.Post("/tenants/{tenantSlug}/ai/tutor", h.Tutor)
@@ -154,6 +155,28 @@ func (h *Handler) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		DefaultModel: in.DefaultModel, RetentionDays: in.RetentionDays,
 		TutorInstructions: in.TutorInstructions, AuthoringInstructions: in.AuthoringInstructions,
 	})
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{
+		"scope": scopeOf(access), "policy": policyOf(policy),
+	})
+}
+
+func (h *Handler) UpdateRetention(w http.ResponseWriter, r *http.Request) {
+	access, actor, ok := h.requireAccess(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		RetentionDays int `json:"retentionDays"`
+	}
+	if err := httpapi.DecodeJSON(w, r, &in); err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	policy, err := h.svc.UpdateRetention(r.Context(), actor, access, in.RetentionDays)
 	if err != nil {
 		httpapi.WriteError(w, r, err)
 		return

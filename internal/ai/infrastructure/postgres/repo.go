@@ -39,7 +39,17 @@ const policyColumns = `id, tenant_id, enabled, allowed_models, default_model,
 type policyRepo struct{ exec db.Executor }
 
 func (r policyRepo) Get(ctx context.Context, tenantID uuid.UUID) (*aiDomain.Policy, error) {
-	row := r.exec.QueryRow(ctx, `SELECT `+policyColumns+` FROM ai_policies WHERE tenant_id=$1`, tenantID)
+	policy, err := scanPolicy(r.exec.QueryRow(ctx, `SELECT `+policyColumns+` FROM ai_policies WHERE tenant_id=$1`, tenantID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, db.MapError(err, "AI policy not found")
+	}
+	return &policy, nil
+}
+
+func scanPolicy(row pgx.Row) (aiDomain.Policy, error) {
 	var policy aiDomain.Policy
 	var raw []byte
 	var updatedBy *uuid.UUID
@@ -48,22 +58,19 @@ func (r policyRepo) Get(ctx context.Context, tenantID uuid.UUID) (*aiDomain.Poli
 		&policy.RetentionDays, &policy.TutorInstructions, &policy.AuthoringInstructions,
 		&updatedBy, &policy.CreatedAt, &policy.UpdatedAt,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
 	if err != nil {
-		return nil, db.MapError(err, "AI policy not found")
+		return aiDomain.Policy{}, err
 	}
 	policy.UpdatedBy = updatedBy
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &policy.AllowedModels); err != nil {
-			return nil, db.MapError(err, "AI policy allowlist is malformed")
+			return aiDomain.Policy{}, err
 		}
 	}
 	if policy.AllowedModels == nil {
 		policy.AllowedModels = []string{}
 	}
-	return &policy, nil
+	return policy, nil
 }
 
 func (r policyRepo) Upsert(ctx context.Context, p *aiDomain.Policy) error {
@@ -88,6 +95,28 @@ ON CONFLICT (tenant_id) DO UPDATE SET
 		p.ID, p.TenantID, p.Enabled, models, p.DefaultModel, p.RetentionDays,
 		p.TutorInstructions, p.AuthoringInstructions, p.UpdatedBy, p.CreatedAt, p.UpdatedAt)
 	return db.MapError(err, "AI policy not found")
+}
+
+func (r policyRepo) UpdateRetention(ctx context.Context, p aiDomain.Policy) (aiDomain.Policy, error) {
+	models, err := json.Marshal(p.AllowedModels)
+	if err != nil {
+		return aiDomain.Policy{}, db.MapError(err, "AI policy allowlist is malformed")
+	}
+	policy, err := scanPolicy(r.exec.QueryRow(ctx, `
+INSERT INTO ai_policies (
+  id, tenant_id, enabled, allowed_models, default_model, retention_days,
+  tutor_instructions, authoring_instructions, updated_by, created_at, updated_at
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+ON CONFLICT (tenant_id) DO UPDATE SET
+  retention_days=EXCLUDED.retention_days,
+  updated_by=EXCLUDED.updated_by,
+  updated_at=EXCLUDED.updated_at
+RETURNING `+policyColumns, p.ID, p.TenantID, p.Enabled, models, p.DefaultModel,
+		p.RetentionDays, p.TutorInstructions, p.AuthoringInstructions, p.UpdatedBy, p.CreatedAt, p.UpdatedAt))
+	if err != nil {
+		return aiDomain.Policy{}, db.MapError(err, "AI retention could not be saved")
+	}
+	return policy, nil
 }
 
 type usageRepo struct{ exec db.Executor }

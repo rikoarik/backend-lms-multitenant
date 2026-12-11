@@ -169,8 +169,10 @@ func sessionOf(row liveApp.SessionRow) sessionDTO {
 }
 
 type consentStateDTO struct {
-	Participation bool `json:"participation"`
-	Recording     bool `json:"recording"`
+	Participation          bool `json:"participation"`
+	Recording              bool `json:"recording"`
+	CanGrantParticipation  bool `json:"canGrantParticipation"`
+	CanRevokeParticipation bool `json:"canRevokeParticipation"`
 }
 
 type participantDTO struct {
@@ -344,7 +346,10 @@ func (h *Handler) Session(w http.ResponseWriter, r *http.Request) {
 	}
 	out := sessionDetailDTO{
 		Scope: scopeOf(access), Session: sessionOf(detail.Row), IsHost: detail.IsHost,
-		Consent:      consentStateDTO{Participation: detail.MyConsent.Participation, Recording: detail.MyConsent.Recording},
+		Consent: consentStateDTO{
+			Participation: detail.MyConsent.Participation, Recording: detail.MyConsent.Recording,
+			CanGrantParticipation: detail.MyConsent.CanGrantParticipation, CanRevokeParticipation: detail.MyConsent.CanRevokeParticipation,
+		},
 		Recording:    recordingOf(detail.Recording),
 		ServerTime:   timeRFC3339(detail.ServerTime),
 		Participants: make([]participantDTO, 0, len(detail.Participants)),
@@ -403,7 +408,7 @@ func (h *Handler) JoinToken(w http.ResponseWriter, r *http.Request) {
 
 type consentInput struct {
 	Kind          string `json:"kind"`
-	Granted       bool   `json:"granted"`
+	Granted       *bool  `json:"granted"`
 	NoticeVersion string `json:"noticeVersion"`
 }
 
@@ -430,8 +435,12 @@ func (h *Handler) Consent(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, err)
 		return
 	}
+	if in.Granted == nil {
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "granted must be explicitly true or false"))
+		return
+	}
 	consent, err := h.svc.Consent(r.Context(), actor, access, id, liveApp.ConsentInput{
-		Kind: liveDomain.ConsentKind(in.Kind), Granted: in.Granted, NoticeVersion: in.NoticeVersion,
+		Kind: liveDomain.ConsentKind(in.Kind), Granted: *in.Granted, NoticeVersion: in.NoticeVersion,
 	})
 	if err != nil {
 		httpapi.WriteError(w, r, err)

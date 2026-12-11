@@ -197,6 +197,9 @@ func CanApproveKRS(role string) bool {
 	}
 }
 
+// CanReadAcademicSetup requires a tenant-wide grant; HE-01 has no branch or program grants.
+func CanReadAcademicSetup(role string) bool { return role == RoleOwner || role == RoleAdmin }
+
 // CanViewAcademicRecords gates reading any learner's KHS/transcript.
 func CanViewAcademicRecords(role string) bool { return CanApproveKRS(role) }
 

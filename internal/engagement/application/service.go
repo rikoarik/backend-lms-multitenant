@@ -85,6 +85,10 @@ func (s *Service) Calendar(ctx context.Context, actor authn.Actor, access Worksp
 		if err != nil {
 			return err
 		}
+		out.Events = events
+		if !domain.CanAnnounce(access.Role) {
+			return nil
+		}
 		counts, err := repos.Members().AudienceCounts(ctx, access.TenantID)
 		if err != nil {
 			return err
@@ -93,7 +97,6 @@ func (s *Service) Calendar(ctx context.Context, actor authn.Actor, access Worksp
 		if err != nil {
 			return err
 		}
-		out.Events = events
 		out.Draft = draft
 		out.Audiences = []AudienceOption{
 			{Value: domain.AudienceAllMembers, RecipientCount: counts[domain.AudienceAllMembers]},

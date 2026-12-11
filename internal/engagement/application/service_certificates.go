@@ -191,7 +191,7 @@ func (s *Service) ChangeCertificate(ctx context.Context, actor authn.Actor, acce
 			if err := repos.Certificates().Insert(ctx, cert); err != nil {
 				return err
 			}
-			out = CertificateChangeResult{Status: "issued", Message: "Certificate issued. The opaque verification token is stored; no PDF provider is connected."}
+			out = CertificateChangeResult{CertificateID: cert.ID, Status: "issued", Message: "Certificate issued. The opaque verification token is stored; no PDF provider is connected."}
 			return nil
 		case "revoke":
 			cert, err := repos.Certificates().Get(ctx, access.TenantID, in.RowID)
@@ -211,7 +211,7 @@ func (s *Service) ChangeCertificate(ctx context.Context, actor authn.Actor, acce
 			if err := repos.Certificates().Revoke(ctx, access.TenantID, in.RowID, now, reason); err != nil {
 				return err
 			}
-			out = CertificateChangeResult{Status: "revoked", Message: "Certificate revoked. The record and its reason are kept."}
+			out = CertificateChangeResult{CertificateID: cert.ID, Status: "revoked", Message: "Certificate revoked. The record and its reason are kept."}
 			return nil
 		default:
 			return apperror.New(apperror.CodeValidation, "intent must be issue or revoke")

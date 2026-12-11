@@ -86,8 +86,8 @@ if (( dirty_paths > 0 )) && [[ ${WP16_PITR_ALLOW_DIRTY:-0} != 1 ]]; then
 fi
 pg_ctl --version
 go version
-go build -o "$run_dir/api" ./apps/api
-go build -o "$run_dir/worker" ./apps/worker
+go build -o "$run_dir/api" ./backend/apps/api
+go build -o "$run_dir/worker" ./backend/apps/worker
 initdb --auth=trust --username="$PGUSER" --no-locale -D "$run_dir/primary" >"$run_dir/init.log" 2>&1
 cat >>"$run_dir/primary/postgresql.conf" <<SQL
 listen_addresses = ''
@@ -102,7 +102,7 @@ archive_timeout = 60
 SQL
 pg_ctl -D "$run_dir/primary" -l "$run_dir/primary.log" -w start >/dev/null
 createdb --maintenance-db=postgres "$PGDATABASE"
-for migration in db/migrations/*.sql; do
+for migration in backend/db/migrations/*.sql; do
   sql -f "$migration" >>"$run_dir/migrations.log" 2>&1
 done
 start_api primary

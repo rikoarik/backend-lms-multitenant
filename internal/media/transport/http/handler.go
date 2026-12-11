@@ -6,6 +6,7 @@ package http
 import (
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"path"
@@ -83,21 +84,21 @@ func (h *Handler) requireAccess(w http.ResponseWriter, r *http.Request) (mediaAp
 // ---------------------------------------------------------------------------
 
 type assetDTO struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Kind       string `json:"kind"`
-	KindLabel  string `json:"kindLabel"`
-	State      string `json:"state"`
-	StateLabel string `json:"stateLabel"`
-	Tone       string `json:"tone"`
-	SizeLabel  string `json:"sizeLabel"`
-	UploadedAt string `json:"uploadedAt"`
-	Owner      string `json:"owner"`
-	Captions   string `json:"captions"`
-	Transcript string `json:"transcript"`
-	Usage      string `json:"usage"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	KindLabel   string `json:"kindLabel"`
+	State       string `json:"state"`
+	StateLabel  string `json:"stateLabel"`
+	Tone        string `json:"tone"`
+	SizeLabel   string `json:"sizeLabel"`
+	UploadedAt  string `json:"uploadedAt"`
+	Owner       string `json:"owner"`
+	Captions    string `json:"captions"`
+	Transcript  string `json:"transcript"`
+	Usage       string `json:"usage"`
 	BranchLabel string `json:"branchLabel"`
-	Note       string `json:"note"`
+	Note        string `json:"note"`
 }
 
 type stepDTO struct {
@@ -114,13 +115,13 @@ type selectedDTO struct {
 }
 
 type quotaDTO struct {
-	UsedGb    float64 `json:"usedGb"`
-	LimitGb   float64 `json:"limitGb"`
-	UsedLabel string  `json:"usedLabel"`
-	LimitLabel string `json:"limitLabel"`
-	Percent   int     `json:"percent"`
-	Tone      string  `json:"tone"`
-	Note      string  `json:"note"`
+	UsedGb     float64 `json:"usedGb"`
+	LimitGb    float64 `json:"limitGb"`
+	UsedLabel  string  `json:"usedLabel"`
+	LimitLabel string  `json:"limitLabel"`
+	Percent    int     `json:"percent"`
+	Tone       string  `json:"tone"`
+	Note       string  `json:"note"`
 }
 
 type uploadDTO struct {
@@ -138,43 +139,43 @@ type legendDTO struct {
 }
 
 type scopeDTO struct {
-	TenantName  string      `json:"tenantName"`
-	Slug        string      `json:"slug"`
-	Preset      string      `json:"preset"`
-	Lifecycle   string      `json:"lifecycle"`
-	RoleLabel   string      `json:"roleLabel"`
-	BranchLabel string      `json:"branchLabel"`
-	BranchScope string      `json:"branchScope"`
-	Grants      grantsDTO   `json:"grants"`
+	TenantName  string    `json:"tenantName"`
+	Slug        string    `json:"slug"`
+	Preset      string    `json:"preset"`
+	Lifecycle   string    `json:"lifecycle"`
+	RoleLabel   string    `json:"roleLabel"`
+	BranchLabel string    `json:"branchLabel"`
+	BranchScope string    `json:"branchScope"`
+	Grants      grantsDTO `json:"grants"`
 }
 
 type grantsDTO struct {
-	Author      bool `json:"author"`
-	Publish     bool `json:"publish"`
-	Offerings   bool `json:"offerings"`
-	Enrollments bool `json:"enrollments"`
-	QuestionBank bool `json:"questionBank"`
-	Assessments bool `json:"assessments"`
-	Assignments bool `json:"assignments"`
-	Evaluation  bool `json:"evaluation"`
-	Grades      bool `json:"grades"`
+	Author        bool `json:"author"`
+	Publish       bool `json:"publish"`
+	Offerings     bool `json:"offerings"`
+	Enrollments   bool `json:"enrollments"`
+	QuestionBank  bool `json:"questionBank"`
+	Assessments   bool `json:"assessments"`
+	Assignments   bool `json:"assignments"`
+	Evaluation    bool `json:"evaluation"`
+	Grades        bool `json:"grades"`
 	GradesPublish bool `json:"gradesPublish"`
-	Calendar    bool `json:"calendar"`
-	Media       bool `json:"media"`
-	Certificates bool `json:"certificates"`
-	Teach       bool `json:"teach"`
+	Calendar      bool `json:"calendar"`
+	Media         bool `json:"media"`
+	Certificates  bool `json:"certificates"`
+	Teach         bool `json:"teach"`
 }
 
 type libraryDTO struct {
-	Scope      scopeDTO   `json:"scope"`
-	Quota      quotaDTO   `json:"quota"`
-	Assets     []assetDTO `json:"assets"`
-	Table      tableDTO   `json:"table"`
-	Selected   *selectedDTO `json:"selected"`
-	Upload     uploadDTO  `json:"upload"`
-	StateLegend []legendDTO `json:"stateLegend"`
-	Notices    []noticeDTO `json:"notices"`
-	Notes      []string   `json:"notes"`
+	Scope       scopeDTO     `json:"scope"`
+	Quota       quotaDTO     `json:"quota"`
+	Assets      []assetDTO   `json:"assets"`
+	Table       tableDTO     `json:"table"`
+	Selected    *selectedDTO `json:"selected"`
+	Upload      uploadDTO    `json:"upload"`
+	StateLegend []legendDTO  `json:"stateLegend"`
+	Notices     []noticeDTO  `json:"notices"`
+	Notes       []string     `json:"notes"`
 }
 
 type noticeDTO struct {
@@ -314,7 +315,7 @@ func toAssetDTO(a mediaDomain.Asset, now time.Time) assetDTO {
 		KindLabel: kindLabel(a.Kind), State: uiState(a.State), StateLabel: stateLabel(a.State),
 		Tone: stateTone(a.State), SizeLabel: sizeLabel(a.SizeBytes),
 		UploadedAt: a.CreatedAt.UTC().Format("2 Jan 2006 15:04"),
-		Owner: "Workspace member", Captions: "n/a", Transcript: "n/a",
+		Owner:      "Workspace member", Captions: "n/a", Transcript: "n/a",
 		Usage: "—", BranchLabel: branch, Note: note,
 	}
 }
@@ -381,7 +382,7 @@ func buildScope(access mediaApp.WorkspaceAccess) scopeDTO {
 	return scopeDTO{
 		TenantName: access.TenantName, Slug: access.TenantSlug,
 		Preset: access.Preset, Lifecycle: access.Lifecycle,
-		RoleLabel: roleTitle(access.Role),
+		RoleLabel:   roleTitle(access.Role),
 		BranchLabel: "All permitted branches", BranchScope: "all",
 		Grants: grantsDTO{Media: canTeach || canManage, Author: canManage, Publish: canManage},
 	}
@@ -431,7 +432,7 @@ func (h *Handler) libraryPayload(lib mediaApp.Library, access mediaApp.Workspace
 		dto := toAssetDTO(*pick, now)
 		selected = &selectedDTO{
 			Asset: dto, Steps: processingSteps(pick.State),
-			DetailNote: dto.Note,
+			DetailNote:          dto.Note,
 			RetryDisabledReason: retryReason(pick.State, access.Role),
 		}
 	}
@@ -447,13 +448,13 @@ func (h *Handler) libraryPayload(lib mediaApp.Library, access mediaApp.Workspace
 				{Key: "uploaded", Label: "Uploaded", Priority: "meta"}, {Key: "branch", Label: "Branch"},
 			},
 			Rows: rows, Total: len(rows), Page: 1, PageSize: 25,
-			EmptyTitle: "No media in this workspace",
+			EmptyTitle:       "No media in this workspace",
 			EmptyDescription: "Upload a file to reserve a slot. Nothing is transcoded or marked ready without a worker.",
 		},
 		Selected: selected,
 		Upload: uploadDTO{
-			AcceptedTypes: "MP4, WebM, M3U/M4A, MP3, WAV, PNG, JPG, WebP, PDF",
-			MaxSizeLabel: "2 GB per file",
+			AcceptedTypes:  "MP4, WebM, M3U/M4A, MP3, WAV, PNG, JPG, WebP, PDF",
+			MaxSizeLabel:   "2 GB per file",
 			DisabledReason: uploadDisabledReason(access.Role),
 			Requirements: []string{
 				"A quota slot is checked before the signed upload is issued",
@@ -540,19 +541,32 @@ func (h *Handler) Library(w http.ResponseWriter, r *http.Request) {
 
 type createUploadReq struct {
 	FileName  string `json:"fileName"`
-	SizeMb    int64  `json:"sizeMb"`
+	SizeBytes *int64 `json:"sizeBytes"`
+	SizeMb    *int64 `json:"sizeMb"`
 	Kind      string `json:"kind"`
 	BranchID  string `json:"branchId"`
 }
 
+func (r createUploadReq) uploadSize() (int64, error) {
+	switch {
+	case r.SizeBytes != nil && r.SizeMb == nil && *r.SizeBytes > 0:
+		return *r.SizeBytes, nil
+	case r.SizeMb != nil && r.SizeBytes == nil && *r.SizeMb > 0 && *r.SizeMb <= math.MaxInt64>>20:
+		return *r.SizeMb << 20, nil
+	default:
+		return 0, apperror.New(apperror.CodeValidation, "provide one positive upload size")
+	}
+}
+
 type createUploadResp struct {
-	AssetID    string `json:"assetId"`
-	UploadURL  string `json:"uploadUrl"`
-	ExpiresAt  string `json:"expiresAt"`
-	MaxBytes   int64  `json:"maxBytes"`
+	AssetID   string `json:"assetId"`
+	UploadURL string `json:"uploadUrl"`
+	ExpiresAt string `json:"expiresAt"`
+	MaxBytes  int64  `json:"maxBytes"`
 }
 
 func (h *Handler) CreateUpload(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	access, actor, ok := h.requireAccess(w, r)
 	if !ok {
 		return
@@ -562,8 +576,9 @@ func (h *Handler) CreateUpload(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, err)
 		return
 	}
-	if req.SizeMb <= 0 {
-		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "size must be positive"))
+	sizeBytes, err := req.uploadSize()
+	if err != nil {
+		httpapi.WriteError(w, r, err)
 		return
 	}
 	var branchID *uuid.UUID
@@ -576,7 +591,7 @@ func (h *Handler) CreateUpload(w http.ResponseWriter, r *http.Request) {
 		branchID = &parsed
 	}
 	created, err := h.svc.CreateUpload(r.Context(), actor.UserID, access.TenantID, access.Role, mediaApp.UploadInput{
-		Name: req.FileName, Kind: mediaDomain.Kind(req.Kind), SizeBytes: req.SizeMb << 20, BranchID: branchID,
+		Name: req.FileName, Kind: mediaDomain.Kind(req.Kind), SizeBytes: sizeBytes, BranchID: branchID,
 	})
 	if err != nil {
 		httpapi.WriteError(w, r, err)
@@ -696,8 +711,8 @@ type embedHostDTO struct {
 }
 
 type embedHostsDTO struct {
-	Hosts    []embedHostDTO `json:"hosts"`
-	CanManage bool          `json:"canManage"`
+	Hosts     []embedHostDTO `json:"hosts"`
+	CanManage bool           `json:"canManage"`
 }
 
 func embedHostsResp(hosts []mediaDomain.EmbedHost, role string) embedHostsDTO {

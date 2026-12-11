@@ -181,10 +181,11 @@ type cartDTO struct {
 	Items         []cartItemDTO `json:"items"`
 	SubtotalMinor int64         `json:"subtotalMinor"`
 	Currency      string        `json:"currency"`
+	Revision      string        `json:"revision"`
 }
 
 func cartOf(v commerceApp.CartView) cartDTO {
-	out := cartDTO{Items: make([]cartItemDTO, 0, len(v.Items)), SubtotalMinor: v.SubtotalMinor, Currency: v.Currency}
+	out := cartDTO{Items: make([]cartItemDTO, 0, len(v.Items)), SubtotalMinor: v.SubtotalMinor, Currency: v.Currency, Revision: v.Revision}
 	if v.Cart != nil {
 		out.ID, out.Status = v.Cart.ID.String(), v.Cart.Status
 	}
@@ -226,19 +227,27 @@ func paymentOf(p *commerceDomain.Payment) *paymentDTO {
 	}
 }
 
+type refundQuoteDTO struct {
+	PaymentID   string `json:"paymentId"`
+	AmountMinor int64  `json:"amountMinor"`
+	Currency    string `json:"currency"`
+	Simulated   bool   `json:"simulated"`
+}
+
 type orderDTO struct {
-	ID          string         `json:"id"`
-	UserID      string         `json:"userId"`
-	Status      string         `json:"status"`
-	Currency    string         `json:"currency"`
-	TotalMinor  int64          `json:"totalMinor"`
-	Items       []orderItemDTO `json:"items"`
-	Payment     *paymentDTO    `json:"payment"`
-	CreatedAt   string         `json:"createdAt"`
-	UpdatedAt   string         `json:"updatedAt"`
-	PaidAt      *string        `json:"paidAt"`
-	FulfilledAt *string        `json:"fulfilledAt"`
-	CanceledAt  *string        `json:"canceledAt"`
+	ID          string          `json:"id"`
+	UserID      string          `json:"userId"`
+	Status      string          `json:"status"`
+	Currency    string          `json:"currency"`
+	TotalMinor  int64           `json:"totalMinor"`
+	Items       []orderItemDTO  `json:"items"`
+	Payment     *paymentDTO     `json:"payment"`
+	RefundQuote *refundQuoteDTO `json:"refundQuote,omitempty"`
+	CreatedAt   string          `json:"createdAt"`
+	UpdatedAt   string          `json:"updatedAt"`
+	PaidAt      *string         `json:"paidAt"`
+	FulfilledAt *string         `json:"fulfilledAt"`
+	CanceledAt  *string         `json:"canceledAt"`
 }
 
 func orderOf(v commerceApp.OrderView) orderDTO {
@@ -248,6 +257,11 @@ func orderOf(v commerceApp.OrderView) orderDTO {
 		TotalMinor: o.TotalMinor, Items: make([]orderItemDTO, 0, len(o.Items)),
 		Payment: paymentOf(v.Payment), CreatedAt: timeRFC3339(o.CreatedAt), UpdatedAt: timeRFC3339(o.UpdatedAt),
 		PaidAt: timePtr(o.PaidAt), FulfilledAt: timePtr(o.FulfilledAt), CanceledAt: timePtr(o.CanceledAt),
+	}
+	if q := v.RefundQuote; q != nil {
+		out.RefundQuote = &refundQuoteDTO{
+			PaymentID: q.PaymentID.String(), AmountMinor: q.AmountMinor, Currency: q.Currency, Simulated: q.Simulated,
+		}
 	}
 	for _, item := range o.Items {
 		out.Items = append(out.Items, orderItemDTO{
@@ -560,6 +574,7 @@ func (h *Handler) RemoveCartItem(w http.ResponseWriter, r *http.Request) {
 
 type checkoutInput struct {
 	IdempotencyKey string `json:"idempotencyKey"`
+	CartRevision   string `json:"cartRevision"`
 	Provider       string `json:"provider"`
 }
 
@@ -583,7 +598,7 @@ func (h *Handler) Checkout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.svc.Checkout(r.Context(), actor, access, commerceApp.CheckoutInput{
-		IdempotencyKey: in.IdempotencyKey, Provider: in.Provider,
+		IdempotencyKey: in.IdempotencyKey, CartRevision: in.CartRevision, Provider: in.Provider,
 	})
 	if err != nil {
 		httpapi.WriteError(w, r, err)
@@ -612,7 +627,7 @@ func (h *Handler) CheckoutStatus(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	view, err := h.svc.Order(r.Context(), actor, access, orderID)
+	view, err := h.svc.CheckoutOrder(r.Context(), actor, access, orderID)
 	if err != nil {
 		httpapi.WriteError(w, r, err)
 		return
@@ -720,9 +735,10 @@ func (h *Handler) Webhook(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------
 
 type refundInput struct {
-	OrderItemID *string `json:"orderItemId"`
-	AmountMinor *int64  `json:"amountMinor"`
-	Reason      string  `json:"reason"`
+	OrderItemID       *string `json:"orderItemId"`
+	ExpectedPaymentID *string `json:"expectedPaymentId"`
+	AmountMinor       *int64  `json:"amountMinor"`
+	Reason            string  `json:"reason"`
 }
 
 type refundDTOEnvelope struct {
@@ -730,6 +746,7 @@ type refundDTOEnvelope struct {
 	Refund         refundDTO `json:"refund"`
 	OrderStatus    string    `json:"orderStatus"`
 	RemainingMinor int64     `json:"remainingMinor"`
+	Simulated      bool      `json:"simulated"`
 }
 
 // Refund refunds a whole order or one line. The server computes the amount.
@@ -755,6 +772,13 @@ func (h *Handler) Refund(w http.ResponseWriter, r *http.Request) {
 		}
 		cmd.OrderItemID = &id
 	}
+	if in.ExpectedPaymentID != nil {
+		id, ok := parseUUID(w, r, *in.ExpectedPaymentID, "expectedPaymentId")
+		if !ok {
+			return
+		}
+		cmd.ExpectedPaymentID = &id
+	}
 	outcome, err := h.svc.Refund(r.Context(), actor, access, cmd)
 	if err != nil {
 		httpapi.WriteError(w, r, err)
@@ -770,7 +794,7 @@ func (h *Handler) Refund(w http.ResponseWriter, r *http.Request) {
 			ProviderRefundID: refund.ProviderRefundID, CreatedAt: timeRFC3339(refund.CreatedAt),
 			CompletedAt: timePtr(refund.CompletedAt),
 		},
-		OrderStatus: outcome.OrderStatus, RemainingMinor: outcome.RemainingMinor,
+		OrderStatus: outcome.OrderStatus, RemainingMinor: outcome.RemainingMinor, Simulated: outcome.Simulated,
 	})
 }
 

@@ -113,6 +113,7 @@ type ReportRepo interface {
 	Completion(ctx context.Context, tenantID uuid.UUID, branchID *uuid.UUID) (value float64, sample int, err error)
 	ScoreMean(ctx context.Context, tenantID uuid.UUID, branchID *uuid.UUID) (value float64, sample int, err error)
 	Exports(ctx context.Context, tenantID uuid.UUID) ([]domain.ReportExport, error)
+	LockExportRequest(ctx context.Context, tenantID uuid.UUID, definitionID, format string) error
 	FindActiveExport(ctx context.Context, tenantID uuid.UUID, definitionID, format string) (*domain.ReportExport, error)
 	InsertExport(ctx context.Context, e *domain.ReportExport) error
 }
@@ -194,8 +195,9 @@ type CertificateTemplateInput struct {
 
 // CertificateChangeResult reports what happened.
 type CertificateChangeResult struct {
-	Status  string
-	Message string
+	CertificateID uuid.UUID
+	Status        string
+	Message       string
 }
 
 // LearnerCertificate is one of the caller's own credentials.
@@ -260,7 +262,10 @@ type ExportJobsView struct {
 
 // ExportRequestResult reports the idempotent queue outcome.
 type ExportRequestResult struct {
-	Created bool
-	Status  string
-	Message string
+	JobID        uuid.UUID
+	DefinitionID string
+	Format       string
+	Created      bool
+	Status       string
+	Message      string
 }

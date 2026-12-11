@@ -138,6 +138,10 @@ func (p PlanVersion) ValidatePublish(graph *Graph, now time.Time) error {
 	return nil
 }
 
+func (p PlanVersion) IsEffectiveAt(now time.Time) bool {
+	return p.Status == PlanStatusPublished && p.EffectiveAt != nil && !now.Before(*p.EffectiveAt)
+}
+
 // MarkPublished returns the published snapshot; the caller persists it.
 func (p PlanVersion) MarkPublished(now time.Time) PlanVersion {
 	p.Status = PlanStatusPublished

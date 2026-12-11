@@ -286,13 +286,13 @@ type certificateRowDTO struct {
 }
 
 type certificatesDTO struct {
-	Scope           scopeDTO               `json:"scope"`
+	Scope           scopeDTO                 `json:"scope"`
 	Templates       []certificateTemplateDTO `json:"templates"`
-	Rows            []certificateRowDTO    `json:"rows"`
-	Counts          map[string]int         `json:"counts"`
-	TemplateReady   bool                   `json:"templateReady"`
-	IssueBlocked    string                 `json:"issueBlocked,omitempty"`
-	RevokeNeedsText string                 `json:"revokeNeedsText"`
+	Rows            []certificateRowDTO      `json:"rows"`
+	Counts          map[string]int           `json:"counts"`
+	TemplateReady   bool                     `json:"templateReady"`
+	IssueBlocked    string                   `json:"issueBlocked,omitempty"`
+	RevokeNeedsText string                   `json:"revokeNeedsText"`
 }
 
 // Certificates returns the staff register.
@@ -370,7 +370,8 @@ func (h *Handler) ChangeCertificate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{
-		"scope": scopeOf(access), "status": result.Status, "message": result.Message,
+		"scope": scopeOf(access), "rowId": rowID.String(), "certificateId": result.CertificateID.String(),
+		"status": result.Status, "message": result.Message,
 	})
 }
 
@@ -478,9 +479,9 @@ type preferenceDTO struct {
 }
 
 type notificationsDTO struct {
-	Scope         scopeDTO        `json:"scope"`
+	Scope         scopeDTO          `json:"scope"`
 	Notifications []notificationDTO `json:"notifications"`
-	Preferences   []preferenceDTO `json:"preferences"`
+	Preferences   []preferenceDTO   `json:"preferences"`
 	QuietHours    struct {
 		From     string `json:"from"`
 		To       string `json:"to"`
@@ -578,8 +579,8 @@ type reportDefinitionDTO struct {
 }
 
 type reportCatalogDTO struct {
-	Scope       scopeDTO             `json:"scope"`
-	Period      struct {
+	Scope  scopeDTO `json:"scope"`
+	Period struct {
 		Label string `json:"label"`
 		From  string `json:"from"`
 		To    string `json:"to"`
@@ -633,8 +634,8 @@ type exportJobDTO struct {
 }
 
 type exportJobsDTO struct {
-	Scope       scopeDTO             `json:"scope"`
-	Jobs        []exportJobDTO       `json:"jobs"`
+	Scope       scopeDTO              `json:"scope"`
+	Jobs        []exportJobDTO        `json:"jobs"`
 	Definitions []reportDefinitionDTO `json:"definitions"`
 }
 
@@ -689,8 +690,13 @@ func (h *Handler) RequestExport(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, r, http.StatusCreated, map[string]any{
-		"scope": scopeOf(access), "created": result.Created, "status": result.Status, "message": result.Message,
+	status := http.StatusOK
+	if result.Created {
+		status = http.StatusCreated
+	}
+	httpapi.WriteJSON(w, r, status, map[string]any{
+		"scope": scopeOf(access), "jobId": result.JobID.String(), "definitionId": result.DefinitionID, "format": result.Format,
+		"created": result.Created, "status": result.Status, "message": result.Message,
 	})
 }
 

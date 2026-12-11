@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "checks": [
+    {
+      "id": "BE00-01",
+      "status": "PASS",
+      "evidence": "inventory.md"
+    },
+    {
+      "id": "BE00-02",
+      "status": "PASS",
+      "evidence": "runner-contract.md"
+    },
+    {
+      "id": "BE00-03",
+      "status": "PASS",
+      "evidence": "harness-verification.md"
+    },
+    {
+      "id": "BE00-04",
+      "status": "PASS",
+      "evidence": "final-review.md",
+      "implementer": "OpenCode main agent (BE00 implementation)",
+      "reviewers": [
+        "Independent security reviewer (subagent ses_da51a64f2ffewH2Cc3P155vqPT)",
+        "Independent architecture reviewer (subagent ses_da51a64f1ffeUtNBMwcMF7xthh)"
+      ]
+    },
+    {
+      "id": "BE00-R01",
+      "status": "ACCEPTED_BLOCKER",
+      "evidence": "dev-reconciliation.md",
+      "detail": "Authoritative histories are unavailable. Inspect each intended existing target read-only and obtain owner-approved identity/order and forward reconciliation for 000004, 000020, and 000021 before any writes. Never infer applied records."
+    },
+    {
+      "id": "BE00-R02",
+      "status": "BLOCKED",
+      "detail": "Full checked-in bundle install using the final deployment artifact is not verified. Resolve duplicate identities and reviewed execution of procedural SQL; prove clean install, retry, permissions, RLS, and failure recovery."
+    },
+    {
+      "id": "BE00-R03",
+      "status": "NOT_RUN",
+      "detail": "Verify representative authorized upgrade and final-runner backup restore with preserved data, ledger, permissions, RLS, and follow-on upgrade. Existing environments remain blocked by BE00-R01."
+    },
+    {
+      "id": "BE00-R04",
+      "status": "NOT_RUN",
+      "detail": "Build the migration job image and verify it on the target runtime, including job and role separation and deployment/recovery procedure. Linux cross-compilation is not image or runtime evidence."
+    },
+    {
+      "id": "BE00-R05",
+      "status": "BLOCKED",
+      "detail": "Review and verify least-privilege outbox separation, tenant/runtime RLS, and delivery semantics. Existing fail-closed relay containment does not remediate the permissive outbox policy or verify delivery."
+    },
+    {
+      "id": "BE00-R06",
+      "status": "BLOCKED",
+      "detail": "Final independent security and architecture reviews of the exact artifact, SQL/dependency trust, privileges, transaction and recovery strategy, and deployment evidence are pending. G0–G5 stay separate."
+    }
+  ]
+}

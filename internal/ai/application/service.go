@@ -209,6 +209,34 @@ func (s *Service) UpdatePolicy(ctx context.Context, actor authn.Actor, access Wo
 	return *policy, nil
 }
 
+func (s *Service) UpdateRetention(ctx context.Context, actor authn.Actor, access WorkspaceAccess, days int) (domain.Policy, error) {
+	if !domain.CanManagePolicy(access.Role) {
+		return domain.Policy{}, apperror.New(apperror.CodeDenied, "AI policy requires a tenant administrator grant")
+	}
+	if err := s.ensureAI(ctx, actor, access); err != nil {
+		return domain.Policy{}, err
+	}
+	if days < 1 || days > domain.MaxRetentionDays {
+		return domain.Policy{}, apperror.New(apperror.CodeValidation, "retentionDays must be between 1 and 3650")
+	}
+	policy := domain.DefaultPolicy(access.TenantID)
+	policy.ID = uuid.New()
+	policy.RetentionDays = days
+	policy.UpdatedBy = &actor.UserID
+	policy.UpdatedAt = s.now()
+	policy.CreatedAt = policy.UpdatedAt
+	var saved domain.Policy
+	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
+		var err error
+		saved, err = s.repos.For(exec).Policies().UpdateRetention(ctx, policy)
+		return err
+	})
+	if err != nil {
+		return domain.Policy{}, err
+	}
+	return saved, nil
+}
+
 func (s *Service) recordUsage(ctx context.Context, actor authn.Actor, access WorkspaceAccess, feature, model, status string, inputTokens, outputTokens int) (*domain.UsageEvent, error) {
 	event := &domain.UsageEvent{
 		ID:           uuid.New(),

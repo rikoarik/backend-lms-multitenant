@@ -144,14 +144,15 @@ func TestConsentRules(t *testing.T) {
 }
 
 func TestModerationPolicy(t *testing.T) {
-	if !CanModerate("instructor", false) {
-		t.Fatal("instructor may moderate")
+	for _, role := range []string{"owner", "admin"} {
+		if !CanModerate(role) {
+			t.Fatalf("%s must be able to moderate", role)
+		}
 	}
-	if !CanModerate("learner", true) {
-		t.Fatal("the host may always moderate")
-	}
-	if CanModerate("learner", false) {
-		t.Fatal("a learner who is not the host must not moderate")
+	for _, role := range []string{"branch_admin", "instructor", "learner"} {
+		if CanModerate(role) {
+			t.Fatalf("%s must not moderate without a verified resource grant", role)
+		}
 	}
 	if err := ValidateModeration(ModerationMute, "  "); err == nil {
 		t.Fatal("reason must be required")

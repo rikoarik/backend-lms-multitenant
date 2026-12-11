@@ -4,6 +4,7 @@
 package http
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -32,6 +33,7 @@ func NewHandler(svc *heApp.Service, workspaces heApp.WorkspaceAccessor) *Handler
 // TenantRoutes mounts authenticated higher-education routes.
 func (h *Handler) TenantRoutes(r chi.Router) {
 	r.Get("/tenants/{tenantSlug}/higher-education/academic", h.Academic)
+	r.Get("/tenants/{tenantSlug}/higher-education/academic/setup", h.AcademicSetup)
 	r.Post("/tenants/{tenantSlug}/higher-education/programs", h.CreateProgram)
 	r.Get("/tenants/{tenantSlug}/higher-education/programs/{programId}/curriculum", h.Curriculum)
 	r.Post("/tenants/{tenantSlug}/higher-education/programs/{programId}/curriculum", h.AddCurriculumCourse)
@@ -286,11 +288,22 @@ type academicResponse struct {
 }
 
 func (h *Handler) Academic(w http.ResponseWriter, r *http.Request) {
+	h.readAcademic(w, r, h.svc.Academic)
+}
+
+func (h *Handler) AcademicSetup(w http.ResponseWriter, r *http.Request) {
+	h.readAcademic(w, r, h.svc.AcademicSetup)
+}
+
+func (h *Handler) readAcademic(
+	w http.ResponseWriter, r *http.Request,
+	read func(context.Context, authn.Actor, heApp.WorkspaceAccess) (heApp.AcademicView, error),
+) {
 	access, actor, ok := h.requireAccess(w, r)
 	if !ok {
 		return
 	}
-	view, err := h.svc.Academic(r.Context(), actor, access)
+	view, err := read(r.Context(), actor, access)
 	if err != nil {
 		httpapi.WriteError(w, r, err)
 		return

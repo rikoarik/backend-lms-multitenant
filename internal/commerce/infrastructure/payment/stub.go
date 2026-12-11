@@ -11,11 +11,12 @@ import (
 	"encoding/json"
 
 	commerceApp "github.com/dexotic/dexotic-lms/internal/commerce/application"
+	"github.com/dexotic/dexotic-lms/internal/commerce/domain"
 	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
 )
 
 // StubProvider is the provider name recorded on stub payments and events.
-const StubProvider = "local-stub"
+const StubProvider = domain.LocalStubProvider
 
 // SignatureHeader is the deterministic local signature header. A real adapter
 // replaces it with the provider's own verification scheme.
@@ -82,6 +83,8 @@ func (s *Stub) VerifyWebhook(_ context.Context, headers map[string]string, body 
 		AmountMinor: in.AmountMinor, Currency: in.Currency, Raw: body,
 	}, nil
 }
+
+func (*Stub) RefundProvider() (string, bool) { return StubProvider, true }
 
 // Refund derives a stable provider refund id from the server idempotency key.
 func (s *Stub) Refund(_ context.Context, in commerceApp.RefundInput) (commerceApp.RefundResult, error) {

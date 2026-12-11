@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/dexotic/dexotic-lms/internal/learning/domain"
+	"github.com/dexotic/dexotic-lms/internal/shared/apperror"
 	"github.com/dexotic/dexotic-lms/internal/shared/authn"
 	"github.com/dexotic/dexotic-lms/internal/shared/db"
 )
@@ -97,9 +98,10 @@ func (openGate) LearningEnabled(context.Context, uuid.UUID, uuid.UUID) (bool, er
 // stubRepos implements every repository port. Unused methods fail loudly so a
 // test never silently depends on a method it did not configure.
 type stubRepos struct {
-	courses     []domain.Course
-	offerings   []domain.Offering
-	enrollments []domain.Enrollment
+	courses       []domain.Course
+	offerings     []domain.Offering
+	enrollments   []domain.Enrollment
+	enrollmentErr error
 }
 
 func (s stubRepos) Courses() CourseRepo     { return stubCourses{s} }
@@ -120,6 +122,9 @@ func (c stubCourses) Get(_ context.Context, _, id uuid.UUID) (*domain.Course, er
 		}
 	}
 	panic("unused Get")
+}
+func (c stubCourses) GetForUpdate(ctx context.Context, tenantID, id uuid.UUID) (*domain.Course, error) {
+	return c.Get(ctx, tenantID, id)
 }
 func (c stubCourses) List(context.Context, uuid.UUID, *uuid.UUID) ([]domain.Course, error) {
 	return c.s.courses, nil
@@ -182,8 +187,17 @@ func (stubEnrollments) Get(context.Context, uuid.UUID, uuid.UUID) (*domain.Enrol
 func (stubEnrollments) GetByOfferingEmail(context.Context, uuid.UUID, uuid.UUID, string) (*domain.Enrollment, error) {
 	panic("unused")
 }
-func (stubEnrollments) GetByOfferingLearner(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (*domain.Enrollment, error) {
-	panic("unused")
+func (e stubEnrollments) GetByOfferingLearner(_ context.Context, _, offeringID, learnerID uuid.UUID) (*domain.Enrollment, error) {
+	if e.s.enrollmentErr != nil {
+		return nil, e.s.enrollmentErr
+	}
+	for i := range e.s.enrollments {
+		enrollment := &e.s.enrollments[i]
+		if enrollment.OfferingID == offeringID && enrollment.LearnerUserID != nil && *enrollment.LearnerUserID == learnerID {
+			return enrollment, nil
+		}
+	}
+	return nil, apperror.New(apperror.CodeNotFound, "enrollment not found")
 }
 func (e stubEnrollments) ListForOffering(context.Context, uuid.UUID, uuid.UUID) ([]domain.Enrollment, error) {
 	return e.s.enrollments, nil

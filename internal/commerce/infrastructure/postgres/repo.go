@@ -205,7 +205,7 @@ func (r *CartRepo) OpenCart(ctx context.Context, tenantID, userID uuid.UUID) (*c
 	return c, nil
 }
 
-// OpenCartForUpdate locks the open cart for checkout.
+// OpenCartForUpdate rechecks open status after any competing cart write commits.
 func (r *CartRepo) OpenCartForUpdate(ctx context.Context, tenantID, userID uuid.UUID) (*commerceDomain.Cart, error) {
 	row := r.exec.QueryRow(ctx, cartSelect+` WHERE tenant_id = $1 AND user_id = $2 AND status = 'open' FOR UPDATE`, tenantID, userID)
 	c, err := scanCart(row)
@@ -226,17 +226,20 @@ func (r *CartRepo) Insert(ctx context.Context, c *commerceDomain.Cart) error {
 }
 
 const cartItemSelect = `SELECT ci.id, ci.tenant_id, ci.cart_id, ci.product_id, p.offering_id,
-	ci.quantity, p.title, pr.amount_minor, pr.currency, ci.created_at
+	ci.quantity, p.title, COALESCE(pr.amount_minor, 0), COALESCE(pr.currency, ''), pr.id, p.status
 FROM cart_items ci
 JOIN commerce_products p ON p.tenant_id = ci.tenant_id AND p.id = ci.product_id
-JOIN commerce_prices pr ON pr.tenant_id = ci.tenant_id AND pr.product_id = ci.product_id AND pr.active`
+LEFT JOIN commerce_prices pr ON pr.tenant_id = ci.tenant_id AND pr.product_id = ci.product_id AND pr.active`
 
 func scanCartItem(row pgx.Row) (*commerceDomain.CartItem, error) {
 	var item commerceDomain.CartItem
-	var createdAt time.Time
+	var priceID *uuid.UUID
 	if err := row.Scan(&item.ID, &item.TenantID, &item.CartID, &item.ProductID, &item.OfferingID,
-		&item.Quantity, &item.Title, &item.UnitAmountMinor, &item.Currency, &createdAt); err != nil {
+		&item.Quantity, &item.Title, &item.UnitAmountMinor, &item.Currency, &priceID, &item.ProductStatus); err != nil {
 		return nil, err
+	}
+	if priceID != nil {
+		item.PriceID = *priceID
 	}
 	return &item, nil
 }
@@ -333,12 +336,12 @@ func (r *CartRepo) MarkConverted(ctx context.Context, tenantID, cartID uuid.UUID
 type OrderRepo struct{ exec db.Executor }
 
 const orderSelect = `SELECT id, tenant_id, user_id, status, currency, total_minor, idempotency_key,
-	created_at, updated_at, paid_at, fulfilled_at, canceled_at FROM orders`
+	COALESCE(checkout_cart_revision, ''), created_at, updated_at, paid_at, fulfilled_at, canceled_at FROM orders`
 
 func scanOrder(row pgx.Row) (*commerceDomain.Order, error) {
 	var o commerceDomain.Order
 	if err := row.Scan(&o.ID, &o.TenantID, &o.UserID, &o.Status, &o.Currency, &o.TotalMinor,
-		&o.IdempotencyKey, &o.CreatedAt, &o.UpdatedAt, &o.PaidAt, &o.FulfilledAt, &o.CanceledAt); err != nil {
+		&o.IdempotencyKey, &o.CartRevision, &o.CreatedAt, &o.UpdatedAt, &o.PaidAt, &o.FulfilledAt, &o.CanceledAt); err != nil {
 		return nil, err
 	}
 	return &o, nil
@@ -347,9 +350,9 @@ func scanOrder(row pgx.Row) (*commerceDomain.Order, error) {
 // Insert stores the order header.
 func (r *OrderRepo) Insert(ctx context.Context, o *commerceDomain.Order) error {
 	_, err := r.exec.Exec(ctx, `INSERT INTO orders
-		(id, tenant_id, user_id, status, currency, total_minor, idempotency_key, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		o.ID, o.TenantID, o.UserID, o.Status, o.Currency, o.TotalMinor, o.IdempotencyKey, o.CreatedAt, o.UpdatedAt)
+		(id, tenant_id, user_id, status, currency, total_minor, idempotency_key, checkout_cart_revision, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10)`,
+		o.ID, o.TenantID, o.UserID, o.Status, o.Currency, o.TotalMinor, o.IdempotencyKey, o.CartRevision, o.CreatedAt, o.UpdatedAt)
 	return db.MapError(err, "order not found")
 }
 

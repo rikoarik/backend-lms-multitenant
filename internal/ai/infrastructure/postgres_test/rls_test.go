@@ -271,6 +271,7 @@ func TestAIRepositoryScopedReads(t *testing.T) {
 		ID: uuid.New(), TenantID: tenantB, Enabled: true,
 		AllowedModels: []string{"model-b"}, DefaultModel: "model-b",
 		RetentionDays: 30, UpdatedBy: &userB,
+		TutorInstructions: "Use the published lesson", AuthoringInstructions: "Draft only",
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
 	if err := policy.Normalize(); err != nil {
@@ -312,6 +313,20 @@ func TestAIRepositoryScopedReads(t *testing.T) {
 	if got == nil || got.DefaultModel != "model-b" {
 		t.Fatalf("policy round-trip failed: %+v", got)
 	}
+	patch := aiDomain.DefaultPolicy(tenantB)
+	patch.ID, patch.RetentionDays, patch.UpdatedBy = uuid.New(), 14, &userB
+	patch.CreatedAt, patch.UpdatedAt = now, now
+	saved, err := repos.Policies().UpdateRetention(ctx, patch)
+	if err != nil {
+		t.Fatalf("update retention: %v", err)
+	}
+	if saved.ID != got.ID || !saved.CreatedAt.Equal(got.CreatedAt) ||
+		saved.UpdatedBy == nil || *saved.UpdatedBy != userB || !saved.UpdatedAt.Equal(now.Truncate(time.Microsecond)) ||
+		saved.RetentionDays != 14 || !saved.Enabled || saved.DefaultModel != "model-b" ||
+		len(saved.AllowedModels) != 1 || saved.AllowedModels[0] != "model-b" ||
+		saved.TutorInstructions != policy.TutorInstructions || saved.AuthoringInstructions != policy.AuthoringInstructions {
+		t.Fatalf("retention update did not preserve the policy: %+v", saved)
+	}
 	if other, err := repos.Policies().Get(ctx, tenantA); err != nil {
 		t.Fatalf("get other policy: %v", err)
 	} else if other != nil {
@@ -348,4 +363,35 @@ func TestAIRepositoryScopedReads(t *testing.T) {
 		t.Fatalf("want conflict, got %v", err)
 	}
 	_ = tx.Rollback(ctx)
+}
+
+func TestAIUpdateRetentionRejectsCrossTenantWrite(t *testing.T) {
+	ctx := context.Background()
+	pool := openPool(t)
+	ensureRuntimeRole(t, ctx, pool)
+	suffix := uuid.NewString()[:8]
+	owner := createTenant(t, ctx, pool, "ai-retention-owner", suffix)
+	other := createTenant(t, ctx, pool, "ai-retention-other", suffix)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM tenants WHERE id IN ($1,$2)`, owner, other)
+	})
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SET LOCAL ROLE `+appRole); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id',$1,true)`, owner.String()); err != nil {
+		t.Fatal(err)
+	}
+	policy := aiDomain.DefaultPolicy(other)
+	policy.ID = uuid.New()
+	policy.CreatedAt = time.Now().UTC()
+	policy.UpdatedAt = policy.CreatedAt
+	if _, err := aiPg.NewFactory().For(tx).Policies().UpdateRetention(ctx, policy); err == nil {
+		t.Fatal("retention must not be writable in another tenant's scope")
+	}
 }

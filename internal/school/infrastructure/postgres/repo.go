@@ -65,7 +65,7 @@ const guardianCols = `g.id, g.guardian_user_id,
   g.learner_user_id,
   COALESCE(NULLIF(lu.display_name, ''), lu.email::text, ''),
   g.relationship, g.state, g.consent_state, g.consent_policy,
-  g.consent_granted_at, g.verified_at, g.revoke_reason, g.created_at`
+  g.consent_granted_at, g.verified_at, COALESCE(g.revoke_reason, ''), g.created_at`
 
 func scanGuardian(row pgx.Row) (*schoolDomain.Guardian, error) {
 	var g schoolDomain.Guardian
@@ -80,8 +80,8 @@ func scanGuardian(row pgx.Row) (*schoolDomain.Guardian, error) {
 func (r *GuardianRepo) List(ctx context.Context, tenantID uuid.UUID) ([]schoolDomain.Guardian, error) {
 	rows, err := r.exec.Query(ctx, `SELECT `+guardianCols+`
 		FROM school_guardians g
-		JOIN users gu ON gu.id = g.guardian_user_id
-		JOIN users lu ON lu.id = g.learner_user_id
+		LEFT JOIN users gu ON gu.id = g.guardian_user_id
+		LEFT JOIN users lu ON lu.id = g.learner_user_id
 		WHERE g.tenant_id = $1
 		ORDER BY lu.display_name, gu.display_name`, tenantID)
 	if err != nil {
@@ -102,8 +102,8 @@ func (r *GuardianRepo) List(ctx context.Context, tenantID uuid.UUID) ([]schoolDo
 func (r *GuardianRepo) ListForGuardian(ctx context.Context, tenantID, guardianID uuid.UUID) ([]schoolDomain.Guardian, error) {
 	rows, err := r.exec.Query(ctx, `SELECT `+guardianCols+`
 		FROM school_guardians g
-		JOIN users gu ON gu.id = g.guardian_user_id
-		JOIN users lu ON lu.id = g.learner_user_id
+		LEFT JOIN users gu ON gu.id = g.guardian_user_id
+		LEFT JOIN users lu ON lu.id = g.learner_user_id
 		WHERE g.tenant_id = $1 AND g.guardian_user_id = $2
 		ORDER BY lu.display_name`, tenantID, guardianID)
 	if err != nil {
@@ -124,8 +124,8 @@ func (r *GuardianRepo) ListForGuardian(ctx context.Context, tenantID, guardianID
 func (r *GuardianRepo) Get(ctx context.Context, tenantID, id uuid.UUID) (*schoolDomain.Guardian, error) {
 	row := r.exec.QueryRow(ctx, `SELECT `+guardianCols+`
 		FROM school_guardians g
-		JOIN users gu ON gu.id = g.guardian_user_id
-		JOIN users lu ON lu.id = g.learner_user_id
+		LEFT JOIN users gu ON gu.id = g.guardian_user_id
+		LEFT JOIN users lu ON lu.id = g.learner_user_id
 		WHERE g.tenant_id = $1 AND g.id = $2`, tenantID, id)
 	g, err := scanGuardian(row)
 	if err != nil {
@@ -231,8 +231,20 @@ func (r *YearRepo) List(ctx context.Context, tenantID uuid.UUID) ([]schoolDomain
 }
 
 func (r *YearRepo) Get(ctx context.Context, tenantID, id uuid.UUID) (*schoolDomain.AcademicYear, error) {
+	return r.get(ctx, tenantID, id, "")
+}
+
+func (r *YearRepo) GetForUpdate(ctx context.Context, tenantID, id uuid.UUID) (*schoolDomain.AcademicYear, error) {
+	return r.get(ctx, tenantID, id, " FOR NO KEY UPDATE")
+}
+
+func (r *YearRepo) GetForShare(ctx context.Context, tenantID, id uuid.UUID) (*schoolDomain.AcademicYear, error) {
+	return r.get(ctx, tenantID, id, " FOR SHARE")
+}
+
+func (r *YearRepo) get(ctx context.Context, tenantID, id uuid.UUID, lock string) (*schoolDomain.AcademicYear, error) {
 	row := r.exec.QueryRow(ctx, `SELECT `+yearCols+` FROM school_academic_years
-		WHERE tenant_id = $1 AND id = $2`, tenantID, id)
+		WHERE tenant_id = $1 AND id = $2`+lock, tenantID, id)
 	y, err := scanYear(row)
 	if err != nil {
 		return nil, db.MapError(err, "academic year not found")
@@ -317,6 +329,15 @@ func (r *TermRepo) Get(ctx context.Context, tenantID, id uuid.UUID) (*schoolDoma
 	row := r.exec.QueryRow(ctx, `SELECT `+termCols+` FROM school_terms
 		WHERE tenant_id = $1 AND id = $2`, tenantID, id)
 	t, err := scanTerm(row)
+	if err != nil {
+		return nil, db.MapError(err, "term not found")
+	}
+	return t, nil
+}
+
+func (r *TermRepo) GetForAttendance(ctx context.Context, tenantID, id uuid.UUID) (*schoolDomain.Term, error) {
+	t, err := scanTerm(r.exec.QueryRow(ctx, `SELECT `+termCols+` FROM school_terms
+		WHERE tenant_id = $1 AND id = $2 FOR SHARE`, tenantID, id))
 	if err != nil {
 		return nil, db.MapError(err, "term not found")
 	}
@@ -470,7 +491,7 @@ func (r *ClassRepo) Create(ctx context.Context, c *schoolDomain.Class) error {
 type RosterRepo struct{ exec db.Executor }
 
 func (r *RosterRepo) List(ctx context.Context, tenantID, classID uuid.UUID) ([]schoolDomain.RosterMember, error) {
-	rows, err := r.exec.Query(ctx, `SELECT user_id, display_name, email, member_role, state
+	rows, err := r.exec.Query(ctx, `SELECT user_id, COALESCE(display_name,''), COALESCE(email,''), member_role, state
 		FROM school_class_roster_view
 		WHERE tenant_id = $1 AND class_id = $2
 		ORDER BY member_role DESC, display_name`, tenantID, classID)
@@ -487,6 +508,18 @@ func (r *RosterRepo) List(ctx context.Context, tenantID, classID uuid.UUID) ([]s
 		out = append(out, m)
 	}
 	return out, db.MapError(rows.Err(), "roster")
+}
+
+func (r *RosterRepo) LockActiveLearner(ctx context.Context, tenantID, classID, learnerID uuid.UUID) error {
+	var userID uuid.UUID
+	err := r.exec.QueryRow(ctx, `SELECT user_id FROM school_roster_members
+		WHERE tenant_id = $1 AND class_id = $2 AND user_id = $3
+		  AND member_role = 'learner' AND state = 'active'
+		FOR SHARE`, tenantID, classID, learnerID).Scan(&userID)
+	if err == pgx.ErrNoRows {
+		return apperror.New(apperror.CodeDenied, "the learner is not active in this class")
+	}
+	return db.MapError(err, "class learner")
 }
 
 func (r *RosterRepo) ListLearnersByTerm(ctx context.Context, tenantID, termID uuid.UUID) ([]schoolApp.LearnerPlacement, error) {
@@ -589,16 +622,20 @@ func (r *AttendanceRepo) List(ctx context.Context, tenantID, classID uuid.UUID, 
 	return out, db.MapError(rows.Err(), "attendance")
 }
 
-func (r *AttendanceRepo) Upsert(ctx context.Context, tenantID uuid.UUID, a *schoolDomain.AttendanceRecord, actorID uuid.UUID, at time.Time) error {
-	_, err := r.exec.Exec(ctx, `INSERT INTO school_attendance
+func (r *AttendanceRepo) Insert(ctx context.Context, tenantID uuid.UUID, a *schoolDomain.AttendanceRecord, actorID uuid.UUID, at time.Time) error {
+	tag, err := r.exec.Exec(ctx, `INSERT INTO school_attendance
 		(id, tenant_id, class_id, term_id, learner_user_id, session_date, state, source, minutes, correction_reason, recorded_by, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
-		ON CONFLICT (tenant_id, class_id, learner_user_id, session_date)
-		DO UPDATE SET state = EXCLUDED.state, source = EXCLUDED.source, minutes = EXCLUDED.minutes,
-		  correction_reason = EXCLUDED.correction_reason, recorded_by = EXCLUDED.recorded_by, updated_at = EXCLUDED.updated_at`,
+		ON CONFLICT (tenant_id, class_id, learner_user_id, session_date) DO NOTHING`,
 		a.ID, tenantID, a.ClassID, a.TermID, a.LearnerUserID, a.SessionDate, a.State, a.Source,
 		a.Minutes, a.CorrectionReason, actorID, at)
-	return db.MapError(err, "attendance")
+	if err != nil {
+		return db.MapError(err, "attendance")
+	}
+	if tag.RowsAffected() == 0 {
+		return apperror.New(apperror.CodeConflict, "attendance already exists for this learner and date")
+	}
+	return nil
 }
 
 func (r *AttendanceRepo) Summary(ctx context.Context, tenantID, termID, learnerID uuid.UUID) (schoolDomain.AttendanceSummary, error) {

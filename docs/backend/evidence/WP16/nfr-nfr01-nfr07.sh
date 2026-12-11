@@ -24,18 +24,45 @@ pass=0; fail=0
 ok()   { echo "PASS  $1"; pass=$((pass+1)); }
 bad()  { echo "FAIL  $1"; fail=$((fail+1)); [ -n "${BODY:-}" ] && echo "      body: $(printf '%s' "$BODY" | head -c 400)"; }
 req() {
-  local method="$1" path="$2" token="${3:-}" body="${4:-}"
-  local args=(-sS -o "$RESPONSE_FILE" -w '%{http_code}' -X "$method" "$BASE$path")
-  [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
-  [ -n "$body" ] && args+=(-H 'Content-Type: application/json' -d "$body")
-  STATUS="$(curl "${args[@]}")"
-  BODY="$(cat "$RESPONSE_FILE")"
+  local method="$1" path="$2" token="${3:-}" body="${4:-}" attempt=0
+  while :; do
+    local args=(-sS -o "$RESPONSE_FILE" -w '%{http_code}' -X "$method" "$BASE$path")
+    [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
+    [ -n "$body" ] && args+=(-H 'Content-Type: application/json' -d "$body")
+    STATUS="$(curl "${args[@]}")"
+    BODY="$(cat "$RESPONSE_FILE")"
+    if [ "$STATUS" != "429" ] || [ $attempt -ge 4 ]; then break; fi
+    attempt=$((attempt+1)); sleep 62
+  done
 }
 denied() { # label expected-denied-statuses...
   local label="$1"; shift
   case " $* " in *" $STATUS "*) ok "$label denied ($STATUS)";; *) bad "$label NOT denied (got $STATUS)";; esac
 }
 sign_body() { printf '%s' "local-stub|$1" | shasum -a 256 | awk '{print $1}'; }
+
+
+# Provisioning requires a verified actor email; verify fixture provisioners
+# (and paid-access learners) through the local delivery sink.
+verify_user() {
+  local email="$1" hash file code tries=0
+  [ -n "${WP16_INBOX_DIR:-}" ] || { echo "WP16_INBOX_DIR required" >&2; return 1; }
+  hash=$(printf '%s\nemail_verification' "$email" | shasum -a 256 | awk '{print $1}')
+  file="$WP16_INBOX_DIR/$hash.json"
+  rm -f "$file"
+  req POST /auth/email-verification/request "" "{\"email\":\"$email\"}"
+  while [ ! -f "$file" ] && [ $tries -lt 60 ]; do sleep 0.5; tries=$((tries+1)); done
+  [ -f "$file" ] || { echo "verify inbox missing: $email" >&2; return 1; }
+  code=$(jq -r '.token // .Token // empty' "$file")
+  req POST /auth/email-verification/confirm "" "{\"token\":\"$code\"}"
+  if [ "$STATUS" != "200" ]; then
+    req POST /auth/sign-in "" "{\"email\":\"$email\",\"password\":\"$PASS\"}"
+    _vtok="$(printf '%s' "$BODY" | jq -r '.data.token // empty')"
+    req GET /auth/me "$_vtok"
+    [ "$(printf '%s' "$BODY" | jq -r '.data.user.emailVerified // empty')" = "true" ] && return 0
+  fi
+  [ "$STATUS" = "200" ]
+}
 
 echo "== fixture: two tenants + memberships =="
 for spec in "aowner:$A_OWNER" "amember:$A_MEMBER" "bowner:$B_OWNER" "stranger:$STRANGER"; do
@@ -48,13 +75,16 @@ for spec in "aowner:$A_OWNER" "amember:$A_MEMBER" "bowner:$B_OWNER" "stranger:$S
     bowner) T_BOWN="$token" ;; stranger) T_STR="$token" ;;
   esac
 done
+verify_user "$A_OWNER"
+verify_user "$B_OWNER"
+verify_user "$A_MEMBER"
 req POST /auth/sign-in "" "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$PASS\"}"
 T_ADM="$(printf '%s' "$BODY" | jq -r '.data.token // empty')"
 req POST /tenants/provision "$T_AOWN" "{\"organizationName\":\"Sec A\",\"slug\":\"$SLUG_A\",\"preset\":\"school\",\"ownerEmail\":\"$A_OWNER\",\"branchName\":\"Main\"}"
 TEN_A="$(printf '%s' "$BODY" | jq -r '.data.tenant.id // empty')"
 req POST /tenants/provision "$T_BOWN" "{\"organizationName\":\"Sec B\",\"slug\":\"$SLUG_B\",\"preset\":\"school\",\"ownerEmail\":\"$B_OWNER\",\"branchName\":\"Main\"}"
 TEN_B="$(printf '%s' "$BODY" | jq -r '.data.tenant.id // empty')"
-EFFECTIVE="$(date -u -v+1d +%Y-%m-%dT%H:%M:%SZ)"
+EFFECTIVE="$(date -u -v-10S +%Y-%m-%dT%H:%M:%SZ)"
 for mod in learning community; do
   req PUT /platform/modules/$mod "$T_ADM" "{\"name\":\"$mod\",\"category\":\"x\",\"description\":\"x\",\"core\":false,\"status\":\"enabled\",\"dependencies\":[]}"
 done
@@ -130,7 +160,8 @@ PAID_OFF="$(printf '%s' "$BODY" | jq -r '.data.offering.id // empty')"
 req POST "/tenants/$SLUG_A/commerce/products" "$T_AOWN" "{\"offeringId\":\"$PAID_OFF\",\"slug\":\"sec-prod-$SUF\",\"title\":\"Sec\",\"description\":\"d\",\"status\":\"active\",\"priceMinor\":100000,\"currency\":\"IDR\"}"
 PROD="$(printf '%s' "$BODY" | jq -r '.data.product.id // empty')"
 req POST "/tenants/$SLUG_A/commerce/cart/items" "$T_AMEM" "{\"productId\":\"$PROD\",\"quantity\":1}"
-req POST "/tenants/$SLUG_A/commerce/checkout" "$T_AMEM" "{\"idempotencyKey\":\"wp16-sec-checkout-$SUF\"}"
+CART_REV="$(printf '%s' "$BODY" | jq -r '.data.cart.revision // empty')"
+req POST "/tenants/$SLUG_A/commerce/checkout" "$T_AMEM" "{\"idempotencyKey\":\"wp16-sec-checkout-$SUF\",\"cartRevision\":\"$CART_REV\"}"
 ORDER="$(printf '%s' "$BODY" | jq -r '.data.order.id // empty')"
 INTENT="$(printf '%s' "$BODY" | jq -r '.data.payment.intentId // empty')"
 TOTAL="$(printf '%s' "$BODY" | jq -r '.data.order.totalMinor // empty')"

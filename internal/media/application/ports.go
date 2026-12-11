@@ -32,6 +32,7 @@ type WorkspaceAccessor interface {
 }
 
 type AssetRepo interface {
+	LockUploadReservations(ctx context.Context, tenantID uuid.UUID) error
 	Create(ctx context.Context, a *domain.Asset) error
 	Get(ctx context.Context, tenantID, id uuid.UUID) (*domain.Asset, error)
 	ListForTenant(ctx context.Context, tenantID uuid.UUID) ([]domain.Asset, error)
@@ -42,7 +43,7 @@ type AssetRepo interface {
 
 type UploadRepo interface {
 	Create(ctx context.Context, s *domain.UploadSession) error
-	GetByHash(ctx context.Context, hash string) (*domain.UploadSession, error)
+	LockByHash(ctx context.Context, hash string) (*domain.UploadSession, error)
 	Consume(ctx context.Context, id uuid.UUID, at time.Time) error
 }
 
@@ -110,7 +111,7 @@ type Transcoder interface {
 	Process(ctx context.Context, source, outDir string, kind domain.Kind) ([]domain.VariantSpec, error)
 }
 
-// Quota reports the tenant storage ceiling in bytes; 0 means no published limit.
+// Quota returns nil only when the plan has no published storage limit.
 type Quota interface {
-	StorageLimitBytes(ctx context.Context, actorID, tenantID uuid.UUID) (int64, error)
+	StorageLimitBytes(ctx context.Context, actorID, tenantID uuid.UUID) (*int64, error)
 }

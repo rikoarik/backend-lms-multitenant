@@ -42,6 +42,11 @@ type ModuleGate interface {
 	LearningEnabled(ctx context.Context, actorID, tenantID uuid.UUID) (bool, error)
 }
 
+// ParticipationEligibility checks enrollment inside the caller's tenant transaction.
+type ParticipationEligibility interface {
+	CheckUnscopedOfferingEnrollmentInTx(ctx context.Context, exec db.Executor, actor authn.Actor, tenantID, offeringID uuid.UUID) error
+}
+
 // RepoFactory binds repositories to a scoped executor.
 type RepoFactory interface {
 	For(exec db.Executor) Repos
@@ -204,8 +209,10 @@ type SessionsView struct {
 
 // ConsentState reports the caller's own consent for the session.
 type ConsentState struct {
-	Participation bool
-	Recording     bool
+	Participation          bool
+	Recording              bool
+	CanGrantParticipation  bool
+	CanRevokeParticipation bool
 }
 
 // SessionDetail is the LV-03 read model.

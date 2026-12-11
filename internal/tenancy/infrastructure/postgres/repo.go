@@ -86,6 +86,12 @@ func (r *MembershipRepo) FindByTenantAndUser(ctx context.Context, tenantID, user
 	return scanMembership(r.exec.QueryRow(ctx, `SELECT `+membershipCols+` FROM memberships WHERE tenant_id=$1 AND user_id=$2`, tenantID, userID))
 }
 
+// FindByTenantAndUserForUpdate holds the membership row until commit so a
+// concurrent revocation cannot land mid-transaction.
+func (r *MembershipRepo) FindByTenantAndUserForUpdate(ctx context.Context, tenantID, userID uuid.UUID) (*tenancyDomain.Membership, error) {
+	return scanMembership(r.exec.QueryRow(ctx, `SELECT `+membershipCols+` FROM memberships WHERE tenant_id=$1 AND user_id=$2 FOR SHARE`, tenantID, userID))
+}
+
 func scanMembership(row interface{ Scan(...any) error }) (*tenancyDomain.Membership, error) {
 	var m tenancyDomain.Membership
 	err := row.Scan(&m.ID, &m.TenantID, &m.UserID, &m.Role, &m.Status, &m.CreatedAt)

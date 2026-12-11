@@ -16,19 +16,19 @@ import (
 // Service implements the WP08 live use cases. Business rules live here and in
 // the domain package; handlers only decode input and map results.
 type Service struct {
-	repos  RepoFactory
-	tx     Transactor
-	clock  Clock
-	gate   ModuleGate
-	rtc    RTCProvider
-	sink   RecordingSink
-	policy Policy
+	repos       RepoFactory
+	tx          Transactor
+	clock       Clock
+	gate        ModuleGate
+	eligibility ParticipationEligibility
+	rtc         RTCProvider
+	sink        RecordingSink
+	policy      Policy
 }
 
-// NewService wires the live service. A nil provider or sink fails those
-// provider-dependent use cases closed with CodeUnavailable.
-func NewService(repos RepoFactory, tx Transactor, clock Clock, gate ModuleGate, rtc RTCProvider, sink RecordingSink, policy Policy) *Service {
-	return &Service{repos: repos, tx: tx, clock: clock, gate: gate, rtc: rtc, sink: sink, policy: policy.withDefaults()}
+// NewService wires the live service. Missing dependencies fail the affected actions closed.
+func NewService(repos RepoFactory, tx Transactor, clock Clock, gate ModuleGate, eligibility ParticipationEligibility, rtc RTCProvider, sink RecordingSink, policy Policy) *Service {
+	return &Service{repos: repos, tx: tx, clock: clock, gate: gate, eligibility: eligibility, rtc: rtc, sink: sink, policy: policy.withDefaults()}
 }
 
 // ensureLearning enforces the existing module entitlement. A missing resolver
@@ -181,8 +181,8 @@ func (s *Service) Sessions(ctx context.Context, actor authn.Actor, access Worksp
 	return out, nil
 }
 
-// Session returns one session. Staff also see participants, moderation and the
-// attendance tail; a learner sees only their own consent state.
+// Session returns member-visible metadata and the caller's consent state.
+// Only tenant-wide reviewers see the recording, participants and activity.
 func (s *Service) Session(ctx context.Context, actor authn.Actor, access WorkspaceAccess, sessionID uuid.UUID) (SessionDetail, error) {
 	if !domain.IsMemberRole(access.Role) {
 		return SessionDetail{}, apperror.New(apperror.CodeDenied, "you are not a member of this workspace")
@@ -213,8 +213,15 @@ func (s *Service) Session(ctx context.Context, actor authn.Actor, access Workspa
 		if err != nil {
 			return err
 		}
-		out.MyConsent = ConsentState{Participation: participation, Recording: recording}
-		if !domain.CanReadSession(access.Role) && !out.IsHost {
+		canGrant, err := s.canGrantParticipation(ctx, exec, actor, session, now)
+		if err != nil {
+			return err
+		}
+		out.MyConsent = ConsentState{
+			Participation: participation, Recording: recording,
+			CanGrantParticipation: canGrant, CanRevokeParticipation: canGrant && participation,
+		}
+		if !domain.CanReviewSession(access.Role) {
 			return nil
 		}
 		out.Recording, err = repos.Recordings().GetBySession(ctx, access.TenantID, sessionID)
@@ -297,6 +304,9 @@ func (s *Service) IssueJoin(ctx context.Context, actor authn.Actor, access Works
 	}
 	if err := s.ensureLearning(ctx, actor, access); err != nil {
 		return JoinGrant{}, err
+	}
+	if s.rtc == nil {
+		return JoinGrant{}, apperror.New(apperror.CodeUnavailable, "the real-time provider is not configured")
 	}
 	session, err := s.ensureRoom(ctx, actor, access, sessionID)
 	if err != nil {
@@ -412,20 +422,39 @@ func (s *Service) Consent(ctx context.Context, actor authn.Actor, access Workspa
 	if !domain.ValidConsentKind(in.Kind) {
 		return nil, apperror.New(apperror.CodeValidation, "kind must be participation or recording")
 	}
-	now := s.now()
 	var out *domain.Consent
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		session, err := repos.Sessions().Get(ctx, access.TenantID, sessionID)
+		session, err := repos.Sessions().GetForUpdate(ctx, access.TenantID, sessionID)
 		if err != nil {
 			return err
 		}
-		if session.DerivedState(now) == domain.StateCanceled {
+		if in.Kind == domain.ConsentParticipation {
+			if err := s.checkParticipation(ctx, exec, actor, session, s.now()); err != nil {
+				return err
+			}
+		} else if session.DerivedState(s.now()) == domain.StateCanceled {
 			return apperror.New(apperror.CodeConflict, "the live session was canceled")
 		}
 		existing, err := repos.Consents().Get(ctx, access.TenantID, sessionID, actor.UserID, in.Kind)
 		if err != nil && !notFound(err) {
 			return err
+		}
+		if in.Kind == domain.ConsentParticipation && !in.Granted {
+			if existing == nil {
+				return apperror.New(apperror.CodeConflict, "there is no participation consent to withdraw")
+			}
+			if !existing.Granted {
+				out = existing
+				return nil
+			}
+			in.NoticeVersion = existing.NoticeVersion
+		}
+		now := s.now()
+		if in.Kind == domain.ConsentParticipation {
+			if err := checkParticipationWindow(session, now); err != nil {
+				return err
+			}
 		}
 		consent := &domain.Consent{
 			ID: uuid.New(), TenantID: access.TenantID, SessionID: sessionID,
@@ -684,8 +713,8 @@ func (s *Service) Attendance(ctx context.Context, actor authn.Actor, access Work
 
 // AttendanceSnapshot is the staff review read model.
 func (s *Service) AttendanceSnapshot(ctx context.Context, actor authn.Actor, access WorkspaceAccess, sessionID uuid.UUID) (AttendanceSnapshot, error) {
-	if !domain.CanReadSession(access.Role) {
-		return AttendanceSnapshot{}, apperror.New(apperror.CodeDenied, "attendance review requires staff access")
+	if !domain.CanReviewSession(access.Role) {
+		return AttendanceSnapshot{}, apperror.New(apperror.CodeDenied, "Attendance review requires owner or administrator access.")
 	}
 	if err := s.ensureLearning(ctx, actor, access); err != nil {
 		return AttendanceSnapshot{}, err
@@ -779,6 +808,9 @@ func (s *Service) Replay(ctx context.Context, actor authn.Actor, access Workspac
 	if err := s.ensureLearning(ctx, actor, access); err != nil {
 		return ReplayGrant{}, err
 	}
+	if s.sink == nil {
+		return ReplayGrant{}, apperror.New(apperror.CodeUnavailable, "live recordings are not configured")
+	}
 	now := s.now()
 	plain, hash, err := domain.NewOpaqueToken()
 	if err != nil {
@@ -831,6 +863,9 @@ func (s *Service) Moderate(ctx context.Context, actor authn.Actor, access Worksp
 	if err := s.ensureLearning(ctx, actor, access); err != nil {
 		return nil, err
 	}
+	if !domain.CanModerate(access.Role) {
+		return nil, apperror.New(apperror.CodeDenied, "moderation requires tenant owner or administrator access")
+	}
 	if err := domain.ValidateModeration(in.Action, in.Reason); err != nil {
 		if _, ok := domain.ValidationMessage(err); ok {
 			return nil, validation(err)
@@ -841,12 +876,8 @@ func (s *Service) Moderate(ctx context.Context, actor authn.Actor, access Worksp
 	var out *domain.Moderation
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		session, err := repos.Sessions().GetForUpdate(ctx, access.TenantID, sessionID)
-		if err != nil {
+		if _, err := repos.Sessions().GetForUpdate(ctx, access.TenantID, sessionID); err != nil {
 			return err
-		}
-		if !domain.CanModerate(access.Role, actor.UserID == session.HostUserID) {
-			return apperror.New(apperror.CodeDenied, "only the host, a teacher or an administrator may moderate")
 		}
 		switch in.Action {
 		case domain.ModerationRemove, domain.ModerationRestore, domain.ModerationMute, domain.ModerationUnmute:

@@ -568,7 +568,7 @@ func (s *Service) SaveAssessmentRules(ctx context.Context, actor authn.Actor, ac
 	var out AssessmentView
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		a, err := repos.Assessments().Get(ctx, access.TenantID, id)
+		a, err := repos.Assessments().GetForUpdate(ctx, access.TenantID, id)
 		if err != nil {
 			return err
 		}
@@ -636,7 +636,7 @@ func (s *Service) PublishAssessment(ctx context.Context, actor authn.Actor, acce
 	var out AssessmentView
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		a, err := repos.Assessments().Get(ctx, access.TenantID, id)
+		a, err := repos.Assessments().GetForUpdate(ctx, access.TenantID, id)
 		if err != nil {
 			return err
 		}

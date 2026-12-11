@@ -40,6 +40,13 @@ type ModuleGate interface {
 	LearningEnabled(ctx context.Context, actorID, tenantID uuid.UUID) (bool, error)
 }
 
+// AttendanceMembership verifies tenant membership inside the school transaction.
+type AttendanceMembership interface {
+	IsActiveMember(ctx context.Context, exec db.Executor, tenantID, userID uuid.UUID) (bool, error)
+	// LockActiveMember holds the membership row for the rest of the transaction.
+	LockActiveMember(ctx context.Context, exec db.Executor, tenantID, userID uuid.UUID) (bool, error)
+}
+
 // RepoFactory binds repositories to a scoped executor.
 type RepoFactory interface {
 	For(exec db.Executor) Repos
@@ -73,6 +80,9 @@ type GuardianRepo interface {
 type YearRepo interface {
 	List(ctx context.Context, tenantID uuid.UUID) ([]domain.AcademicYear, error)
 	Get(ctx context.Context, tenantID, id uuid.UUID) (*domain.AcademicYear, error)
+	// Period writes lock the year before reading term state; attendance takes a shared year lock first.
+	GetForUpdate(ctx context.Context, tenantID, id uuid.UUID) (*domain.AcademicYear, error)
+	GetForShare(ctx context.Context, tenantID, id uuid.UUID) (*domain.AcademicYear, error)
 	Create(ctx context.Context, y *domain.AcademicYear) error
 	Transition(ctx context.Context, tenantID, id uuid.UUID, from, to string, at time.Time) error
 }
@@ -81,6 +91,7 @@ type YearRepo interface {
 type TermRepo interface {
 	List(ctx context.Context, tenantID uuid.UUID, yearID *uuid.UUID) ([]domain.Term, error)
 	Get(ctx context.Context, tenantID, id uuid.UUID) (*domain.Term, error)
+	GetForAttendance(ctx context.Context, tenantID, id uuid.UUID) (*domain.Term, error)
 	Create(ctx context.Context, t *domain.Term) error
 	Transition(ctx context.Context, tenantID, id uuid.UUID, from, to, reason string, at time.Time) error
 }
@@ -103,6 +114,7 @@ type LearnerPlacement struct {
 // RosterRepo persists class placement without deleting history.
 type RosterRepo interface {
 	List(ctx context.Context, tenantID, classID uuid.UUID) ([]domain.RosterMember, error)
+	LockActiveLearner(ctx context.Context, tenantID, classID, learnerID uuid.UUID) error
 	ListLearnersByTerm(ctx context.Context, tenantID, termID uuid.UUID) ([]LearnerPlacement, error)
 	CurrentPlacement(ctx context.Context, tenantID, learnerID uuid.UUID) (*LearnerPlacement, error)
 	Upsert(ctx context.Context, tenantID, classID uuid.UUID, member *domain.RosterMember) error
@@ -112,7 +124,7 @@ type RosterRepo interface {
 // AttendanceRepo persists explicit attendance entries.
 type AttendanceRepo interface {
 	List(ctx context.Context, tenantID, classID uuid.UUID, from, to time.Time) ([]domain.AttendanceRecord, error)
-	Upsert(ctx context.Context, tenantID uuid.UUID, a *domain.AttendanceRecord, actorID uuid.UUID, at time.Time) error
+	Insert(ctx context.Context, tenantID uuid.UUID, a *domain.AttendanceRecord, actorID uuid.UUID, at time.Time) error
 	Summary(ctx context.Context, tenantID, termID, learnerID uuid.UUID) (domain.AttendanceSummary, error)
 }
 
@@ -258,11 +270,12 @@ type AddRosterInput struct {
 
 // AttendanceView is the SC-03 read model.
 type AttendanceView struct {
-	Class   domain.Class
-	Date    time.Time
-	Records []domain.AttendanceRecord
-	Roster  []domain.RosterMember
-	Summary domain.AttendanceSummary
+	Class     domain.Class
+	Date      time.Time
+	Records   []domain.AttendanceRecord
+	Roster    []domain.RosterMember
+	Summary   domain.AttendanceSummary
+	CanRecord bool
 }
 
 // AttendanceInput records one learner/day.

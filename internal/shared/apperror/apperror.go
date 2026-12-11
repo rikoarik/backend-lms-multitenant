@@ -9,16 +9,17 @@ import "fmt"
 type Code string
 
 const (
-	CodeValidation  Code = "validation"
-	CodeDenied      Code = "denied"
-	CodeNotFound    Code = "not_found"
-	CodeConflict    Code = "conflict"
-	CodeQuota       Code = "quota"
-	CodeSuspended   Code = "suspended"
-	CodeTimeout     Code = "timeout"
-	CodeOffline     Code = "offline"
-	CodeUnavailable Code = "unavailable"
-	CodeInternal    Code = "internal"
+	CodeValidation           Code = "validation"
+	CodeInvalidRecoveryToken Code = "invalid_recovery_token"
+	CodeDenied               Code = "denied"
+	CodeNotFound             Code = "not_found"
+	CodeConflict             Code = "conflict"
+	CodeQuota                Code = "quota"
+	CodeSuspended            Code = "suspended"
+	CodeTimeout              Code = "timeout"
+	CodeOffline              Code = "offline"
+	CodeUnavailable          Code = "unavailable"
+	CodeInternal             Code = "internal"
 )
 
 // Error is a typed application error.
@@ -51,7 +52,7 @@ func (e *Error) WithCorrelation(id string) *Error {
 // HTTPStatus maps a code to an HTTP status for transport only.
 func (e *Error) HTTPStatus() int {
 	switch e.Code {
-	case CodeValidation:
+	case CodeValidation, CodeInvalidRecoveryToken:
 		return 400
 	case CodeDenied:
 		return 403

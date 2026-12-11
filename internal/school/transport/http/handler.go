@@ -5,6 +5,7 @@ package http
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -171,6 +172,30 @@ type termDTO struct {
 	GradingScale   []gradeBandDTO `json:"gradingScale"`
 }
 
+func toYearDTO(y schoolDomain.AcademicYear) yearDTO {
+	return yearDTO{
+		ID:           y.ID.String(),
+		Name:         y.Name,
+		StartsAt:     dateString(y.StartsAt),
+		EndsAt:       dateString(y.EndsAt),
+		State:        y.State,
+		GradingScale: toBandDTOs(y.GradingScale),
+	}
+}
+
+func toTermDTO(t schoolDomain.Term) termDTO {
+	return termDTO{
+		ID:             t.ID.String(),
+		AcademicYearID: t.AcademicYearID.String(),
+		Name:           t.Name,
+		Sequence:       t.Sequence,
+		StartsAt:       dateString(t.StartsAt),
+		EndsAt:         dateString(t.EndsAt),
+		State:          t.State,
+		GradingScale:   toBandDTOs(t.GradingScale),
+	}
+}
+
 type subjectDTO struct {
 	Name     string  `json:"name"`
 	CourseID *string `json:"courseId,omitempty"`
@@ -245,16 +270,22 @@ func (h *Handler) Academic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := academicResponse{
-		Scope:   scopeDTO{TenantName: access.TenantName, Slug: access.TenantSlug, Preset: access.Preset, Lifecycle: access.Lifecycle, Role: access.Role},
+		Scope: scopeDTO{
+			TenantName: access.TenantName,
+			Slug:       access.TenantSlug,
+			Preset:     access.Preset,
+			Lifecycle:  access.Lifecycle,
+			Role:       access.Role,
+		},
 		Years:   make([]yearDTO, 0, len(view.Years)),
 		Terms:   make([]termDTO, 0, len(view.Terms)),
 		Classes: make([]classDTO, 0, len(view.Classes)),
 	}
 	for _, y := range view.Years {
-		resp.Years = append(resp.Years, yearDTO{ID: y.ID.String(), Name: y.Name, StartsAt: dateString(y.StartsAt), EndsAt: dateString(y.EndsAt), State: y.State, GradingScale: toBandDTOs(y.GradingScale)})
+		resp.Years = append(resp.Years, toYearDTO(y))
 	}
 	for _, t := range view.Terms {
-		resp.Terms = append(resp.Terms, termDTO{ID: t.ID.String(), AcademicYearID: t.AcademicYearID.String(), Name: t.Name, Sequence: t.Sequence, StartsAt: dateString(t.StartsAt), EndsAt: dateString(t.EndsAt), State: t.State, GradingScale: toBandDTOs(t.GradingScale)})
+		resp.Terms = append(resp.Terms, toTermDTO(t))
 	}
 	for _, c := range view.Classes {
 		resp.Classes = append(resp.Classes, toClassDTO(c))
@@ -296,7 +327,7 @@ func (h *Handler) CreateYear(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, r, http.StatusCreated, yearDTO{ID: year.ID.String(), Name: year.Name, StartsAt: dateString(year.StartsAt), EndsAt: dateString(year.EndsAt), State: year.State, GradingScale: toBandDTOs(year.GradingScale)})
+	httpapi.WriteJSON(w, r, http.StatusCreated, toYearDTO(*year))
 }
 
 type transitionInput struct {
@@ -324,7 +355,7 @@ func (h *Handler) TransitionYear(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, r, http.StatusOK, yearDTO{ID: year.ID.String(), Name: year.Name, StartsAt: dateString(year.StartsAt), EndsAt: dateString(year.EndsAt), State: year.State, GradingScale: toBandDTOs(year.GradingScale)})
+	httpapi.WriteJSON(w, r, http.StatusOK, toYearDTO(*year))
 }
 
 type termInput struct {
@@ -368,7 +399,7 @@ func (h *Handler) CreateTerm(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, r, http.StatusCreated, termDTO{ID: term.ID.String(), AcademicYearID: term.AcademicYearID.String(), Name: term.Name, Sequence: term.Sequence, StartsAt: dateString(term.StartsAt), EndsAt: dateString(term.EndsAt), State: term.State, GradingScale: toBandDTOs(term.GradingScale)})
+	httpapi.WriteJSON(w, r, http.StatusCreated, toTermDTO(*term))
 }
 
 func (h *Handler) TransitionTerm(w http.ResponseWriter, r *http.Request) {
@@ -390,7 +421,7 @@ func (h *Handler) TransitionTerm(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, r, http.StatusOK, termDTO{ID: term.ID.String(), AcademicYearID: term.AcademicYearID.String(), Name: term.Name, Sequence: term.Sequence, StartsAt: dateString(term.StartsAt), EndsAt: dateString(term.EndsAt), State: term.State, GradingScale: toBandDTOs(term.GradingScale)})
+	httpapi.WriteJSON(w, r, http.StatusOK, toTermDTO(*term))
 }
 
 type classInput struct {
@@ -460,6 +491,16 @@ func (h *Handler) CreateClass(w http.ResponseWriter, r *http.Request) {
 // Roster
 // ---------------------------------------------------------------------------
 
+func toRosterMemberDTO(m schoolDomain.RosterMember) rosterMemberDTO {
+	return rosterMemberDTO{
+		UserID:      m.UserID.String(),
+		DisplayName: m.DisplayName,
+		Email:       m.Email,
+		Role:        m.Role,
+		State:       m.State,
+	}
+}
+
 type rosterResponse struct {
 	Class   classDTO          `json:"class"`
 	Members []rosterMemberDTO `json:"members"`
@@ -481,7 +522,7 @@ func (h *Handler) Roster(w http.ResponseWriter, r *http.Request) {
 	}
 	members := make([]rosterMemberDTO, 0, len(view.Members))
 	for _, m := range view.Members {
-		members = append(members, rosterMemberDTO{UserID: m.UserID.String(), DisplayName: m.DisplayName, Email: m.Email, Role: m.Role, State: m.State})
+		members = append(members, toRosterMemberDTO(m))
 	}
 	httpapi.WriteJSON(w, r, http.StatusOK, rosterResponse{Class: toClassDTO(view.Class), Members: members})
 }
@@ -509,7 +550,10 @@ func (h *Handler) AddRosterMember(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.svc.AddRosterMember(r.Context(), actor, access, classID, schoolApp.AddRosterInput{UserID: userID, Role: strings.TrimSpace(in.Role)}); err != nil {
+	if err := h.svc.AddRosterMember(r.Context(), actor, access, classID, schoolApp.AddRosterInput{
+		UserID: userID,
+		Role:   strings.TrimSpace(in.Role),
+	}); err != nil {
 		httpapi.WriteError(w, r, err)
 		return
 	}
@@ -528,6 +572,16 @@ type attendanceSummaryDTO struct {
 	Total   int `json:"total"`
 }
 
+func toAttendanceSummaryDTO(summary schoolDomain.AttendanceSummary) attendanceSummaryDTO {
+	return attendanceSummaryDTO{
+		Present: summary.Present,
+		Absent:  summary.Absent,
+		Late:    summary.Late,
+		Excused: summary.Excused,
+		Total:   summary.Total,
+	}
+}
+
 type attendanceRecordDTO struct {
 	ID               string `json:"id"`
 	ClassID          string `json:"classId"`
@@ -541,11 +595,25 @@ type attendanceRecordDTO struct {
 }
 
 type attendanceResponse struct {
-	Class   classDTO              `json:"class"`
-	Date    string                `json:"date"`
-	Records []attendanceRecordDTO `json:"records"`
-	Roster  []rosterMemberDTO     `json:"roster"`
-	Summary attendanceSummaryDTO  `json:"summary"`
+	Class     classDTO              `json:"class"`
+	Date      string                `json:"date"`
+	Records   []attendanceRecordDTO `json:"records"`
+	Roster    []rosterMemberDTO     `json:"roster"`
+	Summary   attendanceSummaryDTO  `json:"summary"`
+	CanRecord bool                  `json:"canRecord"`
+}
+
+func parseAttendanceDate(raw, field string) (time.Time, error) {
+	day, err := time.Parse(time.DateOnly, raw)
+	if err != nil || day.Format(time.DateOnly) != raw {
+		return time.Time{}, apperror.New(apperror.CodeValidation, field+" must be YYYY-MM-DD")
+	}
+	// The service reads the zero time as "no day supplied", so that sentinel
+	// cannot stand for a real civil day here.
+	if day.IsZero() {
+		return time.Time{}, apperror.New(apperror.CodeValidation, field+" is not a supported calendar day")
+	}
+	return day, nil
 }
 
 func (h *Handler) Attendance(w http.ResponseWriter, r *http.Request) {
@@ -557,14 +625,22 @@ func (h *Handler) Attendance(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "invalid query parameters"))
+		return
+	}
 	var day time.Time
-	if raw := strings.TrimSpace(r.URL.Query().Get("date")); raw != "" {
-		parsed, err := parseDate(raw, "date")
+	if dates, supplied := query["date"]; supplied {
+		if len(dates) != 1 {
+			httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "date must be supplied only once"))
+			return
+		}
+		day, err = parseAttendanceDate(dates[0], "date")
 		if err != nil {
 			httpapi.WriteError(w, r, err)
 			return
 		}
-		day = parsed
 	}
 	view, err := h.svc.Attendance(r.Context(), actor, access, classID, day)
 	if err != nil {
@@ -572,14 +648,12 @@ func (h *Handler) Attendance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := attendanceResponse{
-		Class: toClassDTO(view.Class),
-		Date:  dateString(view.Date),
-		Summary: attendanceSummaryDTO{
-			Present: view.Summary.Present, Absent: view.Summary.Absent,
-			Late: view.Summary.Late, Excused: view.Summary.Excused, Total: view.Summary.Total,
-		},
-		Records: make([]attendanceRecordDTO, 0, len(view.Records)),
-		Roster:  make([]rosterMemberDTO, 0, len(view.Roster)),
+		Class:     toClassDTO(view.Class),
+		Date:      dateString(view.Date),
+		CanRecord: view.CanRecord,
+		Summary:   toAttendanceSummaryDTO(view.Summary),
+		Records:   make([]attendanceRecordDTO, 0, len(view.Records)),
+		Roster:    make([]rosterMemberDTO, 0, len(view.Roster)),
 	}
 	for _, rec := range view.Records {
 		resp.Records = append(resp.Records, attendanceRecordDTO{
@@ -589,19 +663,18 @@ func (h *Handler) Attendance(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	for _, m := range view.Roster {
-		resp.Roster = append(resp.Roster, rosterMemberDTO{UserID: m.UserID.String(), DisplayName: m.DisplayName, Email: m.Email, Role: m.Role, State: m.State})
+		resp.Roster = append(resp.Roster, toRosterMemberDTO(m))
 	}
 	httpapi.WriteJSON(w, r, http.StatusOK, resp)
 }
 
 type attendanceInput struct {
-	ClassID          string `json:"classId"`
-	LearnerUserID    string `json:"learnerUserId"`
-	SessionDate      string `json:"sessionDate"`
-	State            string `json:"state"`
-	Source           string `json:"source"`
-	Minutes          int    `json:"minutes"`
-	CorrectionReason string `json:"correctionReason"`
+	ClassID       string `json:"classId"`
+	LearnerUserID string `json:"learnerUserId"`
+	SessionDate   string `json:"sessionDate"`
+	State         string `json:"state"`
+	Source        string `json:"source"`
+	Minutes       int    `json:"minutes"`
 }
 
 func (h *Handler) RecordAttendance(w http.ResponseWriter, r *http.Request) {
@@ -622,14 +695,14 @@ func (h *Handler) RecordAttendance(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	day, err := parseDate(in.SessionDate, "sessionDate")
+	day, err := parseAttendanceDate(in.SessionDate, "sessionDate")
 	if err != nil {
 		httpapi.WriteError(w, r, err)
 		return
 	}
 	rec, err := h.svc.RecordAttendance(r.Context(), actor, access, schoolApp.AttendanceInput{
 		ClassID: classID, LearnerUserID: learnerID, SessionDate: day, State: strings.TrimSpace(in.State),
-		Source: strings.TrimSpace(in.Source), Minutes: in.Minutes, CorrectionReason: in.CorrectionReason,
+		Source: strings.TrimSpace(in.Source), Minutes: in.Minutes,
 	})
 	if err != nil {
 		httpapi.WriteError(w, r, err)
@@ -653,6 +726,15 @@ type reportSubjectDTO struct {
 	Grade        string  `json:"grade"`
 }
 
+func toReportSubjectDTO(s schoolDomain.ReportSubject) reportSubjectDTO {
+	return reportSubjectDTO{
+		Subject:      s.Subject,
+		CourseID:     s.CourseID,
+		ScorePercent: s.ScorePercent,
+		Grade:        s.Grade,
+	}
+}
+
 type reportCardDTO struct {
 	LearnerID   string               `json:"learnerId"`
 	LearnerName string               `json:"learnerName"`
@@ -669,16 +751,13 @@ type reportCardDTO struct {
 func toReportCardDTO(card schoolDomain.ReportCard) reportCardDTO {
 	subjects := make([]reportSubjectDTO, 0, len(card.Subjects))
 	for _, s := range card.Subjects {
-		subjects = append(subjects, reportSubjectDTO{Subject: s.Subject, CourseID: s.CourseID, ScorePercent: s.ScorePercent, Grade: s.Grade})
+		subjects = append(subjects, toReportSubjectDTO(s))
 	}
 	return reportCardDTO{
 		LearnerID: card.LearnerID.String(), LearnerName: card.LearnerName, Class: card.Class,
 		State: card.State, Revision: card.Revision, Subjects: subjects,
-		Attendance: attendanceSummaryDTO{
-			Present: card.Attendance.Present, Absent: card.Attendance.Absent,
-			Late: card.Attendance.Late, Excused: card.Attendance.Excused, Total: card.Attendance.Total,
-		},
-		Average: card.Average, PublishedAt: timePtr(card.PublishedAt), ComputedAt: timeRFC3339(card.ComputedAt),
+		Attendance: toAttendanceSummaryDTO(card.Attendance),
+		Average:    card.Average, PublishedAt: timePtr(card.PublishedAt), ComputedAt: timeRFC3339(card.ComputedAt),
 	}
 }
 
@@ -702,7 +781,7 @@ func (h *Handler) ReportCards(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := reportCardsResponse{
-		Term:  termDTO{ID: view.Term.ID.String(), AcademicYearID: view.Term.AcademicYearID.String(), Name: view.Term.Name, Sequence: view.Term.Sequence, StartsAt: dateString(view.Term.StartsAt), EndsAt: dateString(view.Term.EndsAt), State: view.Term.State, GradingScale: toBandDTOs(view.Term.GradingScale)},
+		Term:  toTermDTO(view.Term),
 		Cards: make([]reportCardDTO, 0, len(view.Cards)),
 	}
 	for _, card := range view.Cards {
@@ -724,7 +803,10 @@ func (h *Handler) PublishReportCard(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	card, err := h.svc.PublishReportCard(r.Context(), actor, access, schoolApp.PublishReportInput{TermID: termID, LearnerID: learnerID})
+	card, err := h.svc.PublishReportCard(r.Context(), actor, access, schoolApp.PublishReportInput{
+		TermID:    termID,
+		LearnerID: learnerID,
+	})
 	if err != nil {
 		httpapi.WriteError(w, r, err)
 		return
@@ -898,7 +980,9 @@ func (h *Handler) SetGuardianConsent(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, r, err)
 		return
 	}
-	if err := h.svc.SetGuardianConsent(r.Context(), actor, access, id, schoolApp.ConsentInput{Granted: in.Granted}); err != nil {
+	if err := h.svc.SetGuardianConsent(r.Context(), actor, access, id, schoolApp.ConsentInput{
+		Granted: in.Granted,
+	}); err != nil {
 		httpapi.WriteError(w, r, err)
 		return
 	}
@@ -975,11 +1059,11 @@ func (h *Handler) GuardianPortal(w http.ResponseWriter, r *http.Request) {
 	for _, c := range view.Children {
 		results := make([]reportSubjectDTO, 0, len(c.Results))
 		for _, r := range c.Results {
-			results = append(results, reportSubjectDTO{Subject: r.Subject, CourseID: r.CourseID, ScorePercent: r.ScorePercent, Grade: r.Grade})
+			results = append(results, toReportSubjectDTO(r))
 		}
 		resp.Children = append(resp.Children, childDTO{
 			LearnerID: c.LearnerID.String(), LearnerName: c.LearnerName, Class: c.Class, Term: c.Term,
-			Attendance: attendanceSummaryDTO{Present: c.Attendance.Present, Absent: c.Attendance.Absent, Late: c.Attendance.Late, Excused: c.Attendance.Excused, Total: c.Attendance.Total},
+			Attendance: toAttendanceSummaryDTO(c.Attendance),
 			Results:    results, Consent: c.Consent,
 		})
 	}

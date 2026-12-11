@@ -34,6 +34,15 @@ type fakeGate struct{ on bool }
 
 func (g fakeGate) LearningEnabled(_ context.Context, _, _ uuid.UUID) (bool, error) { return g.on, nil }
 
+type fakeEligibility struct{ eligible bool }
+
+func (f *fakeEligibility) CheckUnscopedOfferingEnrollmentInTx(_ context.Context, _ db.Executor, _ authn.Actor, _, _ uuid.UUID) error {
+	if !f.eligible {
+		return apperror.New(apperror.CodeDenied, "an active enrollment is required")
+	}
+	return nil
+}
+
 type fakeAccessor struct{}
 
 func (fakeAccessor) WorkspaceAccess(_ context.Context, actor authn.Actor, slug string) (liveApp.WorkspaceAccess, error) {
@@ -262,13 +271,14 @@ func (r *memAttendanceRepo) MinutesByParticipant(_ context.Context, _, sessionID
 		default:
 			continue
 		}
-		if seen[e.ParticipantID.String()] == nil {
-			seen[e.ParticipantID.String()] = map[string]bool{}
+		key := e.UserID.String()
+		if seen[key] == nil {
+			seen[key] = map[string]bool{}
 		}
 		bucket := e.MinuteBucket.Format(time.RFC3339)
-		if !seen[e.ParticipantID.String()][bucket] {
-			seen[e.ParticipantID.String()][bucket] = true
-			out[e.ParticipantID]++
+		if !seen[key][bucket] {
+			seen[key][bucket] = true
+			out[e.UserID]++
 		}
 	}
 	return out, nil
@@ -395,7 +405,7 @@ func TestLiveHandlerFlow(t *testing.T) {
 	clock := fixedClock{now: now}
 	store := newStore()
 	sink := &fakeSink{}
-	svc := liveApp.NewService(&memFactory{store: store}, fakeTx{}, clock, fakeGate{on: true},
+	svc := liveApp.NewService(&memFactory{store: store}, fakeTx{}, clock, fakeGate{on: true}, &fakeEligibility{eligible: true},
 		rtc.NewStubWithClock(func() time.Time { return clock.now }), sink, liveApp.Policy{})
 	h := NewHandler(svc, fakeAccessor{})
 
@@ -403,7 +413,7 @@ func TestLiveHandlerFlow(t *testing.T) {
 	schedule := map[string]any{
 		"title": "Algebra live", "startAt": now.Add(time.Hour).Format(time.RFC3339),
 		"endAt": now.Add(2 * time.Hour).Format(time.RFC3339), "timezone": "Asia/Jakarta",
-		"capacity": 2, "recordingEnabled": true,
+		"capacity": 2, "recordingEnabled": true, "offeringId": uuid.New().String(),
 	}
 
 	// A learner cannot schedule, join without consent, start or moderate.
@@ -464,9 +474,14 @@ func TestLiveHandlerFlow(t *testing.T) {
 		t.Fatal("second heartbeat in the same minute must dedupe")
 	}
 
-	// Moderation is host/teacher/admin only and requires a reason.
-	mustStatus(t, do(t, h, http.MethodPost, sessionPath+"/moderation", "learner",
-		map[string]any{"action": "mute", "targetUserId": userIDFor("learner").String(), "reason": "noise"}), http.StatusForbidden)
+	for _, role := range []string{"branch_admin", "instructor", "learner"} {
+		stored := store.sessions[uuid.MustParse(sessionID)]
+		host := stored.HostUserID
+		stored.HostUserID = userIDFor(role)
+		mustStatus(t, do(t, h, http.MethodPost, sessionPath+"/moderation", role,
+			map[string]any{"action": "remove", "targetUserId": userIDFor("learner").String(), "reason": "noise"}), http.StatusForbidden)
+		stored.HostUserID = host
+	}
 	mustStatus(t, do(t, h, http.MethodPost, sessionPath+"/moderation", "owner",
 		map[string]any{"action": "mute", "targetUserId": userIDFor("learner").String(), "reason": "  "}), http.StatusBadRequest)
 	moderated := do(t, h, http.MethodPost, sessionPath+"/moderation", "owner",
@@ -488,8 +503,7 @@ func TestLiveHandlerFlow(t *testing.T) {
 	mustStatus(t, do(t, h, http.MethodPost, sessionPath+"/attendance", "learner",
 		map[string]any{"kind": "join"}), http.StatusOK)
 
-	// Staff detail exposes participants and the moderation ledger; a learner
-	// only sees their own consent state.
+	// Tenant owner detail includes the review data; a learner keeps their own consent state.
 	staff := do(t, h, http.MethodGet, sessionPath, "owner", nil)
 	mustStatus(t, staff, http.StatusOK)
 	staffData := data(t, staff)
@@ -509,6 +523,35 @@ func TestLiveHandlerFlow(t *testing.T) {
 		t.Fatal("learner consent state missing")
 	}
 
+	attendance := do(t, h, http.MethodGet, sessionPath+"/attendance", "owner", nil)
+	mustStatus(t, attendance, http.StatusOK)
+	rows := data(t, attendance)["minutes"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("expected one user's minute summary, got %v", rows)
+	}
+	minutes := rows[0].(map[string]any)
+	if minutes["userId"] != userIDFor("learner").String() || minutes["minutes"] != float64(1) {
+		t.Fatalf("join and heartbeat in the same bucket must count once for the learner: %v", minutes)
+	}
+	mustStatus(t, do(t, h, http.MethodGet, sessionPath+"/attendance", "admin", nil), http.StatusOK)
+	for _, role := range []string{"learner", "branch_admin", "instructor"} {
+		mustStatus(t, do(t, h, http.MethodGet, sessionPath+"/attendance", role, nil), http.StatusForbidden)
+		// Simulate staff whose scheduling role did not grant tenant-wide reads,
+		// or a former host who lost that role.
+		stored := store.sessions[uuid.MustParse(sessionID)]
+		authorizedHost := stored.HostUserID
+		stored.HostUserID = userIDFor(role)
+		hostDetail := do(t, h, http.MethodGet, sessionPath, role, nil)
+		hostAttendance := do(t, h, http.MethodGet, sessionPath+"/attendance", role, nil)
+		stored.HostUserID = authorizedHost
+		mustStatus(t, hostAttendance, http.StatusForbidden)
+		mustStatus(t, hostDetail, http.StatusOK)
+		view := data(t, hostDetail)
+		if view["isHost"] != true || len(view["participants"].([]any)) != 0 || len(view["moderation"].([]any)) != 0 || len(view["attendance"].([]any)) != 0 {
+			t.Fatalf("host designation alone disclosed review data to %s: %v", role, view)
+		}
+	}
+
 	// End, then attach a recording through the sink and issue a replay grant.
 	ended := do(t, h, http.MethodPost, sessionPath+"/end", "owner", nil)
 	mustStatus(t, ended, http.StatusOK)
@@ -526,6 +569,22 @@ func TestLiveHandlerFlow(t *testing.T) {
 	if sink.calls != 1 {
 		t.Fatalf("sink calls=%d want 1", sink.calls)
 	}
+	adminDetail := do(t, h, http.MethodGet, sessionPath, "admin", nil)
+	mustStatus(t, adminDetail, http.StatusOK)
+	if nested(t, data(t, adminDetail), "recording")["state"] != "ready" {
+		t.Fatal("an administrator must see the stored recording state")
+	}
+	learnerDetail := do(t, h, http.MethodGet, sessionPath, "learner", nil)
+	mustStatus(t, learnerDetail, http.StatusOK)
+	if data(t, learnerDetail)["recording"] != nil {
+		t.Fatal("a learner must not see the recording in session detail")
+	}
+
+	blockedService := liveApp.NewService(&memFactory{store: store}, fakeTx{}, clock, fakeGate{}, nil, nil, nil, liveApp.Policy{})
+	blockedHandler := NewHandler(blockedService, fakeAccessor{})
+	for _, path := range []string{sessionPath, sessionPath + "/attendance"} {
+		mustStatus(t, do(t, blockedHandler, http.MethodGet, path, "owner", nil), http.StatusForbidden)
+	}
 
 	replay := do(t, h, http.MethodPost, sessionPath+"/replay", "learner", nil)
 	mustStatus(t, replay, http.StatusOK)
@@ -536,11 +595,78 @@ func TestLiveHandlerFlow(t *testing.T) {
 	mustStatus(t, do(t, h, http.MethodPost, sessionPath+"/replay", "other", nil), http.StatusForbidden)
 }
 
+func TestParticipationConsentRequiresEligibilityAndKeepsMediaUnavailable(t *testing.T) {
+	now := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
+	store := newStore()
+	eligibility := &fakeEligibility{}
+	svc := liveApp.NewService(&memFactory{store: store}, fakeTx{}, fixedClock{now: now}, fakeGate{on: true}, eligibility, nil, nil, liveApp.Policy{})
+	h := NewHandler(svc, fakeAccessor{})
+	base := "/tenants/acme/live/sessions"
+	schedule := map[string]any{
+		"title": "Participation consent", "startAt": now.Add(time.Hour).Format(time.RFC3339),
+		"endAt": now.Add(2 * time.Hour).Format(time.RFC3339), "timezone": "UTC",
+	}
+	grant := map[string]any{"kind": "participation", "granted": true}
+	withdraw := map[string]any{"kind": "participation", "granted": false}
+	create := func() string {
+		t.Helper()
+		created := do(t, h, http.MethodPost, base, "owner", schedule)
+		mustStatus(t, created, http.StatusCreated)
+		return nested(t, data(t, created), "session")["id"].(string)
+	}
+	standalone := create()
+	mustStatus(t, do(t, h, http.MethodPost, base+"/"+standalone+"/consent", "owner", grant), http.StatusForbidden)
+	schedule["offeringId"] = uuid.New().String()
+	schedule["branchId"] = uuid.New().String()
+	branched := create()
+	eligibility.eligible = true
+	mustStatus(t, do(t, h, http.MethodPost, base+"/"+branched+"/consent", "owner", grant), http.StatusForbidden)
+	delete(schedule, "branchId")
+	id := create()
+	path := base + "/" + id
+	eligibility.eligible = false
+	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", grant), http.StatusForbidden)
+	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", withdraw), http.StatusForbidden)
+	if len(store.consents) != 0 {
+		t.Fatal("denied attempts must not store consent")
+	}
+
+	eligibility.eligible = true
+	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", withdraw), http.StatusConflict)
+	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", grant), http.StatusOK)
+	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", map[string]any{"kind": "participation"}), http.StatusBadRequest)
+	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", map[string]any{"kind": "participation", "granted": nil}), http.StatusBadRequest)
+	consent := func() map[string]any {
+		t.Helper()
+		return nested(t, data(t, do(t, h, http.MethodGet, path, "learner", nil)), "consent")
+	}
+	if c := consent(); c["participation"] != true || c["canRevokeParticipation"] != true || c["recording"] != false {
+		t.Fatalf("expected caller's saved participation only; got %v", c)
+	}
+	mustStatus(t, do(t, h, http.MethodPost, path+"/join-token", "learner", nil), http.StatusServiceUnavailable)
+	mustStatus(t, do(t, h, http.MethodPost, path+"/replay", "learner", nil), http.StatusServiceUnavailable)
+	eligibility.eligible = false
+	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", grant), http.StatusForbidden)
+	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", withdraw), http.StatusForbidden)
+	if c := consent(); c["canGrantParticipation"] != false || c["canRevokeParticipation"] != false || c["participation"] != true {
+		t.Fatalf("the saved decision remains visible after enrollment loss, without mutation; got %v", c)
+	}
+	eligibility.eligible = true
+	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", withdraw), http.StatusOK)
+	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", withdraw), http.StatusOK)
+	if c := consent(); c["participation"] != false || c["canRevokeParticipation"] != false || len(store.consents) != 1 || len(store.tokens) != 0 || len(store.replay) != 0 {
+		t.Fatalf("expected one withdrawn decision without a media grant; got %v", c)
+	}
+	store.sessions[uuid.MustParse(id)].EndedAt = &now
+	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", grant), http.StatusConflict)
+	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", withdraw), http.StatusConflict)
+}
+
 func TestLiveProviderFailsClosed(t *testing.T) {
 	now := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
 	store := newStore()
 	// No RTC provider and no sink: provider-dependent use cases must fail closed.
-	svc := liveApp.NewService(&memFactory{store: store}, fakeTx{}, fixedClock{now: now}, fakeGate{on: true}, nil, nil, liveApp.Policy{})
+	svc := liveApp.NewService(&memFactory{store: store}, fakeTx{}, fixedClock{now: now}, fakeGate{on: true}, nil, nil, nil, liveApp.Policy{})
 	h := NewHandler(svc, fakeAccessor{})
 	base := "/tenants/acme/live/sessions"
 	created := do(t, h, http.MethodPost, base, "owner", map[string]any{

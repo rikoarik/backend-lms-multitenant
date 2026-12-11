@@ -78,6 +78,9 @@ type Intent struct {
 
 // WebhookEvent is a provider callback after signature verification. The
 // adapter validates the signature; the service never trusts a browser return.
+// Financial events require an intent ID identifying a tenant-scoped payment;
+// an order ID alone cannot distinguish payment attempts. Provider identifiers
+// are exact, case-sensitive values as persisted by the adapter.
 type WebhookEvent struct {
 	Provider    string
 	EventID     string
@@ -112,14 +115,17 @@ type RefundResult struct {
 type PaymentProvider interface {
 	CreateIntent(ctx context.Context, in IntentInput) (Intent, error)
 	VerifyWebhook(ctx context.Context, headers map[string]string, body []byte) (WebhookEvent, error)
+	// RefundProvider identifies the payment provider and mode used by Refund. Empty means unavailable.
+	RefundProvider() (name string, simulated bool)
 	Refund(ctx context.Context, in RefundInput) (RefundResult, error)
 }
 
 // EnrollmentGrantor is the WP07 -> WP04 learning port. Commerce never writes
-// course_enrollments or any learning table.
+// course_enrollments or any learning table. The executor is the caller's
+// tenant-scoped transaction; implementations must not start another transaction.
 type EnrollmentGrantor interface {
-	GrantPaidAccess(ctx context.Context, tenantID, offeringID, learnerID, orderID uuid.UUID) error
-	RevokePaidAccess(ctx context.Context, tenantID, offeringID, learnerID, orderID uuid.UUID, reason string) error
+	GrantPaidAccess(ctx context.Context, exec db.Executor, tenantID, offeringID, learnerID, orderID uuid.UUID) error
+	RevokePaidAccess(ctx context.Context, exec db.Executor, tenantID, offeringID, learnerID, orderID uuid.UUID, reason string) error
 }
 
 // RepoFactory binds repositories to a scoped executor.
@@ -152,8 +158,7 @@ type ProductRepo interface {
 // CartRepo persists one open cart per buyer and its items.
 type CartRepo interface {
 	OpenCart(ctx context.Context, tenantID, userID uuid.UUID) (*domain.Cart, error)
-	// OpenCartForUpdate locks the buyer's open cart so two concurrent checkouts
-	// cannot convert the same basket twice.
+	// OpenCartForUpdate serializes edits and conversion of an existing open cart.
 	OpenCartForUpdate(ctx context.Context, tenantID, userID uuid.UUID) (*domain.Cart, error)
 	Insert(ctx context.Context, c *domain.Cart) error
 	Items(ctx context.Context, tenantID, cartID uuid.UUID) ([]domain.CartItem, error)
@@ -243,12 +248,13 @@ type CartView struct {
 	Items         []domain.CartItem
 	SubtotalMinor int64
 	Currency      string
+	Revision      string
 }
 
-// CheckoutInput is the client checkout request. The idempotency key is
-// mandatory; the provider name is optional and defaults to the configured one.
+// CheckoutInput binds a buyer's attempt to the cart snapshot they reviewed.
 type CheckoutInput struct {
 	IdempotencyKey string
+	CartRevision   string
 	Provider       string
 }
 
@@ -260,10 +266,18 @@ type CheckoutResult struct {
 	Reused      bool
 }
 
-// OrderView is an order plus its items and payment attempt.
+// OrderView includes a refund quote only for eligible owner/admin order reads.
 type OrderView struct {
-	Order   *domain.Order
-	Payment *domain.Payment
+	Order       *domain.Order
+	Payment     *domain.Payment
+	RefundQuote *RefundQuote
+}
+
+type RefundQuote struct {
+	PaymentID   uuid.UUID
+	AmountMinor int64
+	Currency    string
+	Simulated   bool
 }
 
 // WebhookResult reports a verified callback outcome.
@@ -274,13 +288,13 @@ type WebhookResult struct {
 	OrderID   *uuid.UUID
 }
 
-// RefundCommand is the server-validated refund request. Amount is optional and,
-// when provided, must equal the server-computed refundable amount.
+// RefundCommand may carry the payment and amount the caller reviewed.
 type RefundCommand struct {
-	OrderID     uuid.UUID
-	OrderItemID *uuid.UUID
-	AmountMinor *int64
-	Reason      string
+	OrderID           uuid.UUID
+	OrderItemID       *uuid.UUID
+	ExpectedPaymentID *uuid.UUID
+	AmountMinor       *int64
+	Reason            string
 }
 
 // RefundOutcome reports the financial result and the resulting order state.
@@ -288,6 +302,7 @@ type RefundOutcome struct {
 	Refund         *domain.Refund
 	OrderStatus    string
 	RemainingMinor int64
+	Simulated      bool
 }
 
 // SettlementSummary is the tenant ledger balance.

@@ -28,6 +28,8 @@ func (Unavailable) VerifyWebhook(context.Context, map[string]string, []byte) (co
 	return commerceApp.WebhookEvent{}, unavailable()
 }
 
+func (Unavailable) RefundProvider() (string, bool) { return "", false }
+
 // Refund refuses to invent a refund.
 func (Unavailable) Refund(context.Context, commerceApp.RefundInput) (commerceApp.RefundResult, error) {
 	return commerceApp.RefundResult{}, unavailable()

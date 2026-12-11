@@ -373,6 +373,12 @@ WHERE pm.module_key = $1 AND pv.status = 'published'`, moduleKey).Scan(&count); 
 
 type SubscriptionRepo struct{ exec db.Executor }
 
+func (r *SubscriptionRepo) LockAssignment(ctx context.Context, tenantID uuid.UUID) error {
+	// The lock also serializes first assignments, before a subscription row exists.
+	_, err := r.exec.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('entitlements:subscription:' || $1::uuid::text, 0))`, tenantID)
+	return db.MapError(err, "subscription assignment lock unavailable")
+}
+
 const subscriptionSelect = `
 SELECT id, tenant_id, plan_version_id, status, trial_started_at, trial_ends_at,
        current_period_start, current_period_end, cancel_at_period_end, created_at, updated_at

@@ -71,13 +71,13 @@ func grantKey(tenantID, offeringID, learnerID uuid.UUID) string {
 	return tenantID.String() + "|" + offeringID.String() + "|" + learnerID.String()
 }
 
-func (g *fakeGrantor) GrantPaidAccess(_ context.Context, tenantID, offeringID, learnerID, _ uuid.UUID) error {
+func (g *fakeGrantor) GrantPaidAccess(_ context.Context, _ db.Executor, tenantID, offeringID, learnerID, _ uuid.UUID) error {
 	g.grants++
 	g.granted[grantKey(tenantID, offeringID, learnerID)] = true
 	return nil
 }
 
-func (g *fakeGrantor) RevokePaidAccess(_ context.Context, tenantID, offeringID, learnerID, _ uuid.UUID, _ string) error {
+func (g *fakeGrantor) RevokePaidAccess(_ context.Context, _ db.Executor, tenantID, offeringID, learnerID, _ uuid.UUID, _ string) error {
 	g.revokes++
 	delete(g.granted, grantKey(tenantID, offeringID, learnerID))
 	return nil
@@ -246,6 +246,7 @@ func (r memCarts) items(tenantID, cartID uuid.UUID) []commerceDomain.CartItem {
 		copy := *item
 		copy.Title, copy.OfferingID = product.Title, product.OfferingID
 		copy.UnitAmountMinor, copy.Currency = price.AmountMinor, price.Currency
+		copy.PriceID, copy.ProductStatus = price.ID, product.Status
 		out = append(out, copy)
 	}
 	return out
@@ -585,11 +586,17 @@ type harness struct {
 }
 
 func newHarness(gate bool) *harness {
+	stub := payment.NewStub()
+	h := newHarnessWithProvider(gate, stub)
+	h.stub = stub
+	return h
+}
+
+func newHarnessWithProvider(gate bool, provider commerceApp.PaymentProvider) *harness {
 	store := newStore()
 	grantor := newFakeGrantor()
-	stub := payment.NewStub()
 	svc := commerceApp.NewService(memFactory{store}, fakeTx{}, fixedClock{}, fakeGate{on: gate},
-		fakeDirectory{}, stub, grantor)
+		fakeDirectory{}, provider, grantor)
 	handler := NewHandler(svc, fakeAccessor{})
 
 	router := chi.NewRouter()
@@ -613,7 +620,7 @@ func newHarness(gate bool) *harness {
 		})
 		handler.TenantRoutes(r)
 	})
-	return &harness{router: router, store: store, grantor: grantor, stub: stub}
+	return &harness{router: router, store: store, grantor: grantor}
 }
 
 type apiResponse struct {
@@ -711,9 +718,13 @@ func TestCommercePurchaseFulfilAndRefund(t *testing.T) {
 	if len(cart["items"].([]any)) != 1 {
 		t.Fatalf("cart items = %v", cart["items"])
 	}
+	revision := cart["revision"].(string)
+	if len(revision) != 64 {
+		t.Fatalf("cart revision = %q", revision)
+	}
 
 	checkout := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/checkout", "learner",
-		`{"idempotencyKey":"checkout-1"}`, nil)
+		`{"idempotencyKey":"checkout-1","cartRevision":"`+revision+`"}`, nil)
 	expectStatus(t, "checkout", checkout.Status, http.StatusCreated, checkout)
 	order := checkout.Data["order"].(map[string]any)
 	orderID := order["id"].(string)
@@ -728,7 +739,7 @@ func TestCommercePurchaseFulfilAndRefund(t *testing.T) {
 
 	// The same idempotency key returns the same order, not a second charge.
 	repeat := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/checkout", "learner",
-		`{"idempotencyKey":"checkout-1"}`, nil)
+		`{"idempotencyKey":"checkout-1","cartRevision":"`+revision+`"}`, nil)
 	expectStatus(t, "repeated checkout", repeat.Status, http.StatusOK, repeat)
 	if repeat.Data["reused"] != true || repeat.Data["order"].(map[string]any)["id"] != orderID {
 		t.Fatalf("repeat did not reuse order: %v", repeat.Data)
@@ -781,7 +792,8 @@ func TestCommercePurchaseFulfilAndRefund(t *testing.T) {
 	refund := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/orders/"+orderID+"/refunds", "owner",
 		`{"orderItemId":"`+itemID+`","reason":"duplicate charge"}`, nil)
 	expectStatus(t, "refund", refund.Status, http.StatusCreated, refund)
-	if refund.Data["orderStatus"] != commerceDomain.OrderRefunded || refund.Data["remainingMinor"].(float64) != 0 {
+	if refund.Data["orderStatus"] != commerceDomain.OrderRefunded || refund.Data["remainingMinor"] != float64(0) ||
+		refund.Data["simulated"] != true {
 		t.Fatalf("refund outcome = %v", refund.Data)
 	}
 	if h.grantor.revokes != 1 || h.grantor.granted[grantKey(testTenantID, offeringID, testUserID)] {
@@ -799,6 +811,122 @@ func TestCommercePurchaseFulfilAndRefund(t *testing.T) {
 	summary := ledger.Data["summary"].(map[string]any)
 	if summary["saleMinor"].(float64) != 300000 || summary["refundMinor"].(float64) != 300000 || summary["balanceMinor"].(float64) != 0 {
 		t.Fatalf("ledger summary = %v", summary)
+	}
+}
+
+func TestCheckoutRequiresDisplayedCartRevision(t *testing.T) {
+	h := newHarness(true)
+	offeringID := uuid.New()
+	create := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/products", "owner",
+		`{"offeringId":"`+offeringID.String()+`","slug":"revision-course","title":"Revision Course","status":"active","priceMinor":100000,"currency":"IDR"}`, nil)
+	expectStatus(t, "create product", create.Status, http.StatusCreated, create)
+	productID := create.Data["product"].(map[string]any)["id"].(string)
+
+	first := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/cart/items", "learner",
+		`{"productId":"`+productID+`","quantity":1}`, nil)
+	expectStatus(t, "add to cart", first.Status, http.StatusCreated, first)
+	reviewed := first.Data["cart"].(map[string]any)["revision"].(string)
+
+	// Editing the cart must invalidate the revision the buyer reviewed.
+	edit := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/cart/items", "learner",
+		`{"productId":"`+productID+`","quantity":3}`, nil)
+	expectStatus(t, "update cart", edit.Status, http.StatusCreated, edit)
+	current := edit.Data["cart"].(map[string]any)["revision"].(string)
+	if current == "" || current == reviewed {
+		t.Fatalf("cart revision did not change: reviewed=%q current=%q", reviewed, current)
+	}
+
+	stale := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/checkout", "learner",
+		`{"idempotencyKey":"rev-1","cartRevision":"`+reviewed+`"}`, nil)
+	expectStatus(t, "stale revision", stale.Status, http.StatusConflict, stale)
+
+	// No order is created and no provider intent is issued for a rejected cart.
+	if len(h.store.orders) != 0 {
+		t.Fatalf("stale checkout created %d orders", len(h.store.orders))
+	}
+
+	fresh := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/checkout", "learner",
+		`{"idempotencyKey":"rev-1","cartRevision":"`+current+`"}`, nil)
+	expectStatus(t, "current revision", fresh.Status, http.StatusCreated, fresh)
+	if fresh.Data["order"].(map[string]any)["totalMinor"].(float64) != 300000 {
+		t.Fatalf("order total = %v", fresh.Data["order"])
+	}
+
+	// A key already spent on one revision cannot be reused for another.
+	h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/cart/items", "learner",
+		`{"productId":"`+productID+`","quantity":2}`, nil)
+	next := h.do(t, http.MethodGet, "/tenants/"+testSlug+"/commerce/cart", "learner", "", nil)
+	expectStatus(t, "reloaded cart", next.Status, http.StatusOK, next)
+	nextRevision := next.Data["cart"].(map[string]any)["revision"].(string)
+	replayed := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/checkout", "learner",
+		`{"idempotencyKey":"rev-1","cartRevision":"`+nextRevision+`"}`, nil)
+	expectStatus(t, "key bound to another revision", replayed.Status, http.StatusConflict, replayed)
+}
+
+func TestCheckoutRejectsCartRepricedSinceDisplay(t *testing.T) {
+	h := newHarness(true)
+	offeringID := uuid.New()
+	create := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/products", "owner",
+		`{"offeringId":"`+offeringID.String()+`","slug":"reprice-course","title":"Reprice Course","status":"active","priceMinor":100000,"currency":"IDR"}`, nil)
+	expectStatus(t, "create product", create.Status, http.StatusCreated, create)
+	productID := create.Data["product"].(map[string]any)["id"].(string)
+
+	add := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/cart/items", "learner",
+		`{"productId":"`+productID+`","quantity":1}`, nil)
+	expectStatus(t, "add to cart", add.Status, http.StatusCreated, add)
+	displayed := add.Data["cart"].(map[string]any)["revision"].(string)
+	if displayed == "" {
+		t.Fatal("cart revision was not issued")
+	}
+
+	// The seller reprices the listing after the buyer reviewed the total.
+	reprice := h.do(t, http.MethodPut, "/tenants/"+testSlug+"/commerce/products/"+productID, "owner",
+		`{"offeringId":"`+offeringID.String()+`","slug":"reprice-course","title":"Reprice Course","status":"active","priceMinor":150000,"currency":"IDR"}`, nil)
+	expectStatus(t, "reprice listing", reprice.Status, http.StatusOK, reprice)
+
+	reloaded := h.do(t, http.MethodGet, "/tenants/"+testSlug+"/commerce/cart", "learner", "", nil)
+	expectStatus(t, "reloaded cart", reloaded.Status, http.StatusOK, reloaded)
+	current := reloaded.Data["cart"].(map[string]any)["revision"].(string)
+	if current == "" || current == displayed {
+		t.Fatalf("revision survived a repricing: displayed=%q current=%q", displayed, current)
+	}
+	if got := reloaded.Data["cart"].(map[string]any)["subtotalMinor"].(float64); got != 150000 {
+		t.Fatalf("reloaded subtotal = %v, want 150000", got)
+	}
+
+	stale := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/checkout", "learner",
+		`{"idempotencyKey":"reprice-1","cartRevision":"`+displayed+`"}`, nil)
+	expectStatus(t, "stale revision after repricing", stale.Status, http.StatusConflict, stale)
+	if len(h.store.orders) != 0 {
+		t.Fatalf("rejected repricing created %d orders", len(h.store.orders))
+	}
+
+	fresh := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/checkout", "learner",
+		`{"idempotencyKey":"reprice-1","cartRevision":"`+current+`"}`, nil)
+	expectStatus(t, "current revision after repricing", fresh.Status, http.StatusCreated, fresh)
+	if got := fresh.Data["order"].(map[string]any)["totalMinor"].(float64); got != 150000 {
+		t.Fatalf("order total = %v, want the repriced 150000", got)
+	}
+
+	// Checkout converted the cart. Re-adding a listing opens a new cart whose
+	// revision cannot replay the spent key.
+	readd := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/cart/items", "learner",
+		`{"productId":"`+productID+`","quantity":1}`, nil)
+	expectStatus(t, "re-add after checkout", readd.Status, http.StatusCreated, readd)
+	nextRevision := readd.Data["cart"].(map[string]any)["revision"].(string)
+	if nextRevision == "" || nextRevision == current {
+		t.Fatalf("re-added cart reused the old revision: current=%q next=%q", current, nextRevision)
+	}
+
+	replayed := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/checkout", "learner",
+		`{"idempotencyKey":"reprice-1","cartRevision":"`+nextRevision+`"}`, nil)
+	expectStatus(t, "spent key on a new cart", replayed.Status, http.StatusConflict, replayed)
+
+	second := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/checkout", "learner",
+		`{"idempotencyKey":"reprice-2","cartRevision":"`+nextRevision+`"}`, nil)
+	expectStatus(t, "second checkout", second.Status, http.StatusCreated, second)
+	if len(h.store.orders) != 2 {
+		t.Fatalf("orders = %d, want 2", len(h.store.orders))
 	}
 }
 
@@ -832,7 +960,11 @@ func TestCommerceRoleAndInputGuards(t *testing.T) {
 		h.do(t, http.MethodGet, "/tenants/"+testSlug+"/commerce/cart", "", "", nil).Status,
 		http.StatusForbidden, apiResponse{})
 
-	empty := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/checkout", "learner", `{"idempotencyKey":"no-cart"}`, nil)
+	missingRevision := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/checkout", "learner", `{"idempotencyKey":"no-cart"}`, nil)
+	expectStatus(t, "missing cart revision", missingRevision.Status, http.StatusBadRequest, missingRevision)
+
+	empty := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/checkout", "learner",
+		`{"idempotencyKey":"no-cart","cartRevision":"`+strings.Repeat("0", 64)+`"}`, nil)
 	expectStatus(t, "empty cart checkout", empty.Status, http.StatusConflict, empty)
 
 	missingKey := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/checkout", "learner", `{}`, nil)
@@ -854,10 +986,11 @@ func TestCommerceUnknownWebhookEventIgnoredAndMismatchRejected(t *testing.T) {
 		`{"offeringId":"`+offeringID.String()+`","slug":"event-course","title":"Event","status":"active","priceMinor":2000,"currency":"IDR"}`, nil)
 	expectStatus(t, "product", created.Status, http.StatusCreated, created)
 	productID := created.Data["product"].(map[string]any)["id"].(string)
-	h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/cart/items", "learner",
+	add := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/cart/items", "learner",
 		`{"productId":"`+productID+`","quantity":1}`, nil)
+	revision := add.Data["cart"].(map[string]any)["revision"].(string)
 	checkout := h.do(t, http.MethodPost, "/tenants/"+testSlug+"/commerce/checkout", "learner",
-		`{"idempotencyKey":"event-1"}`, nil)
+		`{"idempotencyKey":"event-1","cartRevision":"`+revision+`"}`, nil)
 	expectStatus(t, "checkout", checkout.Status, http.StatusCreated, checkout)
 	orderID := checkout.Data["order"].(map[string]any)["id"].(string)
 	intentID := checkout.Data["payment"].(map[string]any)["intentId"].(string)
@@ -889,7 +1022,7 @@ func TestCommerceProviderNilFailsClosed(t *testing.T) {
 	svc := commerceApp.NewService(memFactory{store}, fakeTx{}, fixedClock{}, fakeGate{on: true},
 		fakeDirectory{}, nil, newFakeGrantor())
 	_, err := svc.Checkout(context.Background(), authn.Actor{UserID: testUserID}, commerceApp.WorkspaceAccess{TenantID: testTenantID, Role: "learner"},
-		commerceApp.CheckoutInput{IdempotencyKey: "k"})
+		commerceApp.CheckoutInput{IdempotencyKey: "k", CartRevision: strings.Repeat("0", 64)})
 	typed, ok := apperror.As(err)
 	if !ok || typed.Code != apperror.CodeUnavailable {
 		t.Fatalf("expected unavailable, got %v", err)

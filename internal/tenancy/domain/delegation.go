@@ -15,7 +15,7 @@ var memberImportRoles = map[string]bool{
 // endpoint at all. Owners and administrators import any invitable role; branch
 // administrators only roles below administrator.
 func CanImportMembers(m *Membership) error {
-	if m.Status != MembershipActive || !memberImportRoles[m.Role] {
+	if m == nil || m.Status != MembershipActive || !memberImportRoles[m.Role] {
 		return apperror.New(apperror.CodeDenied, "owner, admin or branch_admin role required")
 	}
 	return nil
