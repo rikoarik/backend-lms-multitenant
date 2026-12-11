@@ -85,6 +85,7 @@ type Transactor interface {
 // membership before persisting tenant-scoped session state.
 type TenantAccess interface {
 	ActorCanAccessTenant(ctx context.Context, actorID, tenantID uuid.UUID) error
+	ActorCanAccessBranch(ctx context.Context, actorID, tenantID uuid.UUID, branchID string) error
 }
 
 // Clock is an injectable time source.

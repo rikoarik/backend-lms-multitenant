@@ -29,9 +29,12 @@ func (r *repos) Tenants() tenancyApp.TenantRepo         { return &TenantRepo{exe
 func (r *repos) Memberships() tenancyApp.MembershipRepo { return &MembershipRepo{exec: r.exec} }
 func (r *repos) Invitations() tenancyApp.InvitationRepo { return &InvitationRepo{exec: r.exec} }
 func (r *repos) Branches() tenancyApp.BranchRepo        { return &BranchRepo{exec: r.exec} }
-func (r *repos) Onboarding() tenancyApp.OnboardingRepo  { return &OnboardingRepo{exec: r.exec} }
-func (r *repos) WhiteLabel() tenancyApp.WhiteLabelRepo  { return &WhiteLabelRepo{exec: r.exec} }
-func (r *repos) Outbox() tenancyApp.OutboxPublisher     { return &Publisher{exec: r.exec} }
+func (r *repos) MembershipBranches() tenancyApp.MembershipBranchRepo {
+	return &MembershipBranchRepo{exec: r.exec}
+}
+func (r *repos) Onboarding() tenancyApp.OnboardingRepo { return &OnboardingRepo{exec: r.exec} }
+func (r *repos) WhiteLabel() tenancyApp.WhiteLabelRepo { return &WhiteLabelRepo{exec: r.exec} }
+func (r *repos) Outbox() tenancyApp.OutboxPublisher    { return &Publisher{exec: r.exec} }
 
 // TenantRepo pgx impl.
 type TenantRepo struct{ exec db.Executor }
@@ -515,6 +518,87 @@ func (r *OnboardingRepo) ListEvents(ctx context.Context, caseID uuid.UUID) ([]te
 			return nil, db.MapError(err, "failed to read the onboarding case event")
 		}
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+type MembershipBranchRepo struct{ exec db.Executor }
+
+const appendBranchEvent = `
+INSERT INTO membership_branch_events(tenant_id,membership_id,branch_id,granted,actor_user_id,occurred_at)
+VALUES ($1,$2,$3,$4,$5,$6)`
+
+func (r *MembershipBranchRepo) Grant(
+	ctx context.Context, tenantID, membershipID, branchID, actorUserID uuid.UUID, at time.Time,
+) error {
+	const q = `INSERT INTO membership_branches(tenant_id,membership_id,branch_id) VALUES ($1,$2,$3)
+		ON CONFLICT (tenant_id,membership_id,branch_id) DO NOTHING`
+	tag, err := r.exec.Exec(ctx, q, tenantID, membershipID, branchID)
+	if err == nil && tag.RowsAffected() > 0 {
+		_, err = r.exec.Exec(ctx, appendBranchEvent, tenantID, membershipID, branchID, true, actorUserID, at)
+	}
+	return db.MapError(err, "failed to grant branch access")
+}
+
+func (r *MembershipBranchRepo) Revoke(
+	ctx context.Context, tenantID, membershipID, branchID, actorUserID uuid.UUID, at time.Time,
+) error {
+	const q = `DELETE FROM membership_branches WHERE tenant_id=$1 AND membership_id=$2 AND branch_id=$3`
+	tag, err := r.exec.Exec(ctx, q, tenantID, membershipID, branchID)
+	if err == nil && tag.RowsAffected() > 0 {
+		_, err = r.exec.Exec(ctx, appendBranchEvent, tenantID, membershipID, branchID, false, actorUserID, at)
+	}
+	return db.MapError(err, "failed to revoke branch access")
+}
+
+const branchScopeCols = `b.tenant_id,b.id,b.code,b.name,b.status`
+
+func (r *MembershipBranchRepo) GrantsForTenant(
+	ctx context.Context, tenantID uuid.UUID,
+) ([]tenancyDomain.BranchGrant, error) {
+	const q = `SELECT m.id,m.user_id,u.email,u.display_name,m.role,m.status,` + branchScopeCols + `
+		FROM membership_branches mb
+		JOIN memberships m ON m.tenant_id=mb.tenant_id AND m.id=mb.membership_id
+		JOIN users u ON u.id=m.user_id
+		JOIN branches b ON b.tenant_id=mb.tenant_id AND b.id=mb.branch_id
+		WHERE mb.tenant_id=$1 ORDER BY b.name,mb.membership_id`
+	rows, err := r.exec.Query(ctx, q, tenantID)
+	if err != nil {
+		return nil, db.MapError(err, "failed to list branch grants")
+	}
+	defer rows.Close()
+	var out []tenancyDomain.BranchGrant
+	for rows.Next() {
+		var g tenancyDomain.BranchGrant
+		if err := rows.Scan(
+			&g.MembershipID, &g.UserID, &g.Email, &g.DisplayName, &g.Role, &g.Status,
+			&g.TenantID, &g.BranchID, &g.BranchCode, &g.BranchName, &g.BranchStatus,
+		); err != nil {
+			return nil, db.MapError(err, "failed to read branch grant")
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+func (r *MembershipBranchRepo) ListForMembership(
+	ctx context.Context, tenantID, membershipID uuid.UUID,
+) ([]tenancyDomain.BranchScope, error) {
+	const q = `SELECT ` + branchScopeCols + ` FROM membership_branches mb
+		JOIN branches b ON b.tenant_id=mb.tenant_id AND b.id=mb.branch_id
+		WHERE mb.tenant_id=$1 AND mb.membership_id=$2 ORDER BY b.name`
+	rows, err := r.exec.Query(ctx, q, tenantID, membershipID)
+	if err != nil {
+		return nil, db.MapError(err, "failed to list branch grants")
+	}
+	defer rows.Close()
+	var out []tenancyDomain.BranchScope
+	for rows.Next() {
+		var g tenancyDomain.BranchScope
+		if err := rows.Scan(&g.TenantID, &g.BranchID, &g.BranchCode, &g.BranchName, &g.BranchStatus); err != nil {
+			return nil, db.MapError(err, "failed to read branch grant")
+		}
+		out = append(out, g)
 	}
 	return out, rows.Err()
 }

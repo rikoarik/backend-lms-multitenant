@@ -140,6 +140,9 @@ func (s *Service) Schedule(ctx context.Context, actor authn.Actor, access Worksp
 	if err := domain.NormalizeSession(session); err != nil {
 		return nil, validation(err)
 	}
+	if !access.CanAccessBranch(session.BranchID) {
+		return nil, apperror.New(apperror.CodeDenied, "branch access denied")
+	}
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		return s.repos.For(exec).Sessions().Create(ctx, session)
 	})
@@ -167,6 +170,10 @@ func (s *Service) Sessions(ctx context.Context, actor authn.Actor, access Worksp
 			return err
 		}
 		for i := range sessions {
+			if !access.CanAccessBranch(sessions[i].BranchID) &&
+				!access.CanReview(actor.UserID == sessions[i].HostUserID, sessions[i].BranchID) {
+				continue
+			}
 			joined, err := repos.Participants().CountJoined(ctx, access.TenantID, sessions[i].ID)
 			if err != nil {
 				return err
@@ -182,7 +189,7 @@ func (s *Service) Sessions(ctx context.Context, actor authn.Actor, access Worksp
 }
 
 // Session returns member-visible metadata and the caller's consent state.
-// Only tenant-wide reviewers see the recording, participants and activity.
+// Only reviewers authorized for the session see the recording, participants and activity.
 func (s *Service) Session(ctx context.Context, actor authn.Actor, access WorkspaceAccess, sessionID uuid.UUID) (SessionDetail, error) {
 	if !domain.IsMemberRole(access.Role) {
 		return SessionDetail{}, apperror.New(apperror.CodeDenied, "you are not a member of this workspace")
@@ -199,12 +206,15 @@ func (s *Service) Session(ctx context.Context, actor authn.Actor, access Workspa
 		if err != nil {
 			return err
 		}
+		out.IsHost = actor.UserID == session.HostUserID
+		if !access.CanAccessBranch(session.BranchID) && !access.CanReview(out.IsHost, session.BranchID) {
+			return apperror.New(apperror.CodeDenied, "branch access denied")
+		}
 		joined, err := repos.Participants().CountJoined(ctx, access.TenantID, sessionID)
 		if err != nil {
 			return err
 		}
 		out.Row = SessionRow{Session: *session, State: session.DerivedState(now), Joined: joined}
-		out.IsHost = actor.UserID == session.HostUserID
 		participation, err := hasConsent(ctx, repos, access.TenantID, sessionID, actor.UserID, domain.ConsentParticipation)
 		if err != nil {
 			return err
@@ -213,7 +223,7 @@ func (s *Service) Session(ctx context.Context, actor authn.Actor, access Workspa
 		if err != nil {
 			return err
 		}
-		canGrant, err := s.canGrantParticipation(ctx, exec, actor, session, now)
+		canGrant, err := s.canGrantParticipationWithAccess(ctx, exec, actor, access, session, now)
 		if err != nil {
 			return err
 		}
@@ -221,7 +231,7 @@ func (s *Service) Session(ctx context.Context, actor authn.Actor, access Workspa
 			Participation: participation, Recording: recording,
 			CanGrantParticipation: canGrant, CanRevokeParticipation: canGrant && participation,
 		}
-		if !domain.CanReviewSession(access.Role) {
+		if !access.CanReview(out.IsHost, session.BranchID) {
 			return nil
 		}
 		out.Recording, err = repos.Recordings().GetBySession(ctx, access.TenantID, sessionID)
@@ -253,6 +263,9 @@ func (s *Service) ensureRoom(ctx context.Context, actor authn.Actor, access Work
 		session, err := s.repos.For(exec).Sessions().Get(ctx, access.TenantID, sessionID)
 		if err != nil {
 			return err
+		}
+		if !access.CanAccessBranch(session.BranchID) {
+			return apperror.New(apperror.CodeDenied, "branch access denied")
 		}
 		existing = session
 		return nil
@@ -305,12 +318,12 @@ func (s *Service) IssueJoin(ctx context.Context, actor authn.Actor, access Works
 	if err := s.ensureLearning(ctx, actor, access); err != nil {
 		return JoinGrant{}, err
 	}
-	if s.rtc == nil {
-		return JoinGrant{}, apperror.New(apperror.CodeUnavailable, "the real-time provider is not configured")
-	}
 	session, err := s.ensureRoom(ctx, actor, access, sessionID)
 	if err != nil {
 		return JoinGrant{}, err
+	}
+	if s.rtc == nil {
+		return JoinGrant{}, apperror.New(apperror.CodeUnavailable, "the real-time provider is not configured")
 	}
 	now := s.now()
 	if !domain.CanJoinState(session.DerivedState(now)) {
@@ -331,8 +344,8 @@ func (s *Service) IssueJoin(ctx context.Context, actor authn.Actor, access Works
 		if err != nil {
 			return err
 		}
-		if !domain.CanJoinState(locked.DerivedState(now)) {
-			return apperror.New(apperror.CodeConflict, "the live session is not accepting participants")
+		if err := s.checkParticipationWithAccess(ctx, exec, actor, access, locked, now); err != nil {
+			return err
 		}
 		ok, err := hasConsent(ctx, repos, access.TenantID, sessionID, actor.UserID, domain.ConsentParticipation)
 		if err != nil {
@@ -395,9 +408,6 @@ func (s *Service) IssueJoin(ctx context.Context, actor authn.Actor, access Works
 		return JoinGrant{}, err
 	}
 
-	if s.rtc == nil {
-		return JoinGrant{}, apperror.New(apperror.CodeUnavailable, "the real-time provider is not configured")
-	}
 	providerToken, err := s.rtc.IssueJoinToken(ctx, JoinInput{
 		RoomID: session.RTCRoomID, TenantID: access.TenantID, SessionID: sessionID,
 		UserID: actor.UserID, Role: role, TTL: s.policy.JoinTokenTTL,
@@ -430,11 +440,16 @@ func (s *Service) Consent(ctx context.Context, actor authn.Actor, access Workspa
 			return err
 		}
 		if in.Kind == domain.ConsentParticipation {
-			if err := s.checkParticipation(ctx, exec, actor, session, s.now()); err != nil {
+			if err := s.checkParticipationWithAccess(ctx, exec, actor, access, session, s.now()); err != nil {
 				return err
 			}
-		} else if session.DerivedState(s.now()) == domain.StateCanceled {
-			return apperror.New(apperror.CodeConflict, "the live session was canceled")
+		} else {
+			if !access.CanAccessBranch(session.BranchID) {
+				return apperror.New(apperror.CodeDenied, "branch access denied")
+			}
+			if session.DerivedState(s.now()) == domain.StateCanceled {
+				return apperror.New(apperror.CodeConflict, "the live session was canceled")
+			}
 		}
 		existing, err := repos.Consents().Get(ctx, access.TenantID, sessionID, actor.UserID, in.Kind)
 		if err != nil && !notFound(err) {
@@ -488,7 +503,7 @@ func (s *Service) Start(ctx context.Context, actor authn.Actor, access Workspace
 		if err != nil {
 			return err
 		}
-		if !domain.CanHost(access.Role, session.HostUserID, actor.UserID) {
+		if !access.CanAccessBranch(session.BranchID) || !domain.CanHost(access.Role, session.HostUserID, actor.UserID) {
 			return apperror.New(apperror.CodeDenied, "only the host or an administrator may start this session")
 		}
 		if err := domain.CanStart(session.DerivedState(now)); err != nil {
@@ -548,7 +563,7 @@ func (s *Service) End(ctx context.Context, actor authn.Actor, access WorkspaceAc
 		if err != nil {
 			return err
 		}
-		if !domain.CanHost(access.Role, session.HostUserID, actor.UserID) {
+		if !access.CanAccessBranch(session.BranchID) || !domain.CanHost(access.Role, session.HostUserID, actor.UserID) {
 			return apperror.New(apperror.CodeDenied, "only the host or an administrator may end this session")
 		}
 		state := session.DerivedState(now)
@@ -596,7 +611,7 @@ func (s *Service) Cancel(ctx context.Context, actor authn.Actor, access Workspac
 		if err != nil {
 			return err
 		}
-		if !domain.CanHost(access.Role, session.HostUserID, actor.UserID) {
+		if !access.CanAccessBranch(session.BranchID) || !domain.CanHost(access.Role, session.HostUserID, actor.UserID) {
 			return apperror.New(apperror.CodeDenied, "only the host or an administrator may cancel this session")
 		}
 		state := session.DerivedState(now)
@@ -639,6 +654,9 @@ func (s *Service) Attendance(ctx context.Context, actor authn.Actor, access Work
 		session, err := repos.Sessions().GetForUpdate(ctx, access.TenantID, sessionID)
 		if err != nil {
 			return err
+		}
+		if !access.CanAccessBranch(session.BranchID) {
+			return apperror.New(apperror.CodeDenied, "branch access denied")
 		}
 		state := session.DerivedState(now)
 		if state != domain.StateLive {
@@ -713,19 +731,20 @@ func (s *Service) Attendance(ctx context.Context, actor authn.Actor, access Work
 
 // AttendanceSnapshot is the staff review read model.
 func (s *Service) AttendanceSnapshot(ctx context.Context, actor authn.Actor, access WorkspaceAccess, sessionID uuid.UUID) (AttendanceSnapshot, error) {
-	if !domain.CanReviewSession(access.Role) {
-		return AttendanceSnapshot{}, apperror.New(apperror.CodeDenied, "Attendance review requires owner or administrator access.")
-	}
 	if err := s.ensureLearning(ctx, actor, access); err != nil {
 		return AttendanceSnapshot{}, err
 	}
 	var out AttendanceSnapshot
 	err := s.tx.Do(ctx, tenantScope(actor.UserID, access.TenantID), func(exec db.Executor) error {
 		repos := s.repos.For(exec)
-		if _, err := repos.Sessions().Get(ctx, access.TenantID, sessionID); err != nil {
+		session, err := repos.Sessions().Get(ctx, access.TenantID, sessionID)
+		if err != nil {
 			return err
 		}
-		var err error
+		isHost := actor.UserID == session.HostUserID
+		if !access.CanReview(isHost, session.BranchID) {
+			return apperror.New(apperror.CodeDenied, "You do not have attendance review access for this session.")
+		}
 		out.Participants, err = repos.Participants().List(ctx, access.TenantID, sessionID)
 		if err != nil {
 			return err
@@ -765,7 +784,7 @@ func (s *Service) PublishRecording(ctx context.Context, actor authn.Actor, acces
 		if err != nil {
 			return err
 		}
-		if !domain.CanHost(access.Role, loaded.HostUserID, actor.UserID) {
+		if !access.CanAccessBranch(loaded.BranchID) || !domain.CanHost(access.Role, loaded.HostUserID, actor.UserID) {
 			return apperror.New(apperror.CodeDenied, "only the host or an administrator may publish a recording")
 		}
 		if err := domain.CanRecord(loaded.DerivedState(now)); err != nil {
@@ -823,6 +842,9 @@ func (s *Service) Replay(ctx context.Context, actor authn.Actor, access Workspac
 		session, err := repos.Sessions().Get(ctx, access.TenantID, sessionID)
 		if err != nil {
 			return err
+		}
+		if !access.CanAccessBranch(session.BranchID) {
+			return apperror.New(apperror.CodeDenied, "branch access denied")
 		}
 		if session.DerivedState(now) != domain.StateClosed {
 			return apperror.New(apperror.CodeConflict, "the replay is available after the session ends")

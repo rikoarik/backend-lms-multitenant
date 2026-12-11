@@ -706,6 +706,43 @@ components:
       required: [branch]
       properties:
         branch: { $ref: '#/components/schemas/Branch' }
+    BranchGrant:
+      type: object
+      additionalProperties: false
+      required: [membershipId, userId, email, displayName, role, status, branchId, branchCode, branchName]
+      properties:
+        membershipId: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        email: { type: string }
+        displayName: { type: string }
+        role: { type: string }
+        status: { type: string }
+        branchId: { type: string, format: uuid }
+        branchCode: { type: string }
+        branchName: { type: string }
+    BranchGrantsData:
+      type: object
+      required: [tenantSlug, branchGrants]
+      properties:
+        tenantSlug: { type: string }
+        branchGrants:
+          type: array
+          items: { $ref: '#/components/schemas/BranchGrant' }
+    SetBranchGrantRequest:
+      type: object
+      additionalProperties: false
+      required: [membershipId, branchId, granted]
+      properties:
+        membershipId: { type: string, format: uuid }
+        branchId: { type: string, format: uuid }
+        granted: { type: boolean }
+    SetBranchGrantData:
+      type: object
+      required: [membershipId, branchId, granted]
+      properties:
+        membershipId: { type: string, format: uuid }
+        branchId: { type: string, format: uuid }
+        granted: { type: boolean }
     PasswordResetRequest:
       type: object
       additionalProperties: false
@@ -7071,6 +7108,59 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+
+  /tenants/{tenantSlug}/branch-grants:
+    get:
+      summary: List membership branch grants (owner/admin only)
+      operationId: tenantsListBranchGrants
+      x-provisional: true
+      parameters:
+        - name: tenantSlug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: branch grants
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/BranchGrantsData' }
+                  correlationId: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    put:
+      summary: Grant or revoke membership branch access (owner/admin only)
+      operationId: tenantsSetBranchGrant
+      x-provisional: true
+      parameters:
+        - name: tenantSlug
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetBranchGrantRequest' }
+      responses:
+        '200':
+          description: grant updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, correlationId]
+                properties:
+                  data: { $ref: '#/components/schemas/SetBranchGrantData' }
+                  correlationId: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
 
   # ---------------------------------------------------------------------------
   # WP02 — platform catalog, entitlements, tenant branding and domains

@@ -36,19 +36,27 @@ func (g fakeGate) LearningEnabled(_ context.Context, _, _ uuid.UUID) (bool, erro
 
 type fakeEligibility struct{ eligible bool }
 
-func (f *fakeEligibility) CheckUnscopedOfferingEnrollmentInTx(_ context.Context, _ db.Executor, _ authn.Actor, _, _ uuid.UUID) error {
+func (f *fakeEligibility) CheckOfferingEnrollmentInTx(
+	_ context.Context, _ db.Executor, _ authn.Actor, _, _ uuid.UUID, _ func(*uuid.UUID) bool,
+) error {
 	if !f.eligible {
 		return apperror.New(apperror.CodeDenied, "an active enrollment is required")
 	}
 	return nil
 }
 
-type fakeAccessor struct{}
+type fakeAccessor struct{ grants map[string][]uuid.UUID }
 
-func (fakeAccessor) WorkspaceAccess(_ context.Context, actor authn.Actor, slug string) (liveApp.WorkspaceAccess, error) {
+func (f fakeAccessor) WorkspaceAccess(
+	_ context.Context, actor authn.Actor, slug string,
+) (liveApp.WorkspaceAccess, error) {
+	// Mirror the production resolver: owner/admin are tenant-wide, everyone
+	// else starts with no branch grants unless a test grants them explicitly.
 	return liveApp.WorkspaceAccess{
 		TenantID: tenantID, TenantSlug: slug, TenantName: "Acme",
 		Preset: "school", Lifecycle: "active", Role: actor.DisplayName,
+		BranchIDs:              f.grants[actor.DisplayName],
+		TenantWideBranchAccess: actor.DisplayName == "owner" || actor.DisplayName == "admin",
 	}, nil
 }
 
@@ -536,14 +544,23 @@ func TestLiveHandlerFlow(t *testing.T) {
 	mustStatus(t, do(t, h, http.MethodGet, sessionPath+"/attendance", "admin", nil), http.StatusOK)
 	for _, role := range []string{"learner", "branch_admin", "instructor"} {
 		mustStatus(t, do(t, h, http.MethodGet, sessionPath+"/attendance", role, nil), http.StatusForbidden)
-		// Simulate staff whose scheduling role did not grant tenant-wide reads,
-		// or a former host who lost that role.
+		// R1: an instructor reviewing a session they host is scoped review;
+		// host designation alone never grants review to any other role.
 		stored := store.sessions[uuid.MustParse(sessionID)]
 		authorizedHost := stored.HostUserID
 		stored.HostUserID = userIDFor(role)
 		hostDetail := do(t, h, http.MethodGet, sessionPath, role, nil)
 		hostAttendance := do(t, h, http.MethodGet, sessionPath+"/attendance", role, nil)
 		stored.HostUserID = authorizedHost
+		if role == "instructor" {
+			mustStatus(t, hostAttendance, http.StatusOK)
+			mustStatus(t, hostDetail, http.StatusOK)
+			view := data(t, hostDetail)
+			if view["isHost"] != true || len(view["participants"].([]any)) != 1 {
+				t.Fatalf("instructor-host must see scoped review data: %v", view)
+			}
+			continue
+		}
 		mustStatus(t, hostAttendance, http.StatusForbidden)
 		mustStatus(t, hostDetail, http.StatusOK)
 		view := data(t, hostDetail)
@@ -600,8 +617,9 @@ func TestParticipationConsentRequiresEligibilityAndKeepsMediaUnavailable(t *test
 	store := newStore()
 	eligibility := &fakeEligibility{}
 	svc := liveApp.NewService(&memFactory{store: store}, fakeTx{}, fixedClock{now: now}, fakeGate{on: true}, eligibility, nil, nil, liveApp.Policy{})
-	h := NewHandler(svc, fakeAccessor{})
 	base := "/tenants/acme/live/sessions"
+	branch := uuid.New()
+	h := NewHandler(svc, fakeAccessor{grants: map[string][]uuid.UUID{"learner": {branch}}})
 	schedule := map[string]any{
 		"title": "Participation consent", "startAt": now.Add(time.Hour).Format(time.RFC3339),
 		"endAt": now.Add(2 * time.Hour).Format(time.RFC3339), "timezone": "UTC",
@@ -617,18 +635,29 @@ func TestParticipationConsentRequiresEligibilityAndKeepsMediaUnavailable(t *test
 	standalone := create()
 	mustStatus(t, do(t, h, http.MethodPost, base+"/"+standalone+"/consent", "owner", grant), http.StatusForbidden)
 	schedule["offeringId"] = uuid.New().String()
-	schedule["branchId"] = uuid.New().String()
+	schedule["branchId"] = branch.String()
 	branched := create()
 	eligibility.eligible = true
-	mustStatus(t, do(t, h, http.MethodPost, base+"/"+branched+"/consent", "owner", grant), http.StatusForbidden)
+	// L3 supersedes the old blanket branch denial: a tenant-wide owner with an
+	// eligible offering enrollment may now grant participation consent.
+	mustStatus(t, do(t, h, http.MethodPost, base+"/"+branched+"/consent", "owner", grant), http.StatusOK)
+	// Enrollment is not a substitute for a grant to the session's branch.
+	mustStatus(t, do(t, h, http.MethodPost, base+"/"+branched+"/consent", "other", grant), http.StatusForbidden)
 	delete(schedule, "branchId")
 	id := create()
 	path := base + "/" + id
 	eligibility.eligible = false
 	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", grant), http.StatusForbidden)
 	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", withdraw), http.StatusForbidden)
-	if len(store.consents) != 0 {
-		t.Fatal("denied attempts must not store consent")
+	// Only the owner's successful branched grant above may be stored.
+	allowed := 0
+	for _, c := range store.consents {
+		if c != nil && c.Granted {
+			allowed++
+		}
+	}
+	if allowed != 1 {
+		t.Fatalf("denied attempts must not store consent, stored=%v", store.consents)
 	}
 
 	eligibility.eligible = true
@@ -654,12 +683,46 @@ func TestParticipationConsentRequiresEligibilityAndKeepsMediaUnavailable(t *test
 	eligibility.eligible = true
 	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", withdraw), http.StatusOK)
 	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", withdraw), http.StatusOK)
-	if c := consent(); c["participation"] != false || c["canRevokeParticipation"] != false || len(store.consents) != 1 || len(store.tokens) != 0 || len(store.replay) != 0 {
-		t.Fatalf("expected one withdrawn decision without a media grant; got %v", c)
+	c := consent()
+	if c["participation"] != false || c["canRevokeParticipation"] != false ||
+		len(store.tokens) != 0 || len(store.replay) != 0 {
+		t.Fatalf("expected a withdrawn decision without a media grant; got %v", c)
 	}
 	store.sessions[uuid.MustParse(id)].EndedAt = &now
 	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", grant), http.StatusConflict)
 	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner", withdraw), http.StatusConflict)
+}
+
+func TestLiveBranchGrantIsRequiredAfterConsent(t *testing.T) {
+	now := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
+	store := newStore()
+	branch := uuid.New()
+	access := fakeAccessor{grants: map[string][]uuid.UUID{"learner": {branch}, "branch_admin": {branch}}}
+	svc := liveApp.NewService(&memFactory{store: store}, fakeTx{}, fixedClock{now}, fakeGate{on: true},
+		&fakeEligibility{eligible: true}, rtc.NewStubWithClock(func() time.Time { return now }), &fakeSink{},
+		liveApp.Policy{})
+	h := NewHandler(svc, access)
+	base := "/tenants/acme/live/sessions"
+	created := do(t, h, http.MethodPost, base, "owner", map[string]any{
+		"title": "Branch session", "startAt": now.Add(time.Hour), "endAt": now.Add(2 * time.Hour),
+		"timezone": "UTC", "branchId": branch, "offeringId": uuid.New(),
+	})
+	mustStatus(t, created, http.StatusCreated)
+	path := base + "/" + nested(t, data(t, created), "session")["id"].(string)
+	mustStatus(t, do(t, h, http.MethodPost, path+"/consent", "learner",
+		map[string]any{"kind": "participation", "granted": true}), http.StatusOK)
+	mustStatus(t, do(t, h, http.MethodGet, path+"/attendance", "branch_admin", nil), http.StatusOK)
+	delete(access.grants, "learner")
+	delete(access.grants, "branch_admin")
+	mustStatus(t, do(t, h, http.MethodGet, path, "learner", nil), http.StatusForbidden)
+	mustStatus(t, do(t, h, http.MethodGet, path+"/attendance", "branch_admin", nil), http.StatusForbidden)
+	mustStatus(t, do(t, h, http.MethodPost, path+"/start", "branch_admin", nil), http.StatusForbidden)
+	for _, endpoint := range []string{"/join-token", "/replay"} {
+		mustStatus(t, do(t, h, http.MethodPost, path+endpoint, "learner", nil), http.StatusForbidden)
+	}
+	if len(store.tokens) != 0 || len(store.replay) != 0 {
+		t.Fatal("revoked branch access must not issue tokens")
+	}
 }
 
 func TestLiveProviderFailsClosed(t *testing.T) {

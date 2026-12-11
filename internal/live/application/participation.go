@@ -10,12 +10,17 @@ import (
 	"github.com/dexotic/dexotic-lms/internal/shared/db"
 )
 
-func (s *Service) checkParticipation(ctx context.Context, exec db.Executor, actor authn.Actor, session *domain.Session, now time.Time) error {
+// checkParticipationWithAccess implements L3: branch grant first, then the
+// existing offering enrollment check when an offering exists.
+func (s *Service) checkParticipationWithAccess(
+	ctx context.Context, exec db.Executor, actor authn.Actor, access WorkspaceAccess,
+	session *domain.Session, now time.Time,
+) error {
+	if !access.CanAccessBranch(session.BranchID) {
+		return apperror.New(apperror.CodeDenied, "branch access denied for this session")
+	}
 	if err := checkParticipationWindow(session, now); err != nil {
 		return err
-	}
-	if session.BranchID != nil {
-		return apperror.New(apperror.CodeDenied, "branch eligibility is not available for this session")
 	}
 	if session.OfferingID == nil {
 		return apperror.New(apperror.CodeDenied, "this session has no offering with a verified participant list")
@@ -23,7 +28,9 @@ func (s *Service) checkParticipation(ctx context.Context, exec db.Executor, acto
 	if s.eligibility == nil {
 		return apperror.New(apperror.CodeUnavailable, "participation eligibility is not configured")
 	}
-	err := s.eligibility.CheckUnscopedOfferingEnrollmentInTx(ctx, exec, actor, session.TenantID, *session.OfferingID)
+	err := s.eligibility.CheckOfferingEnrollmentInTx(
+		ctx, exec, actor, session.TenantID, *session.OfferingID, access.CanAccessBranch,
+	)
 	if notFound(err) {
 		return apperror.New(apperror.CodeDenied, "the session offering is unavailable")
 	}
@@ -37,8 +44,11 @@ func checkParticipationWindow(session *domain.Session, now time.Time) error {
 	return nil
 }
 
-func (s *Service) canGrantParticipation(ctx context.Context, exec db.Executor, actor authn.Actor, session *domain.Session, now time.Time) (bool, error) {
-	err := s.checkParticipation(ctx, exec, actor, session, now)
+func (s *Service) canGrantParticipationWithAccess(
+	ctx context.Context, exec db.Executor, actor authn.Actor, access WorkspaceAccess,
+	session *domain.Session, now time.Time,
+) (bool, error) {
+	err := s.checkParticipationWithAccess(ctx, exec, actor, access, session, now)
 	if err == nil {
 		return true, nil
 	}

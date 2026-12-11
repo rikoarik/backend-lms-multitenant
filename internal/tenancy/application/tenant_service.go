@@ -519,18 +519,42 @@ func (s *TenantService) CreateBranch(ctx context.Context, in CreateBranchInput) 
 	return b, nil
 }
 
-// ListBranches returns the branches of a tenant the actor belongs to.
+// ListBranches returns the branches of a tenant the actor may access.
+// Owners/admins see all tenant branches; other roles see only their explicit
+// grants (L1), so branch existence is never disclosed beyond grant scope.
 func (s *TenantService) ListBranches(ctx context.Context, actor authn.Actor, tenantID uuid.UUID) ([]orgDomain.Branch, error) {
 	if err := s.ActorCanAccessTenant(ctx, actor.UserID, tenantID); err != nil {
 		return nil, err
 	}
 	var out []orgDomain.Branch
 	err := s.tx.Do(ctx, db.Scope{TenantID: tenantID, ActorID: actor.UserID, ActorEmail: actor.Email}, func(exec db.Executor) error {
-		branches, berr := s.repos.For(exec).Branches().ListByTenant(ctx, tenantID)
+		repos := s.repos.For(exec)
+		branches, berr := repos.Branches().ListByTenant(ctx, tenantID)
 		if berr != nil {
 			return berr
 		}
-		out = branches
+		m, merr := repos.Memberships().FindByTenantAndUser(ctx, tenantID, actor.UserID)
+		if merr != nil {
+			return merr
+		}
+		if m.Role == tenancyDomain.RoleOwner || m.Role == tenancyDomain.RoleAdmin {
+			out = branches
+			return nil
+		}
+		scopes, serr := repos.MembershipBranches().ListForMembership(ctx, tenantID, m.ID)
+		if serr != nil {
+			return serr
+		}
+		granted := make(map[uuid.UUID]bool, len(scopes))
+		for _, sc := range scopes {
+			granted[sc.BranchID] = true
+		}
+		out = []orgDomain.Branch{}
+		for _, b := range branches {
+			if granted[b.ID] {
+				out = append(out, b)
+			}
+		}
 		return nil
 	})
 	if err != nil {

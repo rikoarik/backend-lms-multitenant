@@ -361,13 +361,19 @@ func (g engagementGate) LearningEnabled(ctx context.Context, actorID, tenantID u
 type liveAccessor struct{ svc *tenancyApp.TenantService }
 
 func (a liveAccessor) WorkspaceAccess(ctx context.Context, actor authn.Actor, slug string) (liveApp.WorkspaceAccess, error) {
-	t, m, err := a.svc.GetWorkspaceAccess(ctx, actor, slug)
+	resolved, err := a.svc.GetResolvedWorkspaceAccess(ctx, actor, slug)
 	if err != nil {
 		return liveApp.WorkspaceAccess{}, err
 	}
+	branchIDs := []uuid.UUID{}
+	for _, b := range resolved.Branches {
+		branchIDs = append(branchIDs, b.BranchID)
+	}
 	return liveApp.WorkspaceAccess{
-		TenantID: t.ID, TenantSlug: t.Slug, TenantName: t.Name,
-		Preset: string(t.Preset), Lifecycle: string(t.Lifecycle), Role: m.Role,
+		TenantID: resolved.Tenant.ID, TenantSlug: resolved.Tenant.Slug, TenantName: resolved.Tenant.Name,
+		Preset: string(resolved.Tenant.Preset), Lifecycle: string(resolved.Tenant.Lifecycle),
+		Role: resolved.Membership.Role, BranchIDs: branchIDs,
+		TenantWideBranchAccess: resolved.HasTenantWideBranchAccess(),
 	}, nil
 }
 
@@ -697,13 +703,19 @@ func (a heAccessor) WorkspaceAccess(ctx context.Context, actor authn.Actor, slug
 type corpAccessor struct{ svc *tenancyApp.TenantService }
 
 func (a corpAccessor) WorkspaceAccess(ctx context.Context, actor authn.Actor, slug string) (corpApp.WorkspaceAccess, error) {
-	t, m, err := a.svc.GetWorkspaceAccess(ctx, actor, slug)
+	resolved, err := a.svc.GetResolvedWorkspaceAccess(ctx, actor, slug)
 	if err != nil {
 		return corpApp.WorkspaceAccess{}, err
 	}
+	branchIDs := []uuid.UUID{}
+	for _, b := range resolved.Branches {
+		branchIDs = append(branchIDs, b.BranchID)
+	}
 	return corpApp.WorkspaceAccess{
-		TenantID: t.ID, TenantSlug: t.Slug, TenantName: t.Name,
-		Preset: string(t.Preset), Lifecycle: string(t.Lifecycle), Role: m.Role,
+		TenantID: resolved.Tenant.ID, TenantSlug: resolved.Tenant.Slug, TenantName: resolved.Tenant.Name,
+		Preset: string(resolved.Tenant.Preset), Lifecycle: string(resolved.Tenant.Lifecycle),
+		Role: resolved.Membership.Role, BranchIDs: branchIDs,
+		TenantWideBranchAccess: resolved.HasTenantWideBranchAccess(),
 	}, nil
 }
 

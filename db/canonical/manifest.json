@@ -213,5 +213,12 @@
     "version": 31,
     "name": "000031_outbox_producer_privileges.sql",
     "sha256": "4c3520a632638202ea008cb9058ae7a7acefdf7adbca1f348f937f4b90905e14"
+  },
+  {
+    "version": 32,
+    "name": "000032_membership_branches.sql",
+    "sha256": "3e6e7cca219d5d9fb5851b8d1e63b10f1aa28713e0eb91ba3977d6fff0e2980e",
+    "source": "000032_membership_branches.sql",
+    "sourceSha256": "3e6e7cca219d5d9fb5851b8d1e63b10f1aa28713e0eb91ba3977d6fff0e2980e"
   }
 ]

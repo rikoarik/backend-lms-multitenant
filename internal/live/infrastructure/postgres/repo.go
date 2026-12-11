@@ -67,18 +67,26 @@ func scanSession(row pgx.Row) (*domain.Session, error) {
 
 // Create inserts a scheduled session.
 func (r *SessionRepo) Create(ctx context.Context, s *domain.Session) error {
-	_, err := r.exec.Exec(ctx, `INSERT INTO live_sessions
+	tag, err := r.exec.Exec(ctx, `INSERT INTO live_sessions
 		(id, tenant_id, branch_id, offering_id, title, description, start_at, end_at,
 		 timezone, capacity, recording_enabled, host_user_id, state, rtc_provider,
 		 rtc_room_id, started_at, ended_at, canceled_at, cancel_reason, created_by,
 		 created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
+		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22
+		WHERE ($3::uuid IS NULL OR EXISTS (SELECT FROM branches WHERE tenant_id=$2 AND id=$3))
+		  AND ($4::uuid IS NULL OR EXISTS (SELECT FROM course_offerings WHERE tenant_id=$2 AND id=$4))`,
 		s.ID, s.TenantID, s.BranchID, s.OfferingID, s.Title, s.Description,
 		s.StartAt, s.EndAt, s.Timezone, s.Capacity, s.RecordingEnabled,
 		s.HostUserID, s.State, s.RTCProvider, s.RTCRoomID,
 		s.StartedAt, s.EndedAt, s.CanceledAt, s.CancelReason, s.CreatedBy,
 		s.CreatedAt, s.UpdatedAt)
-	return db.MapError(err, "live session not found")
+	if err != nil {
+		return db.MapError(err, "failed to schedule live session")
+	}
+	if tag.RowsAffected() == 0 {
+		return apperror.New(apperror.CodeNotFound, "the branch or offering is not in this workspace")
+	}
+	return nil
 }
 
 // Get returns one tenant-scoped session.

@@ -47,6 +47,8 @@ func (h *Handler) ProtectedRoutes(r chi.Router) {
 	r.Get("/account/invitations", h.ListInvitations)
 	r.Get("/tenants/{tenantSlug}/branches", h.ListBranches)
 	r.Post("/tenants/{tenantSlug}/branches", h.CreateBranch)
+	r.Get("/tenants/{tenantSlug}/branch-grants", h.ListBranchGrants)
+	r.Put("/tenants/{tenantSlug}/branch-grants", h.SetBranchGrant)
 }
 
 type tenantDTO struct {
@@ -489,6 +491,95 @@ func (h *Handler) CreateBranch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.WriteJSON(w, r, http.StatusCreated, map[string]any{"branch": toBranchDTO(b)})
+}
+
+type branchGrantDTO struct {
+	MembershipID string `json:"membershipId"`
+	UserID       string `json:"userId"`
+	Email        string `json:"email"`
+	DisplayName  string `json:"displayName"`
+	Role         string `json:"role"`
+	Status       string `json:"status"`
+	BranchID     string `json:"branchId"`
+	BranchCode   string `json:"branchCode"`
+	BranchName   string `json:"branchName"`
+}
+
+func toBranchGrantDTO(g *tenancyDomain.BranchGrant) branchGrantDTO {
+	return branchGrantDTO{
+		MembershipID: g.MembershipID.String(), UserID: g.UserID.String(), Email: g.Email,
+		DisplayName: g.DisplayName, Role: g.Role, Status: string(g.Status),
+		BranchID: g.BranchID.String(), BranchCode: g.BranchCode, BranchName: g.BranchName,
+	}
+}
+
+// ListBranchGrants is owner/admin only (enforced by the use case).
+func (h *Handler) ListBranchGrants(w http.ResponseWriter, r *http.Request) {
+	actor, err := authn.RequireActor(r.Context())
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	t, ok := h.resolveTenant(w, r, actor)
+	if !ok {
+		return
+	}
+	grants, err := h.tenantSvc.ListBranchGrants(r.Context(), actor, t.ID)
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	items := make([]branchGrantDTO, 0, len(grants))
+	for i := range grants {
+		items = append(items, toBranchGrantDTO(&grants[i]))
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{"tenantSlug": t.Slug, "branchGrants": items})
+}
+
+type setBranchGrantReq struct {
+	MembershipID string `json:"membershipId"`
+	BranchID     string `json:"branchId"`
+	Granted      *bool  `json:"granted"`
+}
+
+func (h *Handler) SetBranchGrant(w http.ResponseWriter, r *http.Request) {
+	actor, err := authn.RequireActor(r.Context())
+	if err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	t, ok := h.resolveTenant(w, r, actor)
+	if !ok {
+		return
+	}
+	var req setBranchGrantReq
+	if err := httpapi.DecodeJSON(w, r, &req); err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	membershipID, perr := uuid.Parse(req.MembershipID)
+	if perr != nil {
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "invalid membershipId"))
+		return
+	}
+	branchID, perr := uuid.Parse(req.BranchID)
+	if perr != nil {
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "invalid branchId"))
+		return
+	}
+	if req.Granted == nil {
+		httpapi.WriteError(w, r, apperror.New(apperror.CodeValidation, "granted is required"))
+		return
+	}
+	if err := h.tenantSvc.SetBranchGrant(r.Context(), actor, tenancyApp.BranchGrantInput{
+		TenantID: t.ID, MembershipID: membershipID, BranchID: branchID, Granted: *req.Granted,
+	}); err != nil {
+		httpapi.WriteError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, r, http.StatusOK, map[string]any{
+		"membershipId": membershipID.String(), "branchId": branchID.String(), "granted": req.Granted,
+	})
 }
 
 // ---------------------------------------------------------------------------

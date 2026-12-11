@@ -46,11 +46,15 @@ func (f *fakeTenantRepo) Update(context.Context, *tenancyDomain.Tenant) error { 
 
 type fakeMembershipRepo struct {
 	find      func(ctx context.Context, tenantID, userID uuid.UUID) (*tenancyDomain.Membership, error)
+	byID      func(ctx context.Context, id uuid.UUID) (*tenancyDomain.Membership, error)
 	list      []tenancyDomain.Member
 	listCalls int
 }
 
-func (f *fakeMembershipRepo) FindByID(context.Context, uuid.UUID) (*tenancyDomain.Membership, error) {
+func (f *fakeMembershipRepo) FindByID(ctx context.Context, id uuid.UUID) (*tenancyDomain.Membership, error) {
+	if f.byID != nil {
+		return f.byID(ctx, id)
+	}
 	return nil, apperror.New(apperror.CodeNotFound, "membership not found")
 }
 func (f *fakeMembershipRepo) FindByTenantAndUser(ctx context.Context, tenantID, userID uuid.UUID) (*tenancyDomain.Membership, error) {
@@ -113,15 +117,49 @@ func (f *fakeInvitationRepo) MarkDeclined(_ context.Context, id uuid.UUID, _ tim
 	return nil
 }
 
-type fakeBranchRepo struct{}
+type fakeBranchRepo struct{ branches []orgDomain.Branch }
 
-func (fakeBranchRepo) FindByTenantAndCode(context.Context, uuid.UUID, string) (*orgDomain.Branch, error) {
+func (f fakeBranchRepo) FindByTenantAndCode(context.Context, uuid.UUID, string) (*orgDomain.Branch, error) {
 	return nil, apperror.New(apperror.CodeNotFound, "branch not found")
 }
-func (fakeBranchRepo) ListByTenant(context.Context, uuid.UUID) ([]orgDomain.Branch, error) {
-	return nil, nil
+func (f fakeBranchRepo) ListByTenant(context.Context, uuid.UUID) ([]orgDomain.Branch, error) {
+	return f.branches, nil
 }
 func (fakeBranchRepo) Create(context.Context, *orgDomain.Branch) error { return nil }
+
+type fakeMembershipBranchRepo struct {
+	grants  []tenancyDomain.BranchGrant
+	scopes  []tenancyDomain.BranchScope
+	granted []struct {
+		tenantID, membershipID, branchID, actorID uuid.UUID
+		at                                        time.Time
+	}
+	revoked []uuid.UUID
+}
+
+func (f *fakeMembershipBranchRepo) Grant(
+	_ context.Context, tenantID, membershipID, branchID, actorID uuid.UUID, at time.Time,
+) error {
+	f.granted = append(f.granted, struct {
+		tenantID, membershipID, branchID, actorID uuid.UUID
+		at                                        time.Time
+	}{tenantID, membershipID, branchID, actorID, at})
+	return nil
+}
+func (f *fakeMembershipBranchRepo) Revoke(
+	_ context.Context, _, membershipID, _, _ uuid.UUID, _ time.Time,
+) error {
+	f.revoked = append(f.revoked, membershipID)
+	return nil
+}
+func (f *fakeMembershipBranchRepo) GrantsForTenant(context.Context, uuid.UUID) ([]tenancyDomain.BranchGrant, error) {
+	return f.grants, nil
+}
+func (f *fakeMembershipBranchRepo) ListForMembership(
+	context.Context, uuid.UUID, uuid.UUID,
+) ([]tenancyDomain.BranchScope, error) {
+	return f.scopes, nil
+}
 
 type fakeOutbox struct{ invited *int }
 
@@ -156,18 +194,31 @@ func (f *fakeWhiteLabelRepo) Create(_ context.Context, req *tenancyDomain.WhiteL
 }
 
 type fakeRepos struct {
-	tenants     *fakeTenantRepo
-	memberships *fakeMembershipRepo
-	invitations *fakeInvitationRepo
-	onboarding  *fakeOnboardingRepo
-	whiteLabel  *fakeWhiteLabelRepo
-	invited     *int
+	tenants            *fakeTenantRepo
+	memberships        *fakeMembershipRepo
+	invitations        *fakeInvitationRepo
+	onboarding         *fakeOnboardingRepo
+	whiteLabel         *fakeWhiteLabelRepo
+	branches           *fakeBranchRepo
+	membershipBranches *fakeMembershipBranchRepo
+	invited            *int
 }
 
 func (f fakeRepos) Tenants() TenantRepo         { return f.tenants }
 func (f fakeRepos) Memberships() MembershipRepo { return f.memberships }
 func (f fakeRepos) Invitations() InvitationRepo { return f.invitations }
-func (f fakeRepos) Branches() BranchRepo        { return fakeBranchRepo{} }
+func (f fakeRepos) Branches() BranchRepo {
+	if f.branches != nil {
+		return *f.branches
+	}
+	return fakeBranchRepo{}
+}
+func (f fakeRepos) MembershipBranches() MembershipBranchRepo {
+	if f.membershipBranches != nil {
+		return f.membershipBranches
+	}
+	return &fakeMembershipBranchRepo{}
+}
 func (f fakeRepos) Onboarding() OnboardingRepo {
 	if f.onboarding != nil {
 		return f.onboarding
@@ -453,5 +504,116 @@ func TestListMembersHidesPendingInvitationsFromNonManagers(t *testing.T) {
 	}
 	if invites.listCalls != 0 {
 		t.Fatalf("non-manager triggered %d invitation reads", invites.listCalls)
+	}
+}
+
+// --- L1 branch grants ---------------------------------------------------------
+
+func branchGrantService(
+	tenantID uuid.UUID, memberships *fakeMembershipRepo, branches *fakeBranchRepo, grants *fakeMembershipBranchRepo,
+) *TenantService {
+	tx := &fakeTransactor{}
+	tenants := &fakeTenantRepo{findByID: func(context.Context, uuid.UUID) (*tenancyDomain.Tenant, error) {
+		return &tenancyDomain.Tenant{ID: tenantID, Slug: "acme"}, nil
+	}}
+	repos := fakeRepos{
+		tenants:            tenants,
+		memberships:        memberships,
+		invitations:        &fakeInvitationRepo{},
+		branches:           branches,
+		membershipBranches: grants,
+	}
+	clock := fixedClock{at: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	return NewTenantService(fakeFactory{repos: repos}, tx, clock, nil)
+}
+
+func TestSetBranchGrantRequiresManagerAndTenantQualifiedRows(t *testing.T) {
+	tenantID, branchID, targetID := uuid.New(), uuid.New(), uuid.New()
+	owner := authn.Actor{UserID: uuid.New(), Email: "owner@example.com", EmailVerified: true}
+	grants := &fakeMembershipBranchRepo{}
+	memberships := &fakeMembershipRepo{
+		find: func(context.Context, uuid.UUID, uuid.UUID) (*tenancyDomain.Membership, error) {
+			return &tenancyDomain.Membership{
+				ID: uuid.New(), TenantID: tenantID,
+				Role: tenancyDomain.RoleOwner, Status: tenancyDomain.MembershipActive,
+			}, nil
+		},
+		byID: func(context.Context, uuid.UUID) (*tenancyDomain.Membership, error) {
+			return &tenancyDomain.Membership{
+				ID: targetID, TenantID: tenantID, Role: tenancyDomain.RoleBranchAdmin,
+				Status: tenancyDomain.MembershipActive,
+			}, nil
+		},
+	}
+	branches := &fakeBranchRepo{branches: []orgDomain.Branch{{ID: branchID, TenantID: tenantID}}}
+	svc := branchGrantService(tenantID, memberships, branches, grants)
+
+	ctx := context.Background()
+	input := BranchGrantInput{TenantID: tenantID, MembershipID: targetID, BranchID: branchID, Granted: true}
+	if err := svc.SetBranchGrant(ctx, owner, input); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	if len(grants.granted) != 1 {
+		t.Fatalf("granted=%v", grants.granted)
+	}
+	input.Granted = false
+	if err := svc.SetBranchGrant(ctx, owner, input); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	if len(grants.revoked) != 1 {
+		t.Fatalf("revoked=%v", grants.revoked)
+	}
+	input.Granted, input.BranchID = true, uuid.New()
+	if err := svc.SetBranchGrant(ctx, owner, input); err == nil {
+		t.Fatal("unrecognized branch grant must fail")
+	}
+	input.BranchID = branchID
+	memberships.byID = func(context.Context, uuid.UUID) (*tenancyDomain.Membership, error) {
+		return &tenancyDomain.Membership{ID: targetID, TenantID: uuid.New()}, nil
+	}
+	if err := svc.SetBranchGrant(ctx, owner, input); err == nil {
+		t.Fatal("cross-tenant membership grant must fail")
+	}
+}
+
+func TestSetBranchGrantDeniesNonManager(t *testing.T) {
+	tenantID, branchID, targetID := uuid.New(), uuid.New(), uuid.New()
+	learner := authn.Actor{UserID: uuid.New(), Email: "learner@example.com", EmailVerified: true}
+	memberships := &fakeMembershipRepo{
+		find: func(context.Context, uuid.UUID, uuid.UUID) (*tenancyDomain.Membership, error) {
+			return &tenancyDomain.Membership{
+				TenantID: tenantID, Role: tenancyDomain.RoleLearner, Status: tenancyDomain.MembershipActive,
+			}, nil
+		},
+	}
+	svc := branchGrantService(tenantID, memberships, &fakeBranchRepo{}, &fakeMembershipBranchRepo{})
+	input := BranchGrantInput{TenantID: tenantID, MembershipID: targetID, BranchID: branchID, Granted: true}
+	err := svc.SetBranchGrant(context.Background(), learner, input)
+	if failure, ok := apperror.As(err); !ok || failure.Code != apperror.CodeDenied {
+		t.Fatalf("expected denial, got %v", err)
+	}
+}
+
+func TestActorCanAccessBranchScope(t *testing.T) {
+	tenantID, branchID := uuid.New(), uuid.New()
+	memberships := &fakeMembershipRepo{
+		find: func(context.Context, uuid.UUID, uuid.UUID) (*tenancyDomain.Membership, error) {
+			return &tenancyDomain.Membership{
+				ID: uuid.New(), TenantID: tenantID, Role: tenancyDomain.RoleBranchAdmin,
+				Status: tenancyDomain.MembershipActive,
+			}, nil
+		},
+	}
+	grants := &fakeMembershipBranchRepo{scopes: []tenancyDomain.BranchScope{{TenantID: tenantID, BranchID: branchID}}}
+	svc := branchGrantService(tenantID, memberships, &fakeBranchRepo{}, grants)
+	actorID := uuid.New()
+	if err := svc.ActorCanAccessBranch(context.Background(), actorID, tenantID, branchID.String()); err != nil {
+		t.Fatalf("granted branch must pass: %v", err)
+	}
+	if err := svc.ActorCanAccessBranch(context.Background(), actorID, tenantID, uuid.New().String()); err == nil {
+		t.Fatal("ungranted branch must fail")
+	}
+	if err := svc.ActorCanAccessBranch(context.Background(), actorID, tenantID, "all"); err != nil {
+		t.Fatalf("all must pass: %v", err)
 	}
 }

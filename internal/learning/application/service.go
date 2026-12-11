@@ -984,15 +984,24 @@ func (s *Service) ActiveEnrollmentForCourse(ctx context.Context, actor authn.Act
 // lock used by enrollment transitions. The caller supplies its tenant-scoped
 // transaction after resolving membership and entitlement; no nested pool is opened.
 func (s *Service) CheckActiveOfferingInTx(ctx context.Context, exec db.Executor, actor authn.Actor, tenantID, offeringID, courseID uuid.UUID) error {
-	return s.checkActiveOfferingInTx(ctx, exec, actor, tenantID, offeringID, courseID, false)
+	return s.checkActiveOfferingInTx(ctx, exec, actor, tenantID, offeringID, courseID, nil)
 }
 
-// CheckUnscopedOfferingEnrollmentInTx checks eligibility without assuming any branch permissions.
-func (s *Service) CheckUnscopedOfferingEnrollmentInTx(ctx context.Context, exec db.Executor, actor authn.Actor, tenantID, offeringID uuid.UUID) error {
-	return s.checkActiveOfferingInTx(ctx, exec, actor, tenantID, offeringID, uuid.Nil, true)
+// CheckOfferingEnrollmentInTx also verifies access to the offering and its course's branch scopes.
+func (s *Service) CheckOfferingEnrollmentInTx(
+	ctx context.Context, exec db.Executor, actor authn.Actor, tenantID, offeringID uuid.UUID,
+	canAccessBranch func(*uuid.UUID) bool,
+) error {
+	if canAccessBranch == nil {
+		return apperror.New(apperror.CodeDenied, "offering branch access is required")
+	}
+	return s.checkActiveOfferingInTx(ctx, exec, actor, tenantID, offeringID, uuid.Nil, canAccessBranch)
 }
 
-func (s *Service) checkActiveOfferingInTx(ctx context.Context, exec db.Executor, actor authn.Actor, tenantID, offeringID, courseID uuid.UUID, unscopedOnly bool) error {
+func (s *Service) checkActiveOfferingInTx(
+	ctx context.Context, exec db.Executor, actor authn.Actor, tenantID, offeringID, courseID uuid.UUID,
+	canAccessBranch func(*uuid.UUID) bool,
+) error {
 	if actor.UserID == uuid.Nil || tenantID == uuid.Nil || offeringID == uuid.Nil {
 		return apperror.New(apperror.CodeDenied, "an active enrollment is required")
 	}
@@ -1001,13 +1010,13 @@ func (s *Service) checkActiveOfferingInTx(ctx context.Context, exec db.Executor,
 	if err != nil {
 		return err
 	}
-	if unscopedOnly {
+	if canAccessBranch != nil {
 		course, err := repos.Courses().Get(ctx, tenantID, offering.CourseID)
 		if err != nil {
 			return err
 		}
-		if offering.BranchID != nil || course.BranchID != nil {
-			return apperror.New(apperror.CodeDenied, "branch eligibility is not available for this offering")
+		if !canAccessBranch(offering.BranchID) || !canAccessBranch(course.BranchID) {
+			return apperror.New(apperror.CodeDenied, "branch access denied for this offering")
 		}
 	}
 	if courseID != uuid.Nil && offering.CourseID != courseID {

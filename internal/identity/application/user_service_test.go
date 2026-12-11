@@ -332,6 +332,10 @@ func (f *fakeTenantAccess) ActorCanAccessTenant(context.Context, uuid.UUID, uuid
 	return f.err
 }
 
+func (f *fakeTenantAccess) ActorCanAccessBranch(context.Context, uuid.UUID, uuid.UUID, string) error {
+	return f.err
+}
+
 type fixedClock struct{ at time.Time }
 
 func (c fixedClock) Now() time.Time { return c.at }

@@ -267,6 +267,11 @@ func (s *UserService) SetWorkspace(ctx context.Context, actor authn.Actor, tenan
 		if err := s.tenants.ActorCanAccessTenant(ctx, actor.UserID, *tenantID); err != nil {
 			return err
 		}
+		if branchID != "" && branchID != "all" {
+			if err := s.tenants.ActorCanAccessBranch(ctx, actor.UserID, *tenantID, branchID); err != nil {
+				return err
+			}
+		}
 	}
 	return s.tx.Do(ctx, db.Scope{ActorID: actor.UserID, ActorEmail: actor.Email, TenantID: deref(tenantID)}, func(exec db.Executor) error {
 		return s.repos.For(exec).Sessions().UpdateWorkspace(ctx, actor.SessionID, tenantID, branchID, mode)

@@ -13,12 +13,14 @@ import (
 
 // WorkspaceAccess is the verified tenant membership resolved from a slug.
 type WorkspaceAccess struct {
-	TenantID   uuid.UUID
-	TenantSlug string
-	TenantName string
-	Preset     string
-	Lifecycle  string
-	Role       string
+	TenantID               uuid.UUID
+	TenantSlug             string
+	TenantName             string
+	Preset                 string
+	Lifecycle              string
+	Role                   string
+	BranchIDs              []uuid.UUID
+	TenantWideBranchAccess bool
 }
 
 // WorkspaceAccessor resolves tenant membership; implemented by tenancy.

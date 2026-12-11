@@ -71,12 +71,21 @@ type OutboxPublisher interface {
 	PublishMemberJoined(ctx context.Context, tenantID, userID uuid.UUID, actorRef, correlationID string) error
 }
 
+// MembershipBranchRepo persists verified membership-to-branch grants.
+type MembershipBranchRepo interface {
+	Grant(ctx context.Context, tenantID, membershipID, branchID, actorUserID uuid.UUID, at time.Time) error
+	Revoke(ctx context.Context, tenantID, membershipID, branchID, actorUserID uuid.UUID, at time.Time) error
+	GrantsForTenant(ctx context.Context, tenantID uuid.UUID) ([]tenancyDomain.BranchGrant, error)
+	ListForMembership(ctx context.Context, tenantID, membershipID uuid.UUID) ([]tenancyDomain.BranchScope, error)
+}
+
 // Repos is the unit-of-work scoped repository set.
 type Repos interface {
 	Tenants() TenantRepo
 	Memberships() MembershipRepo
 	Invitations() InvitationRepo
 	Branches() BranchRepo
+	MembershipBranches() MembershipBranchRepo
 	Onboarding() OnboardingRepo
 	WhiteLabel() WhiteLabelRepo
 	Outbox() OutboxPublisher

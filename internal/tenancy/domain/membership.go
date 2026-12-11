@@ -123,6 +123,25 @@ type Member struct {
 	CreatedAt    time.Time
 }
 
+// BranchScope is a verified branch access grant for a membership.
+type BranchScope struct {
+	TenantID     uuid.UUID
+	BranchID     uuid.UUID
+	BranchCode   string
+	BranchName   string
+	BranchStatus string
+}
+
+type BranchGrant struct {
+	BranchScope
+	MembershipID uuid.UUID
+	UserID       uuid.UUID
+	Email        string
+	DisplayName  string
+	Role         string
+	Status       MembershipStatus
+}
+
 // MembershipRepository port.
 type MembershipRepository interface {
 	FindByID(id uuid.UUID) (*Membership, error)
