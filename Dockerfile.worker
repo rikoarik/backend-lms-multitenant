@@ -1,0 +1,37 @@
+# Dexotic Universal LMS — Go worker as a Vercel Daemon
+#
+# Build context is the repository root (see vercel.json "daemons.worker.root").
+# A daemon is a long-running process, not a request-scoped service: it runs the
+# media pipeline, identity delivery and the fail-closed outbox relay.
+#
+# Runtime contract (Vercel Daemons):
+# - needs LMS_DATABASE_URL and the secrets documented in .env.example;
+# - LMS_WORKER_HEALTH_ADDR=:8090 matches the vercel.json livenessProbe;
+# - daemon storage is ephemeral, so the provisional local media adapter cannot
+#   be treated as production object storage (ADR-005, pending G1).
+
+FROM golang:1.27.4-alpine AS build
+WORKDIR /src
+
+# Dependencies first for layer caching.
+COPY go.mod go.sum ./
+RUN go mod download
+
+# Source needed for the worker binary.
+COPY backend/apps/worker ./backend/apps/worker
+COPY backend/internal ./backend/internal
+
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '-s -w' \
+  -o /out/worker ./backend/apps/worker
+
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates ffmpeg tzdata \
+  && adduser -D -H -u 10001 appuser
+WORKDIR /app
+COPY --from=build /out/worker /app/worker
+USER appuser
+EXPOSE 8090
+ENV LMS_ENV=production
+ENV LMS_MEDIA_STORAGE_DIR=/tmp/dexotic-lms-media
+ENV LMS_WORKER_HEALTH_ADDR=:8090
+CMD ["/app/worker"]

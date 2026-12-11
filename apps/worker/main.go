@@ -51,6 +51,12 @@ func main() {
 	logger := log.New(os.Stdout, "worker ", log.LstdFlags|log.LUTC)
 	logger.Printf("worker ready env=%s version=%s", cfg.Env, Version)
 
+	if cfg.WorkerHealthAddr != "" {
+		if err := serveHealth(runCtx, cfg.WorkerHealthAddr, Version, logger); err != nil {
+			log.Fatalf("worker health: %v", err)
+		}
+	}
+
 	storage, err := mediaStorage.NewLocal(cfg.MediaStorageDir, "")
 	if err != nil {
 		log.Fatalf("media storage: %v", err)

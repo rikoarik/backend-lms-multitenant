@@ -36,6 +36,9 @@ type Config struct {
 	IdentityDeliveryKey      string
 	IdentityDeliveryEndpoint string
 	IdentityDeliveryAPIKey   string
+	// WorkerHealthAddr is the daemon liveness listener for apps/worker, e.g.
+	// ":8090" on Vercel Daemons. Empty disables it for local runs and tests.
+	WorkerHealthAddr string
 }
 
 // Load reads and validates configuration. Local .env loading is done by the
@@ -73,6 +76,7 @@ func Load() (Config, error) {
 		IdentityDeliveryKey:      strings.TrimSpace(os.Getenv("LMS_IDENTITY_DELIVERY_KEY")),
 		IdentityDeliveryEndpoint: strings.TrimSpace(os.Getenv("LMS_IDENTITY_DELIVERY_ENDPOINT")),
 		IdentityDeliveryAPIKey:   strings.TrimSpace(os.Getenv("LMS_IDENTITY_DELIVERY_API_KEY")),
+		WorkerHealthAddr:         strings.TrimSpace(os.Getenv("LMS_WORKER_HEALTH_ADDR")),
 	}
 	if cfg.DBMaxConns < 1 || cfg.DBMaxConns > maxDBMaxConns {
 		return Config{}, fmt.Errorf("LMS_DB_MAX_CONNS must be between 1 and %d, got %d", maxDBMaxConns, cfg.DBMaxConns)
@@ -142,11 +146,12 @@ func (c Config) IsPlatformAdmin(email string) bool {
 // Redacted returns cfg without secret material for logs/evidence.
 func (c Config) Redacted() map[string]string {
 	return map[string]string{
-		"env":      c.Env,
-		"apiAddr":  c.APIAddr,
-		"logLevel": c.LogLevel,
-		"dbSet":    boolStr(c.DatabaseURL != ""),
-		"testSet":  boolStr(c.TestDatabaseURL != ""),
+		"env":              c.Env,
+		"apiAddr":          c.APIAddr,
+		"logLevel":         c.LogLevel,
+		"dbSet":            boolStr(c.DatabaseURL != ""),
+		"testSet":          boolStr(c.TestDatabaseURL != ""),
+		"workerHealthAddr": c.WorkerHealthAddr,
 	}
 }
 

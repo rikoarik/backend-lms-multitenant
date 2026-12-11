@@ -15,14 +15,15 @@ Scope: dev/prod parity notes for the Go monolith (`apps/api`, `apps/worker`)
   mean the backend can serve requests. There is no readiness endpoint yet; until
   one exists, verify readiness with a real authenticated read
   (`GET /tenants/<slug>/modules`) and the outbox query below.
-- Worker liveness: process log line `worker ready env=… version=…` plus
-  `outbox dispatch …` lines every ≤2 s under load (`Relay` interval 2 s,
-  batch 50, `FOR UPDATE SKIP LOCKED`; `internal/shared/outbox/relay.go`).
-  Alert when `SELECT count(*) FROM outbox WHERE published_at IS NULL`
-  grows monotonically over 10 min — the relay is stuck, not merely idle.
-- DB: alert on connection-pool saturation, `published_at IS NULL` age,
-  `webhook_deliveries` error rate, and settlement/reconciliation mismatch
-  (see §4).
+- Worker liveness: the daemon probe `GET :8090/healthz` (set
+  `LMS_WORKER_HEALTH_ADDR=:8090`; `vercel.json` `livenessProbe` uses it) and the
+  startup line `worker ready env=… version=…`. The probe reports process
+  liveness only. **The outbox relay is fail-closed today**: it logs
+  `outbox dispatch unavailable; pending events will be retained` and changes no
+  rows until a dispatcher is configured, so `published_at` never advances and a
+  growing `published_at IS NULL` count is expected, not a stuck relay.
+- DB: alert on connection-pool saturation, `webhook_deliveries` error rate, and
+  settlement/reconciliation mismatch (see §4).
 
 ## 2. Restart order (OPS-03)
 
@@ -37,22 +38,23 @@ Scope: dev/prod parity notes for the Go monolith (`apps/api`, `apps/worker`)
 4. Verify: `/healthz` ok → run `docs/backend/evidence/WP16/wp16-e2e.sh`
    (220 checks, ~2 min) as the smoke test before re-opening traffic.
 
-**Deployment gap for G3:** `vercel.json` declares only `web` and `api`
-services. `apps/worker` has **no deployment target**, so this restart order
-cannot be followed on the current Vercel project — the outbox relay and
-recording finalization would never run. Before the backend can be called
-deployed, the worker needs a long-lived runtime (a container service that is
-not request-scoped, or a separate host) plus its own health signal.
-`Dockerfile.vercel` also does not copy `db/migrations` and no code calls
-`internal/shared/migrate`, so a fresh database needs an explicit migration job.
+**Deployment target (declared, NOT verified):** `vercel.json` now declares the
+worker as a Vercel Daemon (`backend/Dockerfile.worker`, one `iad1` instance,
+liveness probe `:8090/healthz`). Daemons are long-running and production-only
+during the beta. This closes the earlier "no worker target" gap in config, but
+the daemon image, probe and rollout have **not** been built or observed on
+Vercel (no container runtime or project credentials on the development host).
+See `vercel-services-target.md`. `Dockerfile.vercel` still does not copy
+`db/migrations` and no code calls `internal/shared/migrate`, so a fresh
+database still needs a separate, owner-approved migration job (BE00-R02/R04).
 
 ## 3. Outbox retry and dead-letter posture (KNOWN GAP)
 
-Current relay (`relay.go:52-89`) is at-least-once claim + redacted log +
-`published_at` stamp; **there is no retry counter, no dead-letter table,
-and no poison-event quarantine yet**. A persistently failing dispatch is
-retried every tick with no backoff and no alerting row. Required before
-pilot (tracked as a G3 finding, not a waiver):
+The relay in `internal/shared/outbox/relay.go` is **fail-closed**: without a
+configured dispatcher it logs once and retains every pending event; it does not
+claim, dispatch, or stamp `published_at`. There is **no dispatcher, no retry
+counter, no dead-letter table, and no poison-event quarantine yet**. Required
+before pilot (tracked as a G3 finding and BE00-R05, not a waiver):
 
 - add `attempts`, `next_retry_at`, `last_error` to `outbox`;
 - move events past the retry budget to a `dead_letter` table with the same
@@ -60,9 +62,10 @@ pilot (tracked as a G3 finding, not a waiver):
 - `consumer_inbox` (WP15) already dedupes inbound automation events —
   mirror that idempotency key discipline on every new consumer.
 
-Manual recovery today: inspect the failing `event_id`,
-`SELECT * FROM outbox WHERE published_at IS NULL ORDER BY occurred_at`,
-fix the consumer, then restart the worker (relay re-claims via SKIP LOCKED).
+Manual recovery today: inspect pending events with
+`SELECT * FROM outbox WHERE published_at IS NULL ORDER BY occurred_at`.
+They are retained, not retried — there is no claim or dispatch loop to restart
+until a dispatcher is configured. Do not report these events as delivered.
 Replay is safe for commerce: the local-stub webhook handler is idempotent
 (`duplicate:true`, exactly one settlement row after 5 replays — NFR-07).
 

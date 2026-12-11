@@ -4,7 +4,7 @@
   "db": "dexotic_lms_dev on /tmp socket, 140 tables, 21 MB",
   "environment": "macOS arm64, API :8099 (go run ./apps/api, PID 9699), worker (go run ./apps/worker, PID 13130), localhost",
   "generated_at": "2026-12-07T09:05:00+07:00",
-  "index_updated_at": "2026-12-11T10:45:00+07:00",
+  "index_updated_at": "2026-12-11T13:10:00+07:00",
   "run_id": "wp16-2026-12-07",
   "index_note": "The original run metadata above is preserved. Script hashes below were re-pinned to the working tree after the WP16 follow-up edits; the pre-edit commit hash for the regression script is kept in sha256_head. Run check-evidence.sh to detect drift.",
   "scripts": {
@@ -25,8 +25,13 @@
     },
     "ops_runbook": {
       "path": "docs/backend/evidence/WP16/ops-runbook.md",
-      "sha256": "94b383e783d091f85ae709a50683303b65357ed2de17f0ba2f2dc2c49d48465c",
-      "status": "draft for ops-reviewer approval (G3); tabletops T1-T4 and drill limits documented"
+      "sha256": "1a4c9fe0825560842f6ebbcc35962b2b61e18c48240c6d6efb94a2f0081c2996",
+      "status": "draft for ops-reviewer approval (G3); relay fail-closed claims corrected 2026-12-11; tabletops T1-T4 and drill limits documented"
+    },
+    "vercel_services_target": {
+      "path": "docs/backend/evidence/WP16/vercel-services-target.md",
+      "sha256": "88b5692f69069ee01977dcedbdc7c959467e2b0953de4facc2c757fbac5a9004",
+      "status": "worker daemon + probe declared and locally tested; image, rollout, probe and migration job NOT_RUN"
     },
     "ops01_pitr": {
       "path": "docs/backend/evidence/WP16/ops01-pitr.sh",
