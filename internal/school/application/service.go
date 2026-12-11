@@ -384,8 +384,50 @@ func (s *Service) AddRosterMember(ctx context.Context, actor authn.Actor, access
 }
 
 func canAccessAttendance(access WorkspaceAccess) bool {
-	return (access.Role == domain.RoleOwner || access.Role == domain.RoleAdmin) &&
-		(access.Lifecycle == "active" || access.Lifecycle == "trial")
+	// Delegation is instructor-only (plus tenant owner/admin scope).
+	// branch_admin deliberately does not widen to attendance access.
+	switch access.Role {
+	case domain.RoleOwner, domain.RoleAdmin, domain.RoleInstructor:
+	default:
+		return false
+	}
+	return access.Lifecycle == "active" || access.Lifecycle == "trial"
+}
+
+func isAttendanceAdmin(access WorkspaceAccess) bool {
+	return access.Role == domain.RoleOwner || access.Role == domain.RoleAdmin
+}
+
+// authorizeTeacherAttendance binds a delegated (non-admin) actor to one class:
+// an active workspace member who is the class homeroom teacher or an active
+// roster teacher for that exact class. Tenant admins keep the prior scope.
+func (s *Service) authorizeTeacherAttendance(
+	ctx context.Context, exec db.Executor, actor authn.Actor,
+	access WorkspaceAccess, class *domain.Class, repos Repos,
+) error {
+	if isAttendanceAdmin(access) {
+		return nil
+	}
+	if s.members == nil {
+		return apperror.New(apperror.CodeUnavailable, "attendance membership checks are unavailable")
+	}
+	active, err := s.members.LockActiveMember(ctx, exec, access.TenantID, actor.UserID)
+	if err != nil {
+		return err
+	}
+	if !active {
+		return apperror.New(apperror.CodeDenied, "school attendance requires an assigned teacher for this class")
+	}
+	if class.HomeroomTeacherID != nil && *class.HomeroomTeacherID == actor.UserID {
+		return nil
+	}
+	if err := repos.Roster().LockAssignedTeacher(ctx, access.TenantID, class.ID, actor.UserID); err != nil {
+		if appErr, ok := apperror.As(err); ok && appErr.Code == apperror.CodeDenied {
+			return apperror.New(apperror.CodeDenied, "school attendance requires an assigned teacher for this class")
+		}
+		return err
+	}
+	return nil
 }
 
 func attendanceDayOpen(year *domain.AcademicYear, term *domain.Term, day time.Time) bool {
@@ -394,9 +436,16 @@ func attendanceDayOpen(year *domain.AcademicYear, term *domain.Term, day time.Ti
 }
 
 // Attendance returns recorded entries and the eligible roster for a day.
-func (s *Service) Attendance(ctx context.Context, actor authn.Actor, access WorkspaceAccess, classID uuid.UUID, day time.Time) (AttendanceView, error) {
+// Owner/admin keep tenant-wide scope; a delegated teacher is bound to the
+// one class they are assigned to teach.
+func (s *Service) Attendance(
+	ctx context.Context, actor authn.Actor, access WorkspaceAccess,
+	classID uuid.UUID, day time.Time,
+) (AttendanceView, error) {
 	if !canAccessAttendance(access) {
-		return AttendanceView{}, apperror.New(apperror.CodeDenied, "school attendance requires tenant owner or administrator access")
+		return AttendanceView{}, apperror.New(
+			apperror.CodeDenied,
+			"school attendance requires an assigned teacher for this class")
 	}
 	if err := s.ensureSchool(ctx, actor, access); err != nil {
 		return AttendanceView{}, err
@@ -410,6 +459,9 @@ func (s *Service) Attendance(ctx context.Context, actor authn.Actor, access Work
 		repos := s.repos.For(exec)
 		class, err := repos.Classes().Get(ctx, access.TenantID, classID)
 		if err != nil {
+			return err
+		}
+		if err := s.authorizeTeacherAttendance(ctx, exec, actor, access, class, repos); err != nil {
 			return err
 		}
 		records, err := repos.Attendance().List(ctx, access.TenantID, classID, day, day)
@@ -472,7 +524,7 @@ func (s *Service) Attendance(ctx context.Context, actor authn.Actor, access Work
 // RecordAttendance accepts first-time manual entries; corrections need a history ledger.
 func (s *Service) RecordAttendance(ctx context.Context, actor authn.Actor, access WorkspaceAccess, in AttendanceInput) (*domain.AttendanceRecord, error) {
 	if !canAccessAttendance(access) {
-		return nil, apperror.New(apperror.CodeDenied, "school attendance requires tenant owner or administrator access")
+		return nil, apperror.New(apperror.CodeDenied, "school attendance requires an assigned teacher for this class")
 	}
 	if err := s.ensureSchool(ctx, actor, access); err != nil {
 		return nil, err
@@ -524,6 +576,9 @@ func (s *Service) RecordAttendance(ctx context.Context, actor authn.Actor, acces
 		}
 		if s.members == nil {
 			return apperror.New(apperror.CodeUnavailable, "attendance membership checks are unavailable")
+		}
+		if err := s.authorizeTeacherAttendance(ctx, exec, actor, access, class, repos); err != nil {
+			return err
 		}
 		active, err := s.members.LockActiveMember(ctx, exec, access.TenantID, in.LearnerUserID)
 		if err != nil {

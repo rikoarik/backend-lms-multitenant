@@ -317,6 +317,15 @@ func (m memRoster) List(_ context.Context, _ uuid.UUID, classID uuid.UUID) ([]sc
 	return out, nil
 }
 
+func (m memRoster) LockAssignedTeacher(_ context.Context, tid, classID, teacherID uuid.UUID) error {
+	class := m.s.classes[classID]
+	member := m.s.roster[rosterKey(classID, teacherID)]
+	if class == nil || class.TenantID != tid || member == nil || member.Role != "teacher" || member.State != "active" {
+		return apperror.New(apperror.CodeDenied, "the teacher is not assigned to this class")
+	}
+	return nil
+}
+
 func (m memRoster) LockActiveLearner(_ context.Context, tid, classID, learnerID uuid.UUID) error {
 	class := m.s.classes[classID]
 	member := m.s.roster[rosterKey(classID, learnerID)]
@@ -724,9 +733,11 @@ func TestManualAttendanceRequiresActiveLearnerPlacementInSelectedClass(t *testin
 	learner := h.seedUser("Budi")
 	otherLearner := h.seedUser("Sari")
 	teacher := h.seedUser("Dewi")
-	h.store.roster[rosterKey(class.ID, learner)] = &schoolDomain.RosterMember{UserID: learner, Role: "learner", State: "active"}
+	h.store.roster[rosterKey(class.ID, learner)] =
+		&schoolDomain.RosterMember{UserID: learner, Role: "learner", State: "active"}
 	h.store.roster[rosterKey(otherClass.ID, otherLearner)] = &schoolDomain.RosterMember{UserID: otherLearner, Role: "learner", State: "active"}
-	h.store.roster[rosterKey(class.ID, teacher)] = &schoolDomain.RosterMember{UserID: teacher, Role: "teacher", State: "active"}
+	h.store.roster[rosterKey(class.ID, teacher)] =
+		&schoolDomain.RosterMember{UserID: teacher, Role: "teacher", State: "active"}
 
 	const path = "/tenants/acme/school/attendance"
 	body := map[string]any{"classId": class.ID.String(), "sessionDate": "2026-08-10", "state": "present"}
@@ -757,6 +768,77 @@ func TestManualAttendanceRequiresActiveLearnerPlacementInSelectedClass(t *testin
 	}
 	if got := h.store.attendance[saved.ID]; got.State != "present" {
 		t.Fatalf("denied write changed stored state to %s", got.State)
+	}
+}
+
+func TestDelegatedTeacherAttendanceBoundToClass(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	year := h.seedYear(t)
+	term := h.seedTerm(t, year.ID)
+	class := h.seedClass(t, term.ID)
+	otherClass := h.seedClass(t, term.ID)
+	term.State = schoolDomain.TermActive
+	learner := h.seedUser("Budi")
+	teacher := h.seedUser("Dewi")
+	homeroom := h.seedUser("Rina")
+	unassigned := h.seedUser("Joko")
+	h.store.roster[rosterKey(class.ID, learner)] = &schoolDomain.RosterMember{UserID: learner, Role: "learner", State: "active"}
+	h.store.roster[rosterKey(class.ID, teacher)] = &schoolDomain.RosterMember{UserID: teacher, Role: "teacher", State: "active"}
+	class.HomeroomTeacherID = &homeroom
+
+	const postPath = "/tenants/acme/school/attendance"
+	getPath := "/tenants/acme/school/classes/" + class.ID.String() + "/attendance?date=2026-08-10"
+	body := map[string]any{
+		"classId": class.ID.String(), "learnerUserId": learner.String(),
+		"sessionDate": "2026-08-10", "state": "present", "minutes": 90,
+	}
+
+	// An instructor with no binding to this class is denied read and write.
+	if rec := h.doAs(t, unassigned, http.MethodGet, getPath, "instructor", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("unassigned instructor read got %d, want 403: %s", rec.Code, rec.Body)
+	}
+	if rec := h.doAs(t, unassigned, http.MethodPost, postPath, "instructor", body); rec.Code != http.StatusForbidden {
+		t.Fatalf("unassigned instructor write got %d, want 403: %s", rec.Code, rec.Body)
+	}
+	// A learner role is denied even for their own class.
+	if rec := h.doAs(t, learner, http.MethodGet, getPath, "learner", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("learner read got %d, want 403: %s", rec.Code, rec.Body)
+	}
+	// branch_admin does not widen into attendance access (deliberate scope).
+	if rec := h.doAs(t, teacher, http.MethodGet, getPath, "branch_admin", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("branch_admin read got %d, want 403: %s", rec.Code, rec.Body)
+	}
+	if rec := h.doAs(t, teacher, http.MethodPost, postPath, "branch_admin", body); rec.Code != http.StatusForbidden {
+		t.Fatalf("branch_admin write got %d, want 403: %s", rec.Code, rec.Body)
+	}
+	if len(h.store.attendance) != 0 {
+		t.Fatal("denied delegated writes changed attendance")
+	}
+
+	// The active roster teacher reads and records for the assigned class.
+	if rec := h.doAs(t, teacher, http.MethodGet, getPath, "instructor", nil); rec.Code != http.StatusOK {
+		t.Fatalf("assigned teacher read got %d, want 200: %s", rec.Code, rec.Body)
+	}
+	if rec := h.doAs(t, teacher, http.MethodPost, postPath, "instructor", body); rec.Code != http.StatusOK {
+		t.Fatalf("assigned teacher write got %d, want 200: %s", rec.Code, rec.Body)
+	}
+	if len(h.store.attendance) != 1 {
+		t.Fatalf("assigned teacher write stored %d rows, want 1", len(h.store.attendance))
+	}
+
+	// The same teacher is not delegated to another class.
+	otherBody := map[string]any{
+		"classId": otherClass.ID.String(), "learnerUserId": learner.String(),
+		"sessionDate": "2026-08-10", "state": "present", "minutes": 90,
+	}
+	if rec := h.doAs(t, teacher, http.MethodPost, postPath, "instructor", otherBody); rec.Code != http.StatusForbidden {
+		t.Fatalf("teacher write to other class got %d, want 403: %s", rec.Code, rec.Body)
+	}
+
+	// Homeroom binding alone (no roster-teacher row) also authorizes the read.
+	homeroomGet := "/tenants/acme/school/classes/" + class.ID.String() + "/attendance?date=2026-08-10"
+	if rec := h.doAs(t, homeroom, http.MethodGet, homeroomGet, "instructor", nil); rec.Code != http.StatusOK {
+		t.Fatalf("homeroom teacher read got %d, want 200: %s", rec.Code, rec.Body)
 	}
 }
 

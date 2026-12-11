@@ -510,6 +510,18 @@ func (r *RosterRepo) List(ctx context.Context, tenantID, classID uuid.UUID) ([]s
 	return out, db.MapError(rows.Err(), "roster")
 }
 
+func (r *RosterRepo) LockAssignedTeacher(ctx context.Context, tenantID, classID, teacherID uuid.UUID) error {
+	var userID uuid.UUID
+	err := r.exec.QueryRow(ctx, `SELECT user_id FROM school_roster_members
+		WHERE tenant_id = $1 AND class_id = $2 AND user_id = $3
+		  AND member_role = 'teacher' AND state = 'active'
+		FOR SHARE`, tenantID, classID, teacherID).Scan(&userID)
+	if err == pgx.ErrNoRows {
+		return apperror.New(apperror.CodeDenied, "the teacher is not assigned to this class")
+	}
+	return db.MapError(err, "class teacher")
+}
+
 func (r *RosterRepo) LockActiveLearner(ctx context.Context, tenantID, classID, learnerID uuid.UUID) error {
 	var userID uuid.UUID
 	err := r.exec.QueryRow(ctx, `SELECT user_id FROM school_roster_members

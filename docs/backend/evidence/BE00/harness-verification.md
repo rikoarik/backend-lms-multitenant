@@ -35,3 +35,7 @@ An earlier integration run exposed one stale test (commerce checkout predating t
 - PostgreSQL 16 replay evidence exists from the Planner phase (all 30 ordered historical migrations replayed on 16.13 and 18.6); the final harness itself was run on 18.6 only.
 - Packages not selected by `--go-integration` (tenancy, entitlements, identity, media, organization, platformconsole, school, corporate, ai transport, etc.) were not run against the harness database in this pass; the tenancy/entitlement publisher flows are covered instead by `check-outbox.sql`, `TestBE00RuntimePool`, and the repository unit suites.
 - No existing environment was contacted. Release upgrade/restore evidence remains in the BE00-R* track.
+
+## Re-run 2026-12-11 (BE00:development scope)
+
+`bash backend/db/verify/be00.sh --go-integration` re-run against the current tree exited 0: clean install to canonical tip 31, seeded step-19 upgrade, independent logical restore, runtime-pool RLS checks, and the ten repository integration packages (ai, assessment, commerce, community, engagement, highered, integration, learning, live, privacy) all `ok` — 18 top-level `--- PASS`, 0 `--- FAIL`, 0 `SKIP`. This re-verifies only the disposable-development scope (BE00-01…BE00-04 in `docs/backend/be00-criteria.json`); BE00-R01…R06 (environment reconciliation, release artifact/job, representative upgrade/restore, outbox delivery semantics, exact-artifact review) remain open by design and no existing database was contacted.

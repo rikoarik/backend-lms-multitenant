@@ -204,7 +204,7 @@ paths:
       tags: [School]
       operationId: getClassAttendance
       summary: Read one day's attendance with a server-computed summary
-      description: Requires tenant owner or administrator access and effective Learning entitlement. The roster contains active learner placements with active workspace membership only when first entry is available.
+      description: Requires effective Learning entitlement and tenant owner/administrator access, or an assigned-teacher grant (homeroom teacher or active roster teacher) for this class. The roster contains active learner placements with active workspace membership only when first entry is available.
       x-provisional: true
       responses:
         '200':
@@ -224,7 +224,7 @@ paths:
       tags: [School]
       operationId: recordAttendance
       summary: Record first-time manual attendance
-      description: Requires tenant owner or administrator access, effective Learning entitlement, an open academic year, an active term, an in-term date, and an active learner membership and placement in the exact class. Existing entries are not overwritten.
+      description: Requires effective Learning entitlement and either tenant owner or administrator access or an assigned-teacher grant (homeroom teacher or active roster teacher) for this class, plus an open academic year, an active term, an in-term date, and an active learner membership and placement in the exact class. Existing entries are not overwritten.
       x-provisional: true
       requestBody:
         required: true

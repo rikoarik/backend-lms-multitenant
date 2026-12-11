@@ -115,6 +115,10 @@ type LearnerPlacement struct {
 type RosterRepo interface {
 	List(ctx context.Context, tenantID, classID uuid.UUID) ([]domain.RosterMember, error)
 	LockActiveLearner(ctx context.Context, tenantID, classID, learnerID uuid.UUID) error
+	// LockAssignedTeacher verifies an active roster-teacher placement for the
+	// class. The homeroom-teacher binding is checked by the caller against
+	// the loaded class row.
+	LockAssignedTeacher(ctx context.Context, tenantID, classID, teacherID uuid.UUID) error
 	ListLearnersByTerm(ctx context.Context, tenantID, termID uuid.UUID) ([]LearnerPlacement, error)
 	CurrentPlacement(ctx context.Context, tenantID, learnerID uuid.UUID) (*LearnerPlacement, error)
 	Upsert(ctx context.Context, tenantID, classID uuid.UUID, member *domain.RosterMember) error

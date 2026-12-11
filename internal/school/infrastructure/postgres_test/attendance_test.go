@@ -168,8 +168,10 @@ func TestSchoolManualAttendancePersistence(t *testing.T) {
 	tenantID, otherTenantID := uuid.New(), uuid.New()
 	yearID, termID, classID := uuid.New(), uuid.New(), uuid.New()
 	actor := authn.Actor{UserID: uuid.New()}
-	learnerID, revokedID := uuid.New(), uuid.New()
-	seedSchoolAttendance(t, ctx, pool, tenantID, otherTenantID, yearID, termID, classID, actor.UserID, learnerID, revokedID)
+	learnerID, revokedID, teacherID := uuid.New(), uuid.New(), uuid.New()
+	seedSchoolAttendance(
+		t, ctx, pool, tenantID, otherTenantID, yearID, termID, classID,
+		actor.UserID, learnerID, revokedID, teacherID)
 
 	factory := postgres.NewFactory()
 	membership := attendanceMembership{repos: tenancyPostgres.NewFactory()}
@@ -314,6 +316,36 @@ func TestSchoolManualAttendancePersistence(t *testing.T) {
 		}
 	})
 
+	t.Run("delegated roster teacher records and reads the assigned class only", func(t *testing.T) {
+		teacherActor := authn.Actor{UserID: teacherID}
+		teacherAccess := access
+		teacherAccess.Role = domain.RoleInstructor
+		in := first
+		in.SessionDate = first.SessionDate.AddDate(0, 0, 4)
+		record, err := service.RecordAttendance(ctx, teacherActor, teacherAccess, in)
+		if err != nil || record == nil {
+			t.Fatalf("delegated teacher record: %v (%+v)", err, record)
+		}
+		if err := pool.Do(ctx, db.Scope{TenantID: tenantID, ActorID: teacherID}, func(exec db.Executor) error {
+			var recordedBy uuid.UUID
+			check := exec.QueryRow(ctx,
+				`SELECT recorded_by FROM school_attendance WHERE id=$1`, record.ID)
+			if err := check.Scan(&recordedBy); err != nil {
+				return err
+			}
+			if recordedBy != teacherID {
+				t.Errorf("delegated record recorded_by=%s, want teacher %s", recordedBy, teacherID)
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("check delegated recorded_by: %v", err)
+		}
+		view, err := service.Attendance(ctx, teacherActor, teacherAccess, classID, in.SessionDate)
+		if err != nil || len(view.Records) != 1 || view.Records[0].ID != record.ID {
+			t.Fatalf("delegated teacher read: records=%+v err=%v", view.Records, err)
+		}
+	})
+
 	t.Run("scope rejects ineligible writes and hides foreign rows", func(t *testing.T) {
 		foreign := access
 		foreign.TenantID = otherTenantID
@@ -361,7 +393,11 @@ func TestSchoolManualAttendancePersistence(t *testing.T) {
 	})
 }
 
-func seedSchoolAttendance(t *testing.T, ctx context.Context, pool *db.Pool, tenantID, otherTenantID, yearID, termID, classID, actorID, learnerID, revokedID uuid.UUID) {
+func seedSchoolAttendance(
+	t *testing.T, ctx context.Context, pool *db.Pool,
+	tenantID, otherTenantID, yearID, termID, classID uuid.UUID,
+	actorID, learnerID, revokedID, teacherID uuid.UUID,
+) {
 	t.Helper()
 	tx, err := pool.Inner().Begin(ctx)
 	if err != nil {
@@ -377,20 +413,22 @@ func seedSchoolAttendance(t *testing.T, ctx context.Context, pool *db.Pool, tena
 	exec(`INSERT INTO tenants(id, slug, name, preset, lifecycle) VALUES
 		($1,$2,'Attendance School','school','active'), ($3,$4,'Other School','school','active')`,
 		tenantID, "attendance-"+tenantID.String(), otherTenantID, "attendance-"+otherTenantID.String())
-	for _, id := range []uuid.UUID{actorID, learnerID, revokedID} {
+	for _, id := range []uuid.UUID{actorID, learnerID, revokedID, teacherID} {
 		exec(`INSERT INTO users(id,email,display_name,password_hash,email_verified) VALUES ($1,$2,'Attendance Fixture','unused',true)`,
 			id, "attendance-"+id.String()+"@example.org")
 	}
 	exec(`INSERT INTO memberships(tenant_id,user_id,role,status) VALUES
-		($1,$2,'owner','active'), ($1,$3,'learner','active'), ($1,$4,'learner','revoked'), ($5,$2,'owner','active')`,
-		tenantID, actorID, learnerID, revokedID, otherTenantID)
+		($1,$2,'owner','active'), ($1,$3,'learner','active'), ($1,$4,'learner','revoked'), ($5,$2,'owner','active'),
+		($1,$6,'instructor','active')`,
+		tenantID, actorID, learnerID, revokedID, otherTenantID, teacherID)
 	exec(`INSERT INTO school_academic_years(id,tenant_id,name,starts_at,ends_at,state)
 		VALUES ($1,$2,'2026/2027','2026-07-01','2027-06-30','open')`, yearID, tenantID)
 	exec(`INSERT INTO school_terms(id,tenant_id,academic_year_id,name,sequence,starts_at,ends_at,state)
 		VALUES ($1,$2,$3,'Semester 1',1,'2026-07-10','2026-12-20','active')`, termID, tenantID, yearID)
 	exec(`INSERT INTO school_classes(id,tenant_id,term_id,name) VALUES ($1,$2,$3,'7A')`, classID, tenantID, termID)
 	exec(`INSERT INTO school_roster_members(id,tenant_id,class_id,user_id,member_role,state) VALUES
-		($1,$2,$3,$4,'learner','active'), ($5,$2,$3,$6,'learner','active')`, uuid.New(), tenantID, classID, learnerID, uuid.New(), revokedID)
+		($1,$2,$3,$4,'learner','active'), ($5,$2,$3,$6,'learner','active'), ($7,$2,$3,$8,'teacher','active')`,
+		uuid.New(), tenantID, classID, learnerID, uuid.New(), revokedID, uuid.New(), teacherID)
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit attendance fixture: %v", err)
 	}
@@ -400,7 +438,9 @@ func seedSchoolAttendance(t *testing.T, ctx context.Context, pool *db.Pool, tena
 		if _, err := pool.Inner().Exec(ctx, `DELETE FROM tenants WHERE id IN ($1,$2)`, tenantID, otherTenantID); err != nil {
 			t.Errorf("remove attendance fixtures: %v", err)
 		}
-		if _, err := pool.Inner().Exec(ctx, `DELETE FROM users WHERE id IN ($1,$2,$3)`, actorID, learnerID, revokedID); err != nil {
+		deleteUsers := `DELETE FROM users WHERE id IN ($1,$2,$3,$4)`
+		if _, err := pool.Inner().Exec(ctx, deleteUsers,
+			actorID, learnerID, revokedID, teacherID); err != nil {
 			t.Errorf("remove attendance fixture users: %v", err)
 		}
 	})

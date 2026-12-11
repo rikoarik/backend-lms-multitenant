@@ -35,10 +35,10 @@
     },
     "regression": {
       "path": "docs/backend/evidence/WP16/wp16-e2e.sh",
-      "sha256": "b0a9ec3ea0868d7ffcc90281e52e45b5e611341c42e273deb9cc6564203941c2",
+      "sha256": "b7b18b4272e7edb4fe7b26ed4f71fb29b9607d6d559841e6eaeeda53e0f6df4c",
       "sha256_head": "f5ca5fe399adcedcb8366eabeba186f14b7d18ce0fa63ad15db0ce692b1caf92",
-      "raw_log": "/tmp/wp16-rerun5-20261211.log",
-      "status": "227/227 PASS rerun 2026-12-11 against dexotic_be00_live (API :18096); 7 pre-patch failures fixed in fixture (verified provisioners, plan effective-time, J07/J08 current contract, 429 backoff, learner2 verification)"
+      "raw_log": "docs/backend/evidence/WP16/wp16-ar-20261211.log",
+      "status": "229/229 PASS rerun 2026-12-11 (WP14-AR) against dexotic_be00_live (API :18096); J08 now asserts delegated roster-teacher attendance (was owner-only); earlier scripts 227/227"
     },
     "http_load": {
       "path": "docs/backend/evidence/WP16/http-load.js",
@@ -64,5 +64,5 @@
     "apps/api/main.go IS modified in the working tree (production platform policy) - the original run note claiming otherwise was stale.",
     "G2-G5, legal compliance (EXT-01-04), store/vendor approvals: NOT claimed."
   ],
-  "rerun_note": "2026-12-11 rerun on dexotic_be00_live via fresh api-wp16/worker-wp16 builds: wp16-e2e.sh 227 passed 0 failed (/tmp/wp16-rerun5-20261211.log); nfr-nfr03.sh EXIT 0, raw nfr/nfr03-latency-20261211T034442Z.csv (max p95 0.012s); nfr-nfr01-nfr07.sh 27/27 PASS. NFR-02/04/05/08-12 remain NOT_RUN with reasons in results.json. No gate claimed."
+  "rerun_note": "2026-12-11 WP14-AR rerun on dexotic_be00_live via api-wp16-ar: wp16-e2e.sh 229 passed 0 failed (raw wp16-ar-20261211.log); J08 delegated teacher records/reads. NFR-02/04/05/08-12 remain NOT_RUN with reasons in results.json. No gate claimed. Prior runs: 227/227 (wp16-rerun-20261211.log)."
 }
