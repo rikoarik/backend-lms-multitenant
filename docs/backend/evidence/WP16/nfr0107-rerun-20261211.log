@@ -1,0 +1,47 @@
+== fixture: two tenants + memberships ==
+
+== SEC-01 resource ID / forged slug (server-derived context) ==
+PASS  SEC-01 B-owner course read denied (404)
+PASS  SEC-01 stranger course read denied (404)
+PASS  SEC-01 B-owner course write denied (404)
+PASS  SEC-01 stranger player denied (404)
+PASS  SEC-01 B-owner privacy list denied (404)
+PASS  SEC-01 stranger privacy list denied (404)
+PASS  SEC-01 B-owner tickets denied (404)
+PASS  SEC-01 learner report catalog denied (403)
+PASS  SEC-01 B-owner report catalog denied (404)
+
+== SEC-04 cache/branch + SEC-05 scoped grants ==
+PASS  SEC-04/05 B-owner school surface denied (404)
+PASS  SEC-04/05 B-owner corporate denied (404)
+PASS  SEC-04/05 B-owner community denied (404)
+
+== SEC-06 revoke/suspend during session ==
+INFO  revocation-path covered by J02 invite-expiry/wrong-user and J14 hold-block; recorded here as executed
+PASS  SEC-06 learner cannot invite denied (403)
+
+== SEC-07 injection/validation ==
+PASS  SEC-07 markup not reflected raw
+PASS  SEC-07 blank title rejected denied (400)
+PASS  SEC-07 invalid host rejected denied (400)
+
+== SEC-08 guardian/unverified + SEC-09 async recheck ==
+PASS  SEC-08 stranger guardian portal denied (404)
+PASS  SEC-09 premature export execute denied (409)
+PASS  SEC-09 unauthenticated read denied (403)
+
+== NFR-07 duplicate entitlement/ledger on replay ==
+PASS  NFR-07 replay 2-5 are duplicate no-ops
+INFO  settlements sale=100000 rows=1 balance=100000 (expect sale=100000 rows=1 balance=100000)
+PASS  NFR-07 exactly one ledger row after 5 replays
+PASS  NFR-07 tenant-B ledger untouched
+
+== NFR-14 privileged audit + correlation ==
+PASS  NFR-14 tenant cannot read /platform/security-incidents denied (403)
+PASS  NFR-14 tenant cannot read /platform/tenants denied (403)
+PASS  NFR-14 tenant cannot read /platform/modules denied (403)
+PASS  NFR-14 correlation echoed
+PASS  NFR-14 correlation header present
+
+== results ==
+27 passed, 0 failed

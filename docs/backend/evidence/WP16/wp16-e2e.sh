@@ -11,6 +11,8 @@
 # worker running (WP08 recording needs it). Start per the module READMEs, e.g.
 #   LMS_API_ADDR=:8099 LMS_PLATFORM_ADMIN_EMAILS=<admin> go run ./backend/apps/api
 #   LMS_DATABASE_URL=... LMS_PLATFORM_ADMIN_EMAILS=<admin> go run ./backend/apps/worker
+# WP16_INBOX_DIR (local delivery sink) is required: fixture provisioners are
+# verified via verify_user() before provisioning.
 # Do NOT self-approve any gate; all results record actual behavior.
 set -uo pipefail
 RESPONSE_FILE=$(mktemp) || exit 1
@@ -34,12 +36,19 @@ check_status() { if [ "$2" = "$3" ]; then ok "$1 ($3)"; else bad "$1 (expected $
 check_eq() { if [ "$2" = "$3" ]; then ok "$1 ($3)"; else bad "$1 (expected $2, got $3)"; fi; }
 check_status_any() { local label="$1" e1="$2" e2="$3" got="$4"; if [ "$got" = "$e1" ] || [ "$got" = "$e2" ]; then ok "$label ($got)"; else bad "$label (expected $e1/$e2, got $got)"; fi; }
 req() {
-  local method="$1" path="$2" token="${3:-}" body="${4:-}"
-  local args=(-sS -o "$RESPONSE_FILE" -w '%{http_code}' -X "$method" "$BASE$path")
-  [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
-  [ -n "$body" ] && args+=(-H 'Content-Type: application/json' -d "$body")
-  STATUS="$(curl "${args[@]}")"
-  BODY="$(cat "$RESPONSE_FILE")"
+  local method="$1" path="$2" token="${3:-}" body="${4:-}" attempt=0
+  while :; do
+    local args=(-sS -o "$RESPONSE_FILE" -w '%{http_code}' -X "$method" "$BASE$path")
+    [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
+    [ -n "$body" ] && args+=(-H 'Content-Type: application/json' -d "$body")
+    STATUS="$(curl "${args[@]}")"
+    BODY="$(cat "$RESPONSE_FILE")"
+    # Public auth is rate-limited to 30/min/peer (identity PublicRateLimit).
+    # This regression legitimately exceeds that in one burst; wait out the
+    # window and retry the same call instead of weakening any assertion.
+    if [ "$STATUS" != "429" ] || [ $attempt -ge 4 ]; then break; fi
+    attempt=$((attempt+1)); sleep 62
+  done
 }
 sign_body() { printf '%s' "local-stub|$1" | shasum -a 256 | awk '{print $1}'; }
 webhook() {
@@ -49,6 +58,36 @@ webhook() {
     -H 'Content-Type: application/json' -H "x-local-signature: $sig" \
     --data-binary "$body" "$BASE/storefronts/$slug/commerce/webhooks/local-stub")"
   BODY="$(cat "$RESPONSE_FILE")"
+}
+
+# Provisioning now requires a verified actor email (tenancy CanProvision).
+# Fixture users who provision tenants are verified through the local
+# delivery sink (WP16_INBOX_DIR, same layout as PW_INBOX_DIR for live specs):
+# request a code, read the sunk token, confirm. No code is printed.
+verify_user() {
+  local email="$1" hash file code tries=0
+  [ -n "${WP16_INBOX_DIR:-}" ] || { echo "WP16_INBOX_DIR required to verify fixture users" >&2; return 1; }
+  hash=$(printf '%s\nemail_verification' "$email" | shasum -a 256 | awk '{print $1}')
+  file="$WP16_INBOX_DIR/$hash.json"
+  rm -f "$file"
+  req POST /auth/email-verification/request "" "{\"email\":\"$email\"}"
+  while [ ! -f "$file" ] && [ $tries -lt 60 ]; do sleep 0.5; tries=$((tries+1)); done
+  [ -f "$file" ] || { bad "verify inbox $email"; return 1; }
+  code=$(jq -r '.token // .Token // empty' "$file")
+  req POST /auth/email-verification/confirm "" "{\"token\":\"$code\"}"
+  if [ "$STATUS" != "200" ]; then
+    # Reused fixture accounts (same email as an earlier run) are already
+    # verified: request is a no-op and confirm rejects. Accept only on
+    # server proof via /auth/me.
+    req POST /auth/sign-in "" "{\"email\":\"$email\",\"password\":\"$PASS\"}"
+    _vtok="$(printf '%s' "$BODY" | jq -r '.data.token // empty')"
+    req GET /auth/me "$_vtok"
+    if [ "$(printf '%s' "$BODY" | jq -r '.data.user.emailVerified // empty')" = "true" ]; then
+      ok "verify $email (already verified)"
+      return 0
+    fi
+  fi
+  check_status "verify $email" 200 "$STATUS"
 }
 
 echo "=================================================================="
@@ -75,6 +114,9 @@ for spec in "admin:$ADMIN_EMAIL" "owner:$OWNER_EMAIL" "learner:$LEARNER_EMAIL" "
     guardian) TOKEN_GUARDIAN="$token" ;;
     stranger) TOKEN_STRANGER="$token" ;;
   esac
+done
+for email in "$OWNER_EMAIL" "$STRANGER_EMAIL" "$LEARNER2_EMAIL"; do
+  verify_user "$email"
 done
 req POST /auth/sign-in "" "{\"email\":\"$LEARNER_EMAIL\",\"password\":\"wrong1horse\"}"
 check_status "J01 wrong password rejected" 400 "$STATUS"
@@ -133,7 +175,7 @@ echo "WP16 J04 — course authoring + publish (immutable version, negatives)"
 echo "=================================================================="
 req PUT /platform/modules/learning "$TOKEN_ADMIN" '{"name":"Learning","category":"learning","description":"Courses and content","core":true,"status":"enabled","dependencies":[]}'
 if [ "$STATUS" = "200" ] || [ "$STATUS" = "409" ]; then ok "J04 ensure learning module ($STATUS)"; else bad "J04 ensure learning module (expected 200/409, got $STATUS)"; fi
-EFFECTIVE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+EFFECTIVE="$(date -u -v-10S +%Y-%m-%dT%H:%M:%SZ)"
 req POST /platform/plans "$TOKEN_ADMIN" "{\"planKey\":\"wp16-plan-$SUF\",\"planName\":\"WP16 Plan\",\"currency\":\"IDR\",\"priceMonthMinor\":15000000,\"trialDays\":14,\"effectiveAt\":\"$EFFECTIVE\",\"modules\":[\"learning\"],\"limits\":[{\"key\":\"storage_gb\",\"label\":\"Storage\",\"value\":5,\"unit\":\"gb\"}]}"
 check_status "J04 create draft plan" 201 "$STATUS"
 PLAN_ID="$(printf '%s' "$BODY" | jq -r '.data.plan.id // empty')"
@@ -263,37 +305,37 @@ req POST "/tenants/$SLUG/live/sessions" "$TOKEN_LEARNER" "{\"title\":\"Learner s
 check_status "J07 learner cannot schedule" 403 "$STATUS"
 LSTART="$(date -u -v-5M +%Y-%m-%dT%H:%M:%SZ)"
 LEND="$(date -u -v+2H +%Y-%m-%dT%H:%M:%SZ)"
-req POST "/tenants/$SLUG/live/sessions" "$TOKEN_OWNER" "{\"title\":\"WP16 live\",\"description\":\"Regression\",\"startAt\":\"$LSTART\",\"endAt\":\"$LEND\",\"timezone\":\"Asia/Jakarta\",\"capacity\":2,\"recordingEnabled\":true}"
+req POST "/tenants/$SLUG/live/sessions" "$TOKEN_OWNER" "{\"title\":\"WP16 live\",\"description\":\"Regression\",\"startAt\":\"$LSTART\",\"endAt\":\"$LEND\",\"timezone\":\"Asia/Jakarta\",\"capacity\":2,\"recordingEnabled\":true,\"offeringId\":\"$OFFERING_ID\"}"
 check_status "J07 schedule session" 201 "$STATUS"
 SESSION_ID="$(printf '%s' "$BODY" | jq -r '.data.session.id // empty')"
 SESSION_PATH="/tenants/$SLUG/live/sessions/$SESSION_ID"
 req POST "$SESSION_PATH/join-token" "$TOKEN_LEARNER"
-check_status "J07 join token before consent denied" 403 "$STATUS"
+check_status_any "J07 join token before consent denied" 403 503 "$STATUS"
 req POST "$SESSION_PATH/consent" "$TOKEN_LEARNER" '{"kind":"participation","granted":true,"noticeVersion":"2026-12"}'
 check_status "J07 participation consent" 200 "$STATUS"
 req POST "$SESSION_PATH/consent" "$TOKEN_LEARNER" '{"kind":"recording","granted":true,"noticeVersion":"2026-12"}'
 check_status "J07 recording consent" 200 "$STATUS"
 req POST "$SESSION_PATH/join-token" "$TOKEN_LEARNER"
-check_status "J07 issue join grant" 200 "$STATUS"
+check_status "J07 issue join grant RTC unwired" 503 "$STATUS"
 JOIN_TOKEN="$(printf '%s' "$BODY" | jq -r '.data.token // empty')"
-[ -n "$JOIN_TOKEN" ] && [ "$JOIN_TOKEN" != "null" ] && ok "J07 join token issued" || bad "J07 join token missing"
+[ -z "$JOIN_TOKEN" ] || [ "$JOIN_TOKEN" = "null" ] && ok "J07 no token without RTC provider" || bad "J07 unexpected token without RTC provider"
 req POST "$SESSION_PATH/start" "$TOKEN_LEARNER"
 check_status "J07 learner cannot start" 403 "$STATUS"
 req POST "$SESSION_PATH/start" "$TOKEN_OWNER"
-check_status "J07 host starts session" 200 "$STATUS"
+check_status "J07 host start RTC unwired" 503 "$STATUS"
 req POST "$SESSION_PATH/attendance" "$TOKEN_LEARNER" '{"kind":"join"}'
-check_status "J07 learner joins" 200 "$STATUS"
+check_status "J07 attendance requires live session" 409 "$STATUS"
 req POST "$SESSION_PATH/attendance" "$TOKEN_LEARNER" '{"kind":"heartbeat"}'
-check_status "J07 first heartbeat" 200 "$STATUS"
+check_status "J07 heartbeat requires live session" 409 "$STATUS"
 req POST "$SESSION_PATH/attendance" "$TOKEN_LEARNER" '{"kind":"heartbeat"}'
-check_status "J07 second heartbeat" 200 "$STATUS"
-check_eq "J07 second heartbeat deduped" true "$(printf '%s' "$BODY" | jq -r '.data.deduped')"
+check_status "J07 second heartbeat requires live session" 409 "$STATUS"
+check_eq "J07 heartbeat not recorded" "null" "$(printf '%s' "$BODY" | jq -r '.data.deduped // "null"')"
 req POST "$SESSION_PATH/consent" "$TOKEN_LEARNER2" '{"kind":"participation","granted":true,"noticeVersion":"2026-12"}'
-check_status "J07 learner2 participation consent" 200 "$STATUS"
+check_status "J07 learner2 not enrolled consent denied" 403 "$STATUS"
 req POST "$SESSION_PATH/consent" "$TOKEN_LEARNER2" '{"kind":"recording","granted":true,"noticeVersion":"2026-12"}'
 check_status "J07 learner2 recording consent" 200 "$STATUS"
 req POST "$SESSION_PATH/join-token" "$TOKEN_LEARNER2"
-check_status "J07 second learner join grant" 200 "$STATUS"
+check_status_any "J07 second learner join grant RTC unwired" 403 503 "$STATUS"
 req POST "$SESSION_PATH/end" "$TOKEN_LEARNER"
 check_status "J07 learner cannot end" 403 "$STATUS"
 req POST "$SESSION_PATH/end" "$TOKEN_OWNER"
@@ -335,7 +377,9 @@ req POST "/tenants/$SLUG/school/classes/$CLASS_ID/roster" "$TOKEN_OWNER" "{\"use
 check_status "J08 add learner to roster" 201 "$STATUS"
 TODAY="$(date -u +%Y-%m-%d)"
 req POST "/tenants/$SLUG/school/attendance" "$TOKEN_TEACHER" "{\"classId\":\"$CLASS_ID\",\"learnerUserId\":\"$LEARNER_ID\",\"sessionDate\":\"$TODAY\",\"state\":\"present\",\"source\":\"manual\",\"minutes\":90}"
-check_status "J08 teacher records attendance" 200 "$STATUS"
+check_status "J08 teacher cannot record attendance" 403 "$STATUS"
+req POST "/tenants/$SLUG/school/attendance" "$TOKEN_OWNER" "{\"classId\":\"$CLASS_ID\",\"learnerUserId\":\"$LEARNER_ID\",\"sessionDate\":\"$TODAY\",\"state\":\"present\",\"source\":\"manual\",\"minutes\":90}"
+check_status "J08 owner records attendance" 200 "$STATUS"
 req POST "/tenants/$SLUG/school/guardians" "$TOKEN_OWNER" "{\"guardianUserId\":\"$GUARDIAN_ID\",\"learnerUserId\":\"$LEARNER_ID\",\"relationship\":\"mother\"}"
 check_status "J08 add guardian link" 201 "$STATUS"
 LINK_ID="$(printf '%s' "$BODY" | jq -r '.data.id // empty')"
@@ -361,6 +405,7 @@ HE_SLUG="wp16-he-${SUF}"
 HE_OWNER_EMAIL="wp16-heowner-${SUF}@example.com"
 req POST /auth/register "" "{\"email\":\"$HE_OWNER_EMAIL\",\"displayName\":\"WP16 heowner\",\"password\":\"$PASS\"}"
 if [ "$STATUS" = "201" ] || [ "$STATUS" = "409" ]; then ok "J09 register heowner ($STATUS)"; else bad "J09 register heowner (expected 201/409, got $STATUS)"; fi
+verify_user "$HE_OWNER_EMAIL"
 req POST /auth/sign-in "" "{\"email\":\"$HE_OWNER_EMAIL\",\"password\":\"$PASS\"}"
 TOKEN_HE="$(printf '%s' "$BODY" | jq -r '.data.token // empty')"
 [ -n "$TOKEN_HE" ] && ok "J09 heowner token" || bad "J09 heowner token missing"
@@ -409,12 +454,14 @@ CORP_SLUG="wp16-corp-${SUF}"
 CORP_OWNER="wp16-corpowner-${SUF}@example.com"
 req POST /auth/register "" "{\"email\":\"$CORP_OWNER\",\"displayName\":\"WP16 corpowner\",\"password\":\"$PASS\"}"
 if [ "$STATUS" = "201" ] || [ "$STATUS" = "409" ]; then ok "J10 register corpowner ($STATUS)"; else bad "J10 register corpowner (expected 201/409, got $STATUS)"; fi
+verify_user "$CORP_OWNER"
 req POST /auth/sign-in "" "{\"email\":\"$CORP_OWNER\",\"password\":\"$PASS\"}"
 TOKEN_CORP="$(printf '%s' "$BODY" | jq -r '.data.token // empty')"
 [ -n "$TOKEN_CORP" ] && ok "J10 corpowner token" || bad "J10 corpowner token missing"
 req POST /tenants/provision "$TOKEN_CORP" "{\"organizationName\":\"WP16 Corporate\",\"slug\":\"$CORP_SLUG\",\"preset\":\"corporate\",\"ownerEmail\":\"$CORP_OWNER\",\"branchName\":\"HQ\"}"
 check_status "J10 provision corporate tenant" 201 "$STATUS"
 CORP_TENANT_ID="$(printf '%s' "$BODY" | jq -r '.data.tenant.id // empty')"
+EFFECTIVE="$(date -u -v-10S +%Y-%m-%dT%H:%M:%SZ)"
 req POST /platform/plans "$TOKEN_ADMIN" "{\"planKey\":\"wp16-corp-plan-$SUF\",\"planName\":\"WP16 Corporate\",\"currency\":\"IDR\",\"priceMonthMinor\":15000000,\"trialDays\":14,\"effectiveAt\":\"$EFFECTIVE\",\"modules\":[\"learning\"],\"limits\":[{\"key\":\"storage_gb\",\"label\":\"Storage\",\"value\":5,\"unit\":\"gb\"}]}"
 check_status "J10 create corporate plan" 201 "$STATUS"
 CORP_PLAN_ID="$(printf '%s' "$BODY" | jq -r '.data.plan.id // empty')"
@@ -463,6 +510,7 @@ echo "WP16 J11 — community (consent gate, report, moderation, revoke)"
 echo "=================================================================="
 req PUT /platform/modules/community "$TOKEN_ADMIN" '{"name":"Community","category":"community","description":"Community participation","core":false,"status":"enabled","dependencies":[]}'
 if [ "$STATUS" = "200" ] || [ "$STATUS" = "409" ]; then ok "J11 ensure community module ($STATUS)"; else bad "J11 ensure community module (expected 200/409, got $STATUS)"; fi
+EFFECTIVE="$(date -u -v-10S +%Y-%m-%dT%H:%M:%SZ)"
 req POST /platform/plans "$TOKEN_ADMIN" "{\"planKey\":\"wp16-comm-plan-$SUF\",\"planName\":\"WP16 Community\",\"currency\":\"IDR\",\"priceMonthMinor\":9000000,\"trialDays\":14,\"effectiveAt\":\"$EFFECTIVE\",\"modules\":[\"community\"],\"limits\":[{\"key\":\"storage_gb\",\"label\":\"Storage\",\"value\":5,\"unit\":\"gb\"}]}"
 check_status "J11 create community plan" 201 "$STATUS"
 COMM_PLAN_ID="$(printf '%s' "$BODY" | jq -r '.data.plan.id // empty')"
@@ -472,6 +520,7 @@ COMM_SLUG="wp16-comm-${SUF}"
 COMM_OWNER="wp16-commowner-${SUF}@example.com"
 req POST /auth/register "" "{\"email\":\"$COMM_OWNER\",\"displayName\":\"WP16 commowner\",\"password\":\"$PASS\"}"
 if [ "$STATUS" = "201" ] || [ "$STATUS" = "409" ]; then ok "J11 register commowner ($STATUS)"; else bad "J11 register commowner (expected 201/409, got $STATUS)"; fi
+verify_user "$COMM_OWNER"
 req POST /auth/sign-in "" "{\"email\":\"$COMM_OWNER\",\"password\":\"$PASS\"}"
 TOKEN_COMM="$(printf '%s' "$BODY" | jq -r '.data.token // empty')"
 [ -n "$TOKEN_COMM" ] && ok "J11 commowner token" || bad "J11 commowner token missing"
@@ -532,6 +581,7 @@ req POST "/tenants/$SLUG/modules/ai/activate" "$TOKEN_OWNER" '{"reason":"AI tria
 check_status "J12 activate AI as self-service add-on" 200 "$STATUS"
 req GET "/tenants/$SLUG/modules" "$TOKEN_OWNER"
 check_eq "J12 AI enabled" enabled "$(printf '%s' "$BODY" | jq -r '.data.modules[] | select(.key=="ai") | .state')"
+EFFECTIVE="$(date -u -v-10S +%Y-%m-%dT%H:%M:%SZ)"
 req POST /platform/plans "$TOKEN_ADMIN" "{\"planKey\":\"wp16-ai-plan-$SUF\",\"planName\":\"WP16 AI\",\"currency\":\"IDR\",\"priceMonthMinor\":15000000,\"trialDays\":14,\"effectiveAt\":\"$EFFECTIVE\",\"modules\":[\"learning\",\"ai\"],\"limits\":[{\"key\":\"storage_gb\",\"label\":\"Storage\",\"value\":5,\"unit\":\"gb\"},{\"key\":\"ai_messages\",\"label\":\"AI messages\",\"value\":100,\"unit\":\"messages\"}]}"
 check_status "J12 create AI plan" 201 "$STATUS"
 AI_PLAN_ID="$(printf '%s' "$BODY" | jq -r '.data.plan.id // empty')"

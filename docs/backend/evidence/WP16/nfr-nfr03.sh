@@ -41,9 +41,26 @@ sample() { # label method path token body count
   echo "sampled $label x$n"
 }
 
+
+# Provisioning requires a verified actor email; verify fixture provisioners
+# (and paid-access learners) through the local delivery sink.
+verify_user() {
+  local email="$1" hash file code tries=0
+  [ -n "${WP16_INBOX_DIR:-}" ] || { echo "WP16_INBOX_DIR required" >&2; return 1; }
+  hash=$(printf '%s\nemail_verification' "$email" | shasum -a 256 | awk '{print $1}')
+  file="$WP16_INBOX_DIR/$hash.json"
+  rm -f "$file"
+  r="$(req POST /auth/email-verification/request "" "{\"email\":\"$email\"}")"
+  while [ ! -f "$file" ] && [ $tries -lt 60 ]; do sleep 0.5; tries=$((tries+1)); done
+  [ -f "$file" ] || { echo "verify inbox missing: $email" >&2; return 1; }
+  code=$(jq -r '.token // .Token // empty' "$file")
+  r="$(req POST /auth/email-verification/confirm "" "{\"token\":\"$code\"}")"
+}
+
 echo "== fixture =="
 r="$(req POST /auth/register "" "{\"email\":\"$OWNER_EMAIL\",\"displayName\":\"NFR owner\",\"password\":\"$PASS\"}")"
 r="$(req POST /auth/register "" "{\"email\":\"$LEARNER_EMAIL\",\"displayName\":\"NFR learner\",\"password\":\"$PASS\"}")"
+verify_user "$OWNER_EMAIL"
 r="$(req POST /auth/sign-in "" "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$PASS\"}")"
 TOKEN_ADMIN="$(printf '%s' "${r##*|}" | jq -r '.data.token // empty')"
 r="$(req POST /auth/sign-in "" "{\"email\":\"$OWNER_EMAIL\",\"password\":\"$PASS\"}")"
@@ -53,7 +70,7 @@ TOKEN_LEARNER="$(printf '%s' "${r##*|}" | jq -r '.data.token // empty')"
 SLUG="wp16-nfr-${SUF}"
 r="$(req POST /tenants/provision "$TOKEN_OWNER" "{\"organizationName\":\"NFR\",\"slug\":\"$SLUG\",\"preset\":\"school\",\"ownerEmail\":\"$OWNER_EMAIL\",\"branchName\":\"Main\"}")"
 TENANT_ID="$(printf '%s' "${r##*|}" | jq -r '.data.tenant.id // empty')"
-EFFECTIVE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+EFFECTIVE="$(date -u -v-10S +%Y-%m-%dT%H:%M:%SZ)"
 r="$(req PUT /platform/modules/learning "$TOKEN_ADMIN" '{"name":"Learning","category":"learning","description":"x","core":true,"status":"enabled","dependencies":[]}')"
 r="$(req POST /platform/plans "$TOKEN_ADMIN" "{\"planKey\":\"wp16-nfr-$SUF\",\"planName\":\"NFR\",\"currency\":\"IDR\",\"priceMonthMinor\":1000000,\"trialDays\":14,\"effectiveAt\":\"$EFFECTIVE\",\"modules\":[\"learning\"],\"limits\":[]}")"
 PLAN_ID="$(printf '%s' "${r##*|}" | jq -r '.data.plan.id // empty')"

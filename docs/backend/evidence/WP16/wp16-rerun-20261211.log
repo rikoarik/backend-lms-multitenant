@@ -1,0 +1,285 @@
+==================================================================
+WP16 J01 — tenant self-service (provision, trial once, duplicate slug)
+==================================================================
+PASS  J01 healthz (200)
+PASS  J01 register admin (409)
+PASS  J01 register owner (201)
+PASS  J01 register learner (201)
+PASS  J01 register learner2 (201)
+PASS  J01 register teacher (201)
+PASS  J01 register guardian (201)
+PASS  J01 register stranger (201)
+PASS  J01 admin token
+PASS  J01 owner token
+PASS  J01 learner token
+PASS  J01 learner2 token
+PASS  J01 teacher token
+PASS  J01 guardian token
+PASS  J01 stranger token
+PASS  verify wp16-owner-179696051927625@example.com (200)
+PASS  verify wp16-stranger-179696051927625@example.com (200)
+PASS  verify wp16-learner2-179696051927625@example.com (200)
+PASS  J01 wrong password rejected (400)
+PASS  J01 provision tenant (201)
+PASS  J01 tenant id present
+PASS  J01 duplicate slug refused (409)
+PASS  J01 provision second tenant (201)
+
+==================================================================
+WP16 J02 — assisted onboarding (invites, accept, revoked/expired)
+==================================================================
+PASS  J02 invite learner (201)
+PASS  J02 learner accepts (200)
+PASS  J02 invite reuse safe (409)
+PASS  J02 wrong user cannot accept (404)
+PASS  J02 invite teacher (201)
+PASS  J02 teacher accepts (200)
+PASS  J02 learner cannot invite (403)
+
+==================================================================
+WP16 J03 — multi-tenant learner (B membership, progress isolation)
+==================================================================
+PASS  J03 invite learner to tenant B (201)
+PASS  J03 learner joins tenant B (200)
+PASS  J03 learner workspaces (200)
+PASS  J03 learner sees both tenants (2)
+PASS  J03 stranger denied on tenant A learning (404)
+PASS  J03 tenant-A owner denied on tenant B learning (404)
+
+==================================================================
+WP16 J04 — course authoring + publish (immutable version, negatives)
+==================================================================
+PASS  J04 ensure learning module (200)
+PASS  J04 create draft plan (201)
+PASS  J04 publish plan (200)
+PASS  J04 assign subscription (200)
+PASS  J04 assign subscription to tenant B (200)
+PASS  J04 learner cannot create course (403)
+PASS  J04 create course (201)
+PASS  J04 save course draft (200)
+PASS  J04 publish course (200)
+PASS  J04 create open offering (201)
+PASS  J04 learner enrolls (201)
+PASS  J04 duplicate enrollment safe (409)
+PASS  J04 cross-tenant enrollment denied (404)
+
+==================================================================
+WP16 J05 — learning + assessment + certificate (server truth)
+==================================================================
+PASS  J05 learner opens the player (200)
+PASS  J05 learner completes lesson (200)
+PASS  J05 create question (201)
+PASS  J05 create pool (201)
+PASS  J05 replace pool members (200)
+PASS  J05 create assessment (201)
+PASS  J05 learner cannot publish assessment (403)
+PASS  J05 publish assessment (200)
+PASS  J05 start attempt (201)
+PASS  J05 answer attempt (200)
+PASS  J05 submit attempt (200)
+PASS  J05 resubmitting a submitted attempt rejected (409)
+PASS  J05 stranger denied on result (404)
+
+==================================================================
+WP16 J06 — paid course commerce (paid access, webhook replay, refund)
+==================================================================
+PASS  J06 create paid offering (201)
+PASS  J06 create product (201)
+PASS  J06 public storefront list (200)
+PASS  J06 invite learner2 (201)
+PASS  J06 learner2 accepts (200)
+PASS  J06 learner2 adds to cart (201)
+PASS  J06 checkout (201)
+PASS  J06 unpaid player denied (404)
+PASS  J06 paid webhook (200)
+PASS  J06 duplicate webhook (200)
+PASS  J06 duplicate is a no-op (true)
+PASS  J06 unsigned webhook denied (403)
+PASS  J06 paid access granted (200)
+PASS  J06 refund (201)
+PASS  J06 refund revoked paid access (403)
+PASS  J06 cross-tenant order denied (404)
+
+==================================================================
+WP16 J07 — internal live classroom (consent gate, capacity, record)
+==================================================================
+PASS  J07 learner cannot schedule (403)
+PASS  J07 schedule session (201)
+PASS  J07 join token before consent denied (503)
+PASS  J07 participation consent (200)
+PASS  J07 recording consent (200)
+PASS  J07 issue join grant RTC unwired (503)
+PASS  J07 no token without RTC provider
+PASS  J07 learner cannot start (403)
+PASS  J07 host start RTC unwired (503)
+PASS  J07 attendance requires live session (409)
+PASS  J07 heartbeat requires live session (409)
+PASS  J07 second heartbeat requires live session (409)
+PASS  J07 heartbeat not recorded (null)
+PASS  J07 learner2 not enrolled consent denied (403)
+PASS  J07 learner2 recording consent (200)
+PASS  J07 second learner join grant RTC unwired (503)
+PASS  J07 learner cannot end (403)
+PASS  J07 host ends session (200)
+PASS  J07 non-member replay denied (404)
+
+==================================================================
+WP16 J08 — school cycle (year, term, class, report, guardian, SPP)
+==================================================================
+PASS  J08 invite guardian (201)
+PASS  J08 guardian accepts (200)
+PASS  J08 learner id resolved
+PASS  J08 guardian id resolved
+PASS  J08 create academic year (201)
+PASS  J08 open academic year (200)
+PASS  J08 create term (201)
+PASS  J08 activate term (200)
+PASS  J08 learner cannot close term (403)
+PASS  J08 create class (201)
+PASS  J08 add learner to roster (201)
+PASS  J08 teacher cannot record attendance (403)
+PASS  J08 owner records attendance (200)
+PASS  J08 add guardian link (201)
+PASS  J08 verify guardian (200)
+PASS  J08 record guardian consent (200)
+PASS  J08 guardian portal (200)
+PASS  J08 portal lists one child (1)
+PASS  J08 stranger portal denied/empty (404)
+PASS  J08 tuition invoice path honest (503)
+PASS  J08 close term (200)
+
+==================================================================
+WP16 J09 — university (program, SKS, KRS, KHS, transcript, CSV)
+==================================================================
+PASS  J09 register heowner (201)
+PASS  verify wp16-heowner-179696051927625@example.com (200)
+PASS  J09 heowner token
+PASS  J09 provision university tenant (201)
+PASS  J09 assign subscription to university (200)
+PASS  J09 invite learner to university (201)
+PASS  J09 learner joins university (200)
+PASS  J09 create program (201)
+PASS  J09 add curriculum course (201)
+PASS  J09 create semester (201)
+PASS  J09 open semester (200)
+PASS  J09 create semester offering (201)
+PASS  J09 learner submits KRS (201)
+PASS  J09 KRS total SKS (3)
+PASS  J09 learner cannot approve KRS (403)
+PASS  J09 owner approves KRS (200)
+PASS  J09 transcript CSV export (200)
+PASS  J09 stranger transcript denied (404)
+
+==================================================================
+WP16 J10 — corporate training (assign, extend, evidence, supervisor)
+==================================================================
+PASS  J10 register corpowner (201)
+PASS  verify wp16-corpowner-179696051927625@example.com (200)
+PASS  J10 corpowner token
+PASS  J10 provision corporate tenant (201)
+PASS  J10 create corporate plan (201)
+PASS  J10 publish corporate plan (200)
+PASS  J10 assign corporate subscription (200)
+PASS  J10 invite learner to corporate (201)
+PASS  J10 learner joins corporate (200)
+PASS  J10 create program (201)
+PASS  J10 create competency (201)
+PASS  J10 create learning path (201)
+PASS  J10 activate path (200)
+PASS  J10 assign path (201)
+PASS  J10 learner cannot extend (403)
+PASS  J10 supervisor extends (200)
+PASS  J10 learner cannot assess (403)
+PASS  J10 supervisor records evidence (201)
+PASS  J10 out-of-scale evidence rejected (400)
+PASS  J10 stranger denied on corporate overview (404)
+
+==================================================================
+WP16 J11 — community (consent gate, report, moderation, revoke)
+==================================================================
+PASS  J11 ensure community module (200)
+PASS  J11 create community plan (201)
+PASS  J11 publish community plan (200)
+PASS  J11 register commowner (201)
+PASS  verify wp16-commowner-179696051927625@example.com (200)
+PASS  J11 commowner token
+PASS  J11 provision community tenant (201)
+PASS  J11 assign community subscription (200)
+PASS  J11 invite learner to community (201)
+PASS  J11 learner joins community (200)
+PASS  J11 invite guardian to community (201)
+PASS  J11 guardian joins community (200)
+PASS  J11 create group (201)
+PASS  J11 join without consent refused (400)
+PASS  J11 learner cannot record consent (403)
+PASS  J11 guardian records consent (201)
+PASS  J11 join with consent succeeds (201)
+PASS  J11 member creates post (201)
+PASS  J11 file a report (201)
+PASS  J11 learner cannot moderate (403)
+PASS  J11 moderator hides post (201)
+PASS  J11 guardian revokes consent (200)
+PASS  J11 post after revocation refused (400)
+PASS  J11 stranger denied on roster (404)
+
+==================================================================
+WP16 J12 — SaaS billing (trial, entitlement, AI module gate, downgrade)
+==================================================================
+PASS  J12 tenant modules (200)
+PASS  J12 core module enabled (enabled)
+PASS  J12 ensure AI module (200)
+PASS  J12 activate AI as self-service add-on (200)
+PASS  J12 AI enabled (enabled)
+PASS  J12 create AI plan (201)
+PASS  J12 publish AI plan (200)
+PASS  J12 upgrade subscription (200)
+PASS  J12 tenant cannot list platform tenants (403)
+PASS  J12 tenant cannot read platform modules (403)
+PASS  J12 learner cannot update branding (403)
+
+==================================================================
+WP16 J13 — white-label posture (no per-client fork, same contracts)
+==================================================================
+PASS  J13 branding read (200)
+PASS  J13 valid branding saved (200)
+PASS  J13 low-contrast accent rejected (400)
+PASS  J13 request domain (201)
+PASS  J13 duplicate domain rejected (409)
+PASS  J13 verify without DNS (200)
+PASS  J13 unmatched stays pending (false)
+PASS  J13 cross-tenant branding denied (404)
+
+==================================================================
+WP16 J14 — privacy + support (export, hold, internal notes, incident)
+==================================================================
+PASS  J14 create export request (201)
+PASS  J14 idempotent repeat (201)
+PASS  J14 repeat returns same id (ec6056ce-c513-4ec1-afb6-609d1a9cf1ac)
+PASS  J14 execute before review refused (409)
+PASS  J14 begin verification (200)
+PASS  J14 approve verification (200)
+PASS  J14 execute export (200)
+PASS  J14 export completes (completed)
+PASS  J14 create delete request (201)
+PASS  J14 learner cannot place hold (403)
+PASS  J14 place tenant hold (201)
+PASS  J14 begin delete verification (200)
+PASS  J14 approve delete verification (200)
+PASS  J14 blocked delete still 200 (200)
+PASS  J14 delete blocked by hold (blocked_legal_hold)
+PASS  J14 revoke hold (200)
+PASS  J14 open ticket (201)
+PASS  J14 staff reply (200)
+PASS  J14 staff internal note (200)
+PASS  J14 requester reads ticket (200)
+PASS  J14 internal note hidden
+PASS  J14 requester cannot close (403)
+PASS  J14 owner closes (200)
+PASS  J14 open platform incident (201)
+PASS  J14 contain incident (200)
+PASS  J14 resolve incident (200)
+PASS  J14 no tenant incident route (404)
+PASS  J14 cross-tenant privacy denied (404)
+
+== results ==
+227 passed, 0 failed
